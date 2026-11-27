@@ -1,0 +1,109 @@
+# Decision Log & Open Decisions
+
+## Approved (2026-11-27)
+
+### Evidence
+| ID | Decision |
+|---|---|
+| E1 | ASSESSED ≥ 1 unique attempted · PARTIALLY_DEMONSTRATED ≥ 1 unique passed · DEMONSTRATED ≥ 3 unique passed incl. ≥ 1 Medium/Hard. Pass = ACCEPTED. Pass rate = unique passed / unique attempted |
+| E2 | Claim and evidence are separate; evidence is shown even when the skill isn't claimed |
+| E3 | Language skill (C++) comes from the submission language |
+| E4 | Partial test passes don't count toward status; score is informational |
+| E5 | Recency is displayed (stale after 12 months); no decay in v1 |
+| E6 | Tags are snapshotted at submit time; retroactive re-tag is an explicit admin action |
+| E7 | Archived challenges keep counting |
+| E8 | A skill needs ≥ 4 published challenges to reach DEMONSTRATED; otherwise it is capped at PARTIAL with a label |
+| E9 | Evidence is labeled unproctored for employers |
+| E10 | Thresholds versioned in code (`rules/vN`), not editable in the database |
+
+### Privacy
+| ID | Decision |
+|---|---|
+| P1 | Discoverability is opt-in, off by default; the public link is a separate opt-in |
+| P2 | No source code for employers |
+| P3 | Organizations need admin approval before searching candidates |
+| P4 | Employers see the best result per challenge + aggregates; no list of failed submissions |
+| P5 | Account deletion removes personal data. Refined by R5: hard delete, including submissions and source code |
+| P6 | Employers never see a student's email |
+
+### Security & infrastructure
+| ID | Decision |
+|---|---|
+| S1 | No domain for now. Local = localhost + env config (Vite proxy). Production = `app.` / `api.` on a purchased domain |
+| S2 | Argon2id |
+| S3 | Transactional email (Resend) in prod, console in dev; verified email required to submit or search |
+| S4 | ₹0 budget. Local Docker execution with production-grade hardening; worker separate from the API; no free-tier VM for execution; execution not exposed publicly until an isolated gVisor VM exists (`EXECUTION_ENABLED` kill switch) |
+| S5 | Hidden tests: passed/total + overall verdict only |
+| S6 | 5 submissions/min, 100/day per student |
+| S7 | Admins created by command-line script only |
+
+### Product
+| ID | Decision |
+|---|---|
+| D1 | One organization per employer account |
+| D2 | Email invites |
+| D3 | Compare ≤ 4 |
+| D4 | No "Run on examples" button in the MVP |
+| D5 | C++17, `g++ -O2`, comparison ignores trailing whitespace and trailing newlines |
+| D6 | Original challenges, reviewed by you |
+| D7 | Initials avatars |
+| D8 | Polling with increasing delays |
+
+### Architecture choices made while finalizing (within approved scope; call out if you disagree)
+- npm workspaces with `packages/shared` (models + evidence engine) — ADR-3.
+- Worker split into `execution` and `jobs` roles; one process in dev — ADR-2.
+- No bind mounts in the sandbox; source and inputs are streamed through `docker exec` stdin; public tests always run before hidden tests (execution-security §2.3).
+- Evidence writes protected by a per-student seq + transaction (evidence-rules §6).
+- `candidateSearchIndex` read model for discovery — ADR-6.
+- Vitest across all workspaces; Playwright for E2E; mongodb-memory-server replica set.
+- Node 26 LTS; JavaScript + zod + JSDoc. React 19, React Router 7, Tailwind CSS v4 (tokens in CSS), Express 5, Mongoose 9 (setup references updated 2026-11-27).
+
+## Approved for Phase 3 (2026-11-27), implemented
+
+| ID | Decision |
+|---|---|
+| R4 | Access token 15 min; refresh 7 days, rotated on every refresh, stored only as a hash; logout revokes the current session; password changes revoke sessions; password 12–128 characters, no character-class rules; Argon2id; HTTP-only cookies, Secure in production, SameSite, CSRF protection |
+| R5 | Account deletion removes the source code, profile, credentials and identifiable submission data (**hard delete**). Only genuinely anonymized aggregates are kept. Pseudonymized records are **not** anonymous. Deletion behavior is documented and applied consistently, including logs and backups under the retention policy (deployment §6) |
+| Q1 | Registration never logs in or sets session cookies; the same `202` response for new and existing emails; a verify email for new accounts and a neutral email for existing ones; rate limits |
+| Q2 | 7-day rolling refresh, 30-day absolute session limit stored and enforced on the server, never extended by refreshing |
+| Q3 | Password change needs the current password, revokes **every** session including the current one, and issues a fresh session to this device |
+| Q4 | Bundled list of ~1,000 common passwords, no network calls; source and licence verified; pinned version; attribution kept; deterministic |
+| Q5 | Atomic rotation; a 10 s grace window gives duplicates the **same** rotated token; reuse after the window revokes the session; raw tokens never logged; the replay risk documented; refresh coordinated across tabs |
+| Q6 | Account deletion in Phase 3 + a security settings page; re-authentication + explicit confirmation; sessions revoked immediately; deletion structure that later modules extend (no speculative steps) |
+| A | No automatic login after a password **reset** |
+| B | "Password changed" notice email after a change or reset |
+| C | Automatic removal of never-verified accounts deferred to Phase 13 |
+| D | Review stops at CP4 and CP6 |
+| E | `JOB_PAYLOAD_KEY`: email tokens are AES-GCM encrypted inside queue jobs |
+
+### Implementation decisions made during Phase 3 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| Sessions split into `sessions` (one per login) + `refreshTokens` (one per rotation) | Needed for Q5's "same rotated token" without storing raw tokens |
+| The successor refresh token is **derived** with an HMAC of (old token, per-record salt, secret) | A duplicate request can get the same successor while only hashes are stored |
+| The `pw_at` cookie lives as long as the refresh token; the JWT inside still expires after 15 min | Lets the API answer `TOKEN_EXPIRED` (client refreshes) instead of `UNAUTHENTICATED`, and keeps the CSRF token's session binding readable. An expired JWT grants nothing |
+| Signed CSRF tokens bound to the session, `GET /auth/csrf` before sign-in, rotated on login, logout, password change, refresh failure and deletion | Prevents cookie tossing and login CSRF, and keeps the browser usable after a session ends |
+| Every authenticated request checks the session (and the user) | Revocation takes effect immediately |
+| `users.fullName` | Registration needs a name; employers have no profile record |
+| Password reset also verifies the email | Using the link proves inbox ownership; it also lets an inbox owner take back an email someone else registered first |
+| Rate-limit keys use an HMAC of the email; limits reject with 503 if Redis is down | Keeps personal data out of Redis; brute-force protection can't be bypassed by taking Redis down |
+| Per-recipient email cap: 5 per hour (worker) | Stops anyone flooding an inbox through register, resend and forgot |
+| Frontend: `GuestOnly`/`RequireAuth` are the only redirects after sign-in/out, and know the reason (signed out / deleted / expired) | Removed two races that sent users to the wrong page |
+| In-memory test MongoDB pinned to 7.0.48 (same as Docker) | Tests run on the same database version as development |
+| Install scripts denied: `argon2`, `msgpackr-extract`, `mongodb-memory-server`, `fsevents` | Their prebuilt binaries work without the scripts (npm 11 blocks scripts by default) |
+| Playwright E2E with its own ports, database and Redis db | Tests the frontend against the real backend without touching development data |
+
+## Open — need your approval before the relevant phase
+
+| ID | Decision | Proposal | Needed by |
+|---|---|---|---|
+| **R1** | MVP skill taxonomy and the 20-challenge coverage matrix | evidence-rules §9: Stacks/Queues/Linked Lists merged into *Linear Data Structures*, Trees/Graphs merged into *Trees & Graphs*, so every topic reaches coverage ≥ 4 with 20 challenges. Other skills are claim-only | Phase 4 (skill seed), Phase 6 (content) |
+| **R2** | Breadth rule for UMBRELLA/LANGUAGE skills | DSA and C++ reach DEMONSTRATED only if the passes cover **≥ 3 distinct topics** | Phase 9 |
+| **R3** | Sandbox resource limits | execution-security §3 | Phase 8 |
+| R6 | College/degree input | Free text + normalized prefix matching for the MVP; a curated list later | Phase 4 |
+
+## Deferred (decided at Phase 14, no action now)
+- D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.
+- D-later-2: Choice of free hosting platforms for frontend/API/Redis, depending on the free tiers available then.
+- D-later-3: Execution VM provider and size, when budget exists.

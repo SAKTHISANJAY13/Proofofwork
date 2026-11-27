@@ -1,0 +1,162 @@
+# Product Requirements — ProofWork
+
+## 1. Problem
+
+Hiring relies on resumes, self-declared skills, certificates and interviews. None of these reliably shows what a candidate can actually do. Students cannot prove a claim like "I know DSA in C++", and recruiters cannot tell real proficiency apart from keyword-stuffing.
+
+## 2. Product statement
+
+**Don't just claim a skill. Prove it.**
+
+Students solve practical coding challenges. Every evaluated submission becomes **assessment evidence**. A skill becomes **demonstrated** only when explicit, published, versioned rules are satisfied. Employers search and compare candidates by that evidence, and can always see *why* a skill has its status.
+
+## 3. Users
+
+| Role | Goal | Primary value |
+|---|---|---|
+| Student | Show real ability beyond the resume | An evidence-backed, shareable skill profile |
+| Employer (Owner / Recruiter) | Find candidates who can actually do the work | Filtering by evidence, inspecting it, comparing, shortlisting |
+| Admin | Keep the platform trustworthy | Challenge and test management, organization approval, evaluation monitoring |
+
+## 4. Goals and non-goals
+
+**Goals (MVP)**
+- A complete student loop: register → profile → claim skills → solve challenges → see evidence.
+- A complete employer loop: register → create organization → get approved → discover → inspect → compare → shortlist.
+- Evidence that can be explained: every status traces back to specific submissions and evaluations.
+- Secure, isolated execution of untrusted C++.
+
+**Non-goals (MVP)**
+- Proficiency levels such as "Expert" or "Advanced". There is no validated model for them.
+- ML- or AI-based skill scoring.
+- Proctoring or plagiarism detection. Evidence is labeled **unproctored** (E9).
+- Job postings, messaging, applicant tracking.
+- Languages other than C++17.
+
+## 5. MVP scope
+
+### In scope
+
+| Area | Features |
+|---|---|
+| Auth | Register (student / employer), login, logout, refresh, email verification, forgot/reset password, change password, delete account |
+| Student profile | Name, headline, bio, education, links, location, initials avatar, discoverability opt-in (off by default), public share-link opt-in |
+| Skills | Searchable taxonomy; claim and unclaim skills; claim-only skills are labeled "not yet assessable" |
+| Challenges | Explorer with search, difficulty and skill filters, and solved/attempted state; detail page with statement, constraints, examples |
+| Editor | Monaco editor, C++17 only, submit button, status polling with increasing delay, result view |
+| Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
+| Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history |
+| Organizations | Create (starts `PENDING`), edit, members (Owner/Recruiter), email invites; one organization per employer account (D1) |
+| Discovery | Server-side filtered and paginated candidate search; available only to members of `ACTIVE` organizations with verified email |
+| Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
+| Compare | Up to 4 candidates side by side (D3) |
+| Shortlist | Save/unsave per organization; private notes per organization |
+| Admin | Admin accounts created by command-line script only (S7); approve or suspend organizations; manage users; manage skills; challenge and test-case CRUD; publish/archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
+| Content | 20 original C++ challenges (see the coverage matrix in [evidence-rules.md](evidence-rules.md#9-mvp-skill-taxonomy-and-challenge-coverage)) |
+
+### Future enhancements
+
+More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocket) status updates (D8) · picture upload (D7) · plagiarism and similarity detection · optional proctored assessments · OAuth login · more than one organization per account · job postings and messaging · admin analytics · large test files in object storage · a curated institution list · student-controlled sharing of accepted source code.
+
+## 6. Workflows
+
+### 6.1 Student
+
+1. **Register.** Email, password, full name, role `STUDENT`.
+   - The page always answers "Check your email" and doesn't sign the student in (Q1).
+   - A new account is created with `emailVerifiedAt = null`, and a verification email is queued (printed in the worker terminal in development).
+   - If the email already has an account, that inbox gets a neutral "you already have an account" email instead.
+2. **Verify email.** Clicking the link sets `emailVerifiedAt`. The student then signs in. Unverified students can sign in, browse challenges and edit their profile (they see a reminder banner with "Resend"), but **cannot submit code** (S3).
+3. **Onboarding.**
+   - Complete the profile (education, headline, links).
+   - Claim skills. Claims are labeled "Claimed — not yet evidenced".
+   - Answer an explicit prompt: *"Allow verified employers to discover your profile?"* The default is **No** (P1).
+4. **Explore challenges.** Filter by difficulty and skill; see an Attempted/Solved badge on each.
+5. **Open a challenge.** Read the statement, input/output format, constraints and public examples, plus previous attempts.
+6. **Write and submit.** Monaco editor → Submit. The API checks the request, rate limits (5/min, 100/day; S6), stores an unchangeable submission and returns `202` with its ID.
+7. **Track status.** The UI polls with increasing delays: `Queued → Running → result`.
+8. **See the result.**
+   - Verdict, tests passed/total, score, max time and memory.
+   - Public tests: per-test details. Hidden tests: only the count passed and the overall verdict (S5).
+   - Compile errors: the compiler output, shortened.
+   - `INTERNAL_ERROR`: "We couldn't grade this. It doesn't count against you." The student gets a Retry button.
+9. **Evidence updates.** Within seconds, the evidence dashboard shows the new status for each affected skill.
+10. **Inspect a skill.**
+    - Status, plus the rule in plain language, e.g. "Demonstrated requires ≥3 unique challenges passed, including ≥1 Medium or Hard."
+    - Progress against that rule.
+    - Contributing challenges, each linking to its submission.
+    - Difficulty breakdown, last-assessed date and any stale label (E5).
+    - Status history.
+11. **Share.** Optionally enable a public profile link, a separate opt-in from employer discoverability.
+12. **Account.** Change password, toggle visibility, delete account (P5).
+
+### 6.2 Employer
+
+1. **Register.** Role `EMPLOYER`; verify email.
+2. **Create organization.** Name, website, description. The organization starts as `PENDING` and the creator becomes `OWNER`. The dashboard shows "Awaiting approval"; discovery is locked (P3).
+3. **Admin approves.** The organization becomes `ACTIVE` and the owner is notified by email.
+4. **Invite recruiters.** The owner sends an email invite with a role. The invitee registers or logs in as an employer, accepts, and becomes a member (D2). An employer already in an organization cannot accept another invite (D1).
+5. **Discover candidates.**
+   - Filters: skills, minimum evidence status, college, degree, graduation-year range, minimum unique challenges passed, difficulty passed, assessed within N days.
+   - Sorting: most demonstrated skills, most recently assessed, most unique passes.
+   - Results are paginated server-side.
+6. **Inspect a candidate.**
+   - Profile and education; claimed and evidenced skills.
+   - Per-skill evidence: status, rule explanation, contributing challenges with difficulty and best result.
+   - The **unproctored** disclaimer (E9).
+   - Never shown: email, source code, hidden tests, or a list of individual failed submissions (P2, P4, P6).
+7. **Compare.** Select up to 4 candidates and see a side-by-side matrix: skill × status, unique passes by difficulty, recency. There is no single combined score.
+8. **Shortlist.** Save a candidate to the organization's shortlist and add private notes. All organization members see the shortlist and notes; nobody outside the organization does.
+9. **Lost access.** If the organization is suspended or the member removed, discovery and shortlist access stop immediately.
+
+### 6.3 Admin
+
+1. **Account.** Created by `npm run admin:create` (S7). Logs in like any user and gets admin-only routes.
+2. **Organization queue.** Review `PENDING` organizations, approve or suspend them, with an audit record.
+3. **Skill taxonomy.**
+   - Create or edit skills, aliases and categories.
+   - Mark skills assessable or claim-only.
+   - Deprecate instead of delete.
+4. **Challenge authoring.**
+   1. Create a draft and add public and hidden test cases.
+   2. Validate with the reference solution. Publishing requires it to be ACCEPTED.
+   3. Publish.
+5. **Challenge maintenance.**
+   - **Edit tags.** Default: applies only to future submissions. Optional "apply retroactively" sets a re-tag marker and triggers an evidence recalculation (E6).
+   - **Edit test cases.** Bumps `testSetVersion`; the admin can then trigger a regrade.
+   - **Archive.** Hides the challenge from the explorer; existing evidence is kept (E7).
+6. **Evaluation monitor.** Queue depth, running and failed jobs, `INTERNAL_ERROR` list with diagnostics, requeue.
+7. **Users.** Search, suspend or reactivate. Suspension cuts access immediately because the server checks user status on every request.
+8. **Rules backfill.** After a new evidence rules version ships, trigger a recalculation for all students.
+
+## 7. Success criteria for the MVP
+
+- A new student can register, solve a challenge and see updated evidence in under 5 minutes, end to end, locally.
+- Every evidence status on screen can be explained by its contributing evaluations.
+- Hidden tests cannot be obtained through any API response (verified by automated tests).
+- The sandbox security test suite passes (see [testing-strategy.md](testing-strategy.md)).
+- Candidate search returns the first page in under 300 ms on 10k candidates with indexes.
+
+## 8. MVP pages
+
+**Public:**
+- Landing, Login, Register, Verify email, Forgot password, Reset password.
+- Public profile (opt-in link).
+- Accept invite.
+
+**Student:**
+- Dashboard, Profile, Edit profile, Skills.
+- Challenge explorer, Challenge detail + editor (one page).
+- Submission history, Submission detail.
+- Evidence dashboard, Skill evidence detail.
+- Settings.
+
+**Employer:**
+- Dashboard (approval state), Organization setup, Organization settings + members.
+- Discovery, Candidate profile, Candidate skill evidence, Compare.
+- Saved candidates, Settings.
+
+**Admin:**
+- Dashboard (stats), Users, Organizations, Skills.
+- Challenges, Challenge editor + test cases.
+- Evaluation monitor.

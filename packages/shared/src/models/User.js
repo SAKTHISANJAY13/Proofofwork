@@ -1,0 +1,22 @@
+import mongoose from 'mongoose';
+import { ROLES, USER_STATUS } from '../constants/index.js';
+
+const userSchema = new mongoose.Schema(
+  {
+    email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
+    // Argon2id encoded hash. Never selected unless a query asks for it explicitly.
+    passwordHash: { type: String, required: true, select: false },
+    // Display name. Both roles need one, and employers have no separate profile record.
+    fullName: { type: String, required: true, trim: true, minlength: 2, maxlength: 100 },
+    role: { type: String, required: true, enum: Object.values(ROLES), immutable: true },
+    status: { type: String, enum: Object.values(USER_STATUS), default: USER_STATUS.ACTIVE },
+    emailVerifiedAt: { type: Date, default: null },
+    passwordChangedAt: { type: Date, default: null },
+    lastLoginAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+
+userSchema.index({ email: 1 }, { unique: true });
+
+export const User = mongoose.models.User || mongoose.model('User', userSchema);

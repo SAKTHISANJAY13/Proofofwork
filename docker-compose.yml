@@ -1,0 +1,79 @@
+name: proofwork
+
+# Local development infrastructure only. Not used in production.
+# Ports are bound to 127.0.0.1 so nothing is reachable from your network.
+#
+#   npm run infra:up       # start MongoDB + Redis
+#   npm run infra:down     # stop and remove containers (data volumes are kept)
+#   docker compose --profile test up -d redis-test   # Redis for integration tests (later phases)
+
+services:
+  mongo:
+    image: mongo:7
+    # Single-node replica set: required for multi-document transactions (see docs/database-design.md).
+    # WiredTiger cache capped to keep memory usage low on a laptop.
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--wiredTigerCacheSizeGB', '0.25']
+    ports:
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    mem_limit: 768m
+    # The healthcheck also initiates the replica set on first start (idempotent).
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      start_period: 10s
+      retries: 20
+
+  redis:
+    image: redis:7
+    # noeviction: BullMQ must never have queue keys evicted under memory pressure.
+    # The password is a local-only development value; the port is bound to loopback.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:-proofwork-local-dev}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+      - --appendonly
+      - 'yes'
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis-data:/data
+    mem_limit: 192m
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'redis-cli',
+          '-a',
+          '${REDIS_PASSWORD:-proofwork-local-dev}',
+          '--no-auth-warning',
+          'ping',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Throwaway Redis for integration tests. Only starts with: --profile test
+  redis-test:
+    image: redis:7
+    profiles: ['test']
+    command:
+      ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '127.0.0.1:6380:6379'
+    mem_limit: 128m
+
+volumes:
+  mongo-data:
+  redis-data:

@@ -1,0 +1,49 @@
+{
+  "name": "proofwork",
+  "private": true,
+  "type": "module",
+  "description": "ProofWork — evidence-based skill verification and talent discovery platform",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "workspaces": [
+    "packages/*",
+    "frontend",
+    "backend",
+    "worker"
+  ],
+  "scripts": {
+    "setup:env": "node scripts/setup-env.mjs",
+    "dev:frontend": "npm run dev -w frontend",
+    "dev:backend": "npm run dev -w backend",
+    "dev:worker": "npm run dev -w worker",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test --workspaces --if-present",
+    "infra:up": "docker compose up -d mongo redis",
+    "infra:down": "docker compose down",
+    "infra:status": "docker compose ps",
+    "test:integration": "npm run test:integration --workspaces --if-present",
+    "db:indexes": "npm run db:indexes -w backend",
+    "admin:create": "npm run admin:create -w backend --",
+    "test:e2e": "playwright test -c e2e/playwright.config.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1"
+  },
+  "allowScripts": {
+    "fsevents": false,
+    "argon2": false,
+    "mongodb-memory-server": false,
+    "msgpackr-extract": false
+  }
+}

@@ -1,0 +1,204 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { User } from '@proofwork/shared/models';
+import { createAuthenticate } from '../middleware/authenticate.js';
+import { requireRole, requireVerified } from '../middleware/authorize.js';
+import { errorHandler } from '../middleware/errorHandler.js';
+import { hashPassword } from '../lib/passwords.js';
+import {
+  STRONG_PASSWORD,
+  buildTestApp,
+  connectTestDb,
+  createClient,
+  disconnectTestDb,
+  signUp,
+  silentLogger,
+} from './helpers.js';
+
+/**
+ * Z-01: every route × every kind of caller → expected status.
+ * Later phases add their routes to MATRIX; the test fails if an actor gets access it
+ * shouldn't (or loses access it should have).
+ */
+const ACTORS = ['anonymous', 'unverifiedStudent', 'student', 'employer', 'admin', 'suspended'];
+
+const MATRIX = [
+  // [method, path, body, { actor: expectedStatus }]
+  [
+    'get',
+    '/api/auth/me',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 200,
+      student: 200,
+      employer: 200,
+      admin: 200,
+      suspended: 403,
+    },
+  ],
+  [
+    'post',
+    '/api/auth/verify-email/resend',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 204,
+      student: 409,
+      employer: 409,
+      admin: 409,
+      suspended: 403,
+    },
+  ],
+  // Invalid body: shows authentication runs before validation (401/403 before 400).
+  [
+    'post',
+    '/api/auth/change-password',
+    {},
+    {
+      anonymous: 401,
+      unverifiedStudent: 400,
+      student: 400,
+      employer: 400,
+      admin: 400,
+      suspended: 403,
+    },
+  ],
+  [
+    'delete',
+    '/api/users/me',
+    {},
+    {
+      anonymous: 401,
+      unverifiedStudent: 400,
+      student: 400,
+      employer: 400,
+      admin: 400,
+      suspended: 403,
+    },
+  ],
+  // Test-only routes exercising the role/verification guards later phases will use.
+  [
+    'get',
+    '/t/student-only',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 200,
+      student: 200,
+      employer: 403,
+      admin: 403,
+      suspended: 403,
+    },
+  ],
+  [
+    'get',
+    '/t/employer-only',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 403,
+      student: 403,
+      employer: 200,
+      admin: 403,
+      suspended: 403,
+    },
+  ],
+  [
+    'get',
+    '/t/admin-only',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 403,
+      student: 403,
+      employer: 403,
+      admin: 200,
+      suspended: 403,
+    },
+  ],
+  [
+    'get',
+    '/t/verified-student',
+    undefined,
+    {
+      anonymous: 401,
+      unverifiedStudent: 403,
+      student: 200,
+      employer: 403,
+      admin: 403,
+      suspended: 403,
+    },
+  ],
+];
+
+let ctx;
+let guardApp;
+const clients = {};
+
+beforeAll(async () => {
+  await connectTestDb();
+  ctx = buildTestApp();
+
+  // A tiny app with the real authenticate + guards on test routes, same secrets/DB.
+  const authenticate = createAuthenticate({ env: ctx.env, clock: ctx.clock });
+  guardApp = express();
+  guardApp.use(cookieParser());
+  const ok = (_req, res) => res.json({ ok: true });
+  guardApp.get('/t/student-only', authenticate, requireRole('STUDENT'), ok);
+  guardApp.get('/t/employer-only', authenticate, requireRole('EMPLOYER'), ok);
+  guardApp.get('/t/admin-only', authenticate, requireRole('ADMIN'), ok);
+  guardApp.get('/t/verified-student', authenticate, requireRole('STUDENT'), requireVerified, ok);
+  guardApp.use(errorHandler(silentLogger));
+
+  clients.anonymous = await createClient(ctx.app).init();
+  clients.unverifiedStudent = await signUp(ctx, {
+    email: 'z-unverified@example.com',
+    verify: false,
+  });
+  clients.student = await signUp(ctx, { email: 'z-student@example.com' });
+  clients.employer = await signUp(ctx, { email: 'z-employer@example.com', role: 'EMPLOYER' });
+  await User.create({
+    email: 'z-admin@example.com',
+    passwordHash: await hashPassword(STRONG_PASSWORD),
+    fullName: 'Z Admin',
+    role: 'ADMIN',
+    emailVerifiedAt: new Date(),
+  });
+  clients.admin = await createClient(ctx.app).init();
+  await clients.admin.post('/api/auth/login', {
+    email: 'z-admin@example.com',
+    password: STRONG_PASSWORD,
+  });
+  clients.suspended = await signUp(ctx, { email: 'z-suspended@example.com' });
+  await User.updateOne({ email: 'z-suspended@example.com' }, { status: 'SUSPENDED' });
+});
+afterAll(disconnectTestDb);
+
+describe('authorization matrix (Z-01)', () => {
+  for (const [method, path, body, expected] of MATRIX) {
+    for (const actor of ACTORS) {
+      it(`${method.toUpperCase()} ${path} as ${actor} → ${expected[actor]}`, async () => {
+        const client = clients[actor];
+        let res;
+        if (path.startsWith('/t/')) {
+          // Same cookies, sent to the guard test app.
+          const { default: request } = await import('supertest');
+          const cookie = [...client.jar.entries()]
+            .map(([n, c]) => `${n}=${encodeURIComponent(c.value)}`)
+            .join('; ');
+          res = await request(guardApp).get(path).set('Cookie', cookie);
+        } else {
+          res = await client[method === 'delete' ? 'del' : method](path, body);
+        }
+        expect(res.status).toBe(expected[actor]);
+      });
+    }
+  }
+
+  it('every route in the matrix declares an expectation for every actor', () => {
+    for (const [, path, , expected] of MATRIX)
+      expect(Object.keys(expected).sort(), path).toEqual([...ACTORS].sort());
+  });
+});

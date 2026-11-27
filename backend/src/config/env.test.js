@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest';
+import { parseEnv } from './env.js';
+
+const valid = {
+  FRONTEND_URL: 'http://localhost:5173',
+  MONGODB_URI: 'mongodb://localhost:27017/proofwork?replicaSet=rs0',
+  REDIS_URL: 'redis://:pw@localhost:6379',
+  JWT_ACCESS_SECRET: 'a'.repeat(40),
+  CSRF_SECRET: 'b'.repeat(40),
+  TOKEN_HMAC_SECRET: 'c'.repeat(40),
+  JOB_PAYLOAD_KEY: Buffer.alloc(32, 1).toString('base64'),
+};
+
+describe('parseEnv', () => {
+  it('applies defaults for optional values', () => {
+    const env = parseEnv(valid);
+    expect(env).toMatchObject({ NODE_ENV: 'development', LOG_LEVEL: 'info', API_PORT: 4000 });
+  });
+
+  it('coerces API_PORT from string', () => {
+    expect(parseEnv({ ...valid, API_PORT: '5050' }).API_PORT).toBe(5050);
+  });
+
+  it('rejects a missing MONGODB_URI and names the variable', () => {
+    expect(() => parseEnv({ FRONTEND_URL: valid.FRONTEND_URL })).toThrow(/MONGODB_URI/);
+  });
+
+  it('rejects a non-mongodb URI scheme', () => {
+    expect(() => parseEnv({ ...valid, MONGODB_URI: 'postgres://x' })).toThrow(/MONGODB_URI/);
+  });
+
+  it('rejects an invalid FRONTEND_URL', () => {
+    expect(() => parseEnv({ ...valid, FRONTEND_URL: 'not a url' })).toThrow(/FRONTEND_URL/);
+  });
+
+  it('requires every auth secret and the Redis URL', () => {
+    for (const key of [
+      'JWT_ACCESS_SECRET',
+      'CSRF_SECRET',
+      'TOKEN_HMAC_SECRET',
+      'JOB_PAYLOAD_KEY',
+      'REDIS_URL',
+    ]) {
+      const { [key]: _omit, ...rest } = valid;
+      expect(() => parseEnv(rest)).toThrow(new RegExp(key));
+    }
+  });
+
+  it('rejects a short JWT_ACCESS_SECRET', () => {
+    expect(() => parseEnv({ ...valid, JWT_ACCESS_SECRET: 'short' })).toThrow(/JWT_ACCESS_SECRET/);
+  });
+
+  it('rejects a JOB_PAYLOAD_KEY that is not 32 bytes', () => {
+    const key = Buffer.alloc(16).toString('base64');
+    expect(() => parseEnv({ ...valid, JOB_PAYLOAD_KEY: key })).toThrow(/JOB_PAYLOAD_KEY/);
+  });
+
+  it('rejects reusing one secret for two purposes', () => {
+    expect(() => parseEnv({ ...valid, CSRF_SECRET: valid.JWT_ACCESS_SECRET })).toThrow(/different/);
+  });
+
+  it('requires COOKIE_SECURE=true in production', () => {
+    expect(() => parseEnv({ ...valid, NODE_ENV: 'production' })).toThrow(/COOKIE_SECURE/);
+    expect(
+      parseEnv({ ...valid, NODE_ENV: 'production', COOKIE_SECURE: 'true' }).COOKIE_SECURE,
+    ).toBe(true);
+  });
+
+  it('never includes secret values in the error message', () => {
+    const secret = 'mongodb-but-wrong://user:SuperSecretPassword@host';
+    expect(() => parseEnv({ ...valid, MONGODB_URI: secret })).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining('SuperSecretPassword') }),
+    );
+  });
+});

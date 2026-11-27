@@ -1,0 +1,46 @@
+import { describe, it, expect } from 'vitest';
+import { parseEnv } from './env.js';
+
+const jobsEnv = {
+  REDIS_URL: 'redis://:pw@localhost:6379',
+  MONGODB_URI: 'mongodb://localhost:27017/proofwork?replicaSet=rs0',
+  JOB_PAYLOAD_KEY: Buffer.alloc(32, 7).toString('base64'),
+  APP_BASE_URL: 'http://localhost:5173',
+};
+
+describe('worker parseEnv', () => {
+  it('defaults to both roles', () => {
+    expect(parseEnv(jobsEnv).WORKER_ROLES).toEqual(['execution', 'jobs']);
+  });
+
+  it('parses, trims and de-duplicates roles', () => {
+    expect(parseEnv({ ...jobsEnv, WORKER_ROLES: ' jobs, jobs ' }).WORKER_ROLES).toEqual(['jobs']);
+  });
+
+  it('rejects unknown roles', () => {
+    expect(() => parseEnv({ ...jobsEnv, WORKER_ROLES: 'execution,api' })).toThrow(/WORKER_ROLES/);
+  });
+
+  it('rejects an empty role list', () => {
+    expect(() => parseEnv({ WORKER_ROLES: ' , ' })).toThrow(/WORKER_ROLES/);
+  });
+
+  it('rejects a non-redis REDIS_URL', () => {
+    expect(() => parseEnv({ ...jobsEnv, REDIS_URL: 'http://localhost:6379' })).toThrow(/REDIS_URL/);
+  });
+
+  it('requires Redis, MongoDB, the payload key and base URL for the jobs role', () => {
+    for (const key of Object.keys(jobsEnv)) {
+      const { [key]: _omit, ...rest } = jobsEnv;
+      expect(() => parseEnv({ ...rest, WORKER_ROLES: 'jobs' })).toThrow(new RegExp(key));
+    }
+  });
+
+  it('the execution role alone needs none of the email settings (least privilege)', () => {
+    expect(parseEnv({ WORKER_ROLES: 'execution' }).WORKER_ROLES).toEqual(['execution']);
+  });
+
+  it('refuses the console email transport in production', () => {
+    expect(() => parseEnv({ ...jobsEnv, NODE_ENV: 'production' })).toThrow(/EMAIL_TRANSPORT/);
+  });
+});

@@ -1,0 +1,269 @@
+# Architecture — ProofWork
+
+## 1. Shape of the system
+
+ProofWork is a **modular monolith API** plus a **separate background worker**. The worker has two roles, and the two roles can be deployed on different machines.
+
+```mermaid
+flowchart LR
+  B[Browser<br/>React + Vite] -->|HTTPS, cookies| API[API server<br/>Express modular monolith]
+  API -->|Mongoose| M[(MongoDB<br/>source of truth)]
+  API -->|BullMQ enqueue| R[(Redis<br/>queues only)]
+  R --> EW[Execution worker<br/>evaluation queue]
+  R --> JW[Jobs worker<br/>evidence / email / maintenance]
+  EW -->|Docker Engine API| SB[[Sandbox container<br/>g++ + runner<br/>no network, no secrets]]
+  EW -->|scoped DB user| M
+  JW --> M
+  JW -->|console or Resend| E[Email]
+```
+
+| Component | Responsibility | Trusts / holds |
+|---|---|---|
+| Frontend | UI, routing, forms, API calls, polling | Nothing; all authorization is on the server |
+| API | Auth, authorization, business logic, validation, enqueueing jobs, discovery queries | JWT secret, DB credentials, Redis credentials |
+| Execution worker | Claim evaluation jobs, run sandbox, persist evaluations | Docker access, a **least-privilege** DB user, Redis |
+| Jobs worker | Evidence recalculation, candidate search-index rebuild, email delivery, recovery sweeps | DB, Redis, email API key |
+| Sandbox | Compile and run one submission | **Nothing**: no network, no env secrets, no mounts beyond that submission's inputs |
+| MongoDB | All persistent records | — |
+| Redis | BullMQ queues, rate-limit counters | Temporary state only; losing it loses no records |
+
+**Why split the worker into two roles:** the execution worker is the most exposed process, because it controls Docker and is effectively root on its host. It should hold as few secrets as possible. Evidence, email and maintenance jobs need neither Docker nor isolation. In development both roles run in one process. In production the execution role runs alone on an isolated Linux VM (see [deployment.md](deployment.md)).
+
+## 2. Repository layout
+
+The project uses npm workspaces. There is one `package-lock.json`; each app keeps its own dependencies.
+
+```text
+proofwork/
+├── package.json                 # workspaces: frontend, backend, worker, packages/*
+├── docker-compose.yml           # local MongoDB (single-node replica set) + Redis
+├── .nvmrc                       # 26
+├── CLAUDE.md
+├── README.md
+├── docs/
+├── e2e/                         # Playwright E2E against the real stack (Phase 3)
+├── packages/
+│   └── shared/                  # used by backend + worker
+│       └── src/
+│           ├── models/          # Mongoose schemas (one definition, two consumers)
+│           ├── constants/       # enums: roles, verdicts, statuses, difficulties
+│           ├── evidence/        # pure rules engine: rules/v1.js, compute.js
+│           ├── queues/          # queue names, job payload schemas (zod), job id helpers
+│           └── config/          # shared env-parsing helpers
+├── backend/                     # own package.json + .env.example (C1: one env template per app)
+│   └── src/
+│       ├── config/              # env validation (zod), db, redis, logger
+│       ├── middleware/          # auth, csrf, rateLimit, validate, error, requestId
+│       ├── modules/
+│       │   ├── auth/            # routes, controller, service, validators, tests
+│       │   ├── users/
+│       │   ├── students/
+│       │   ├── skills/
+│       │   ├── organizations/
+│       │   ├── challenges/
+│       │   ├── submissions/
+│       │   ├── evidence/
+│       │   ├── candidates/
+│       │   └── admin/
+│       ├── lib/                 # http errors, response helpers, pagination cursor, policies
+│       ├── scripts/             # admin:create, seed:skills, seed:challenges
+│       ├── app.js               # builds the Express app (no listen; testable)
+│       └── server.js            # listen + graceful shutdown
+├── worker/
+│   ├── sandbox/
+│   │   ├── Dockerfile           # pinned gcc image + non-root user + runner
+│   │   └── runner/              # small trusted C program: rlimits, wait4 stats
+│   └── src/
+│       ├── config/
+│       ├── processors/
+│       │   ├── evaluation.js    # execution role
+│       │   ├── evidence.js      # jobs role
+│       │   ├── email.js         # jobs role
+│       │   └── maintenance.js   # jobs role: reapers, sweeps
+│       ├── execution/
+│       │   ├── executor.js      # interface
+│       │   ├── dockerExecutor.js
+│       │   ├── fakeExecutor.js  # deterministic, for tests and pre-Docker phases
+│       │   └── compare.js       # output comparison
+│       └── index.js             # starts roles from WORKER_ROLES=execution,jobs
+└── frontend/
+    └── src/ …                   # see §4
+```
+
+**Why `packages/shared`:** the API and the worker read and write the same collections. A single schema definition prevents drift. The evidence engine lives here as pure functions, so it can be unit-tested without a database or a queue.
+
+**JavaScript, not TypeScript** (your choice). Runtime validation is done with zod at every boundary: HTTP input, environment variables and job payloads. JSDoc types go on shared models and the evidence engine.
+
+**Node.js 26 LTS** across all apps (`.nvmrc`, `engines` in every `package.json`).
+
+`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./queues` (queue names and job schemas) and `./crypto` (token, HMAC and AES-GCM helpers).
+
+`e2e/` (root) holds the Playwright end-to-end suite. It runs the whole stack on separate ports, a separate database (`proofwork_e2e`) and Redis database 1 (testing-strategy §5).
+
+## 3. Local vs production infrastructure
+
+| Concern | Local development (₹0, the initial target) | Production (later, before public launch) |
+|---|---|---|
+| MongoDB | Docker Compose, `mongo:7` as a **single-node replica set** (so transactions work) | MongoDB Atlas (M0 free for demo; paid tier for real traffic) |
+| Redis | Docker Compose `redis:7`, `maxmemory-policy noeviction`, password set | Managed Redis with TLS + auth, `noeviction` |
+| API | `node --watch` on `localhost:4000` | Container on a Node host behind HTTPS |
+| Frontend | Vite dev server `localhost:5173`; `/api` proxied to `:4000` | Static hosting on `app.<domain>` |
+| Cookies | Same origin through the Vite proxy; `COOKIE_SECURE=false` | `api.<domain>` + `app.<domain>`, `Secure`, `SameSite=Lax` |
+| Email | `EMAIL_TRANSPORT=console`: the full email is printed to the jobs-worker log | `EMAIL_TRANSPORT=resend` |
+| Execution worker | Node process on the host, talking to local Docker (Docker Desktop or Colima on macOS); `runc` runtime with all hardening flags | Dedicated Linux VM, Docker + **gVisor (`runsc`)**, nothing else on the box |
+| Submissions | `EXECUTION_ENABLED=true` | `EXECUTION_ENABLED=false` until the isolated VM passes the launch checklist |
+| Secrets | `.env` (git-ignored) | Platform secret stores |
+
+**Kill switch:** `EXECUTION_ENABLED` is checked by the API on `POST /api/submissions`. When it is false, the API returns `503 EXECUTION_UNAVAILABLE` with a clear message and stores nothing. This lets the rest of the product be deployed without opening code execution to the public.
+
+**macOS caveat:** gVisor is not available on Docker Desktop or Colima on macOS. Local development uses the same hardened container flags as production, minus gVisor. Every flag except the runtime is identical, and the runtime is chosen by the `SANDBOX_RUNTIME` variable. The security test suite has a `linux-gvisor` profile that runs only on the Linux target.
+
+## 4. Frontend architecture
+
+**Stack:** React 19, Vite, JavaScript, Tailwind CSS v4, React Router 7 (data router: `createBrowserRouter`), Axios, Lucide React, Monaco Editor (`@monaco-editor/react`), Recharts (only where a chart answers a real question, such as the difficulty breakdown).
+
+```text
+frontend/src/
+├── app/            # main entry, router definition, providers, route guards
+├── layouts/        # PublicLayout, StudentLayout, EmployerLayout, AdminLayout
+├── components/     # design-system primitives: Button, Input, Select, Table, Badge,
+│                   # EvidenceStatusBadge, EmptyState, ErrorState, Skeleton, Pagination, Dialog
+├── features/
+│   ├── auth/       # pages, forms, useAuth, auth API
+│   ├── student/    # profile, settings, onboarding
+│   ├── skills/     # skill picker, claimed-skill list
+│   ├── challenges/ # explorer, detail, editor
+│   ├── submissions/# history, detail, useSubmissionPolling
+│   ├── evidence/   # dashboard, skill detail, rule explanation
+│   ├── employer/   # org setup, members, invites
+│   ├── candidates/ # discovery, candidate profile, compare, saved, notes
+│   └── admin/
+├── services/       # http.js (axios instance), apiError.js
+├── hooks/          # generic hooks only (useDebounce, useQueryParams)
+├── utils/
+└── styles/         # tailwind.css, tokens
+```
+
+Each feature folder owns its `pages/`, `components/`, and an `api.js` holding its endpoint functions. Shared code moves to `components/` only when a second feature needs it.
+
+**Key mechanisms**
+- **Auth state.** `AuthProvider` is the single owner of sign-in state.
+  - It calls `GET /api/auth/me` on load and exposes `{status, user, notice}` plus the actions: `login`, `logout`, `changePassword`, `deleteAccount`, `refreshUser`.
+  - It tells other tabs about sign-in changes over a `BroadcastChannel`.
+  - Route guards (`RequireAuth`, `RequireRole`, `GuestOnly`) are **for user experience only**. The server enforces everything.
+- **HTTP client** (`services/http.js`), the only place that knows about CSRF and refresh:
+  - Axios is created with `withCredentials: true`.
+  - A request interceptor copies the `pw_csrf` cookie into the `X-CSRF-Token` header on unsafe methods, fetching `/auth/csrf` first if there's no token.
+  - A response interceptor:
+    - `CSRF_INVALID` → new token, retry once.
+    - `TOKEN_EXPIRED` → one shared refresh (`services/sessionRefresh.js`: single flight within the tab, Web Locks across tabs), then replay the request once.
+    - A failed refresh or `UNAUTHENTICATED` → a `sessionEvents` 'expired' event, and the user is signed out.
+
+  Details in auth-design §10.
+- **URL as state.** Discovery and explorer filters live in query parameters, so results can be shared and the back button works.
+- **Polling.** `useSubmissionPolling(id)` waits 1s, then 1.5×, capped at 5s, with a 2-minute ceiling. It stops on a final state or when the page is hidden (Page Visibility API).
+- **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
+- **Design tokens.** Tailwind v4 is configured in CSS: the palette from the spec is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `fg`, `muted`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter.
+- **Status semantics.** `EvidenceStatusBadge` is the single place that maps a status to its color, icon and label. The labels are always: Claimed, Assessed, Partially demonstrated, Demonstrated.
+
+## 5. Backend architecture
+
+**Stack:** Express 5, Mongoose 9, zod, argon2, jsonwebtoken, cookie-parser, helmet, cors, express-rate-limit with a Redis store, BullMQ, pino.
+
+**Module anatomy** (each folder under `modules/`):
+
+```text
+x.routes.js       # path → middleware chain → controller; no logic
+x.controller.js   # read validated input, call service, shape response
+x.service.js      # business rules, authorization checks on resources, DB calls
+x.validators.js   # zod schemas for body/query/params
+x.serializers.js  # role-specific output shaping (e.g., student vs employer view)
+x.test.js         # integration tests (supertest)
+```
+
+**Request pipeline**
+
+```text
+requestId → pino-http → helmet → cors (allow-list) → json(limit 100kb) → cookieParser
+→ csrf (unsafe methods) → rateLimit (route-specific) → authenticate → requireRole
+→ validate(zod) → controller → service → serializer → respond
+                                         ↘ errors → errorHandler (single format)
+```
+
+- **Errors.** Services throw `AppError(code, httpStatus, message, details)`. The error handler maps zod errors, Mongoose duplicate-key errors (`11000` → `409 CONFLICT`) and unknown errors (→ `500 INTERNAL`, logged with requestId, without exposing internals).
+- **Response format.** See [api-contracts.md](api-contracts.md#1-conventions).
+- **Authorization.**
+  - Route-level `requireRole`, plus policy functions in `lib/policies.js` called from services.
+  - Examples: `assertOrgMember(user, orgId, {roles, requireActive})`, `assertCandidateVisible(studentId)`.
+- **Serializers.** These are the defense against data leaks. Each serializer lists explicitly which fields go out (an allow-list). Example: `toEmployerCandidateView(profile, evidence)` cannot emit `email` or `sourceCode`, because those fields are never selected.
+- **Config.** `config/env.js` parses `process.env` with zod at startup and refuses to start if a variable is missing or malformed.
+- **Shutdown.** On SIGTERM: stop accepting requests, close BullMQ queue connections, then close Mongoose.
+
+## 6. Worker architecture
+
+```text
+worker/src/index.js
+  reads WORKER_ROLES ("execution", "jobs", or both)
+  execution → Worker('evaluation', evaluationProcessor, {concurrency: EXECUTION_CONCURRENCY})
+  jobs      → Worker('evidence',  evidenceProcessor,  {concurrency: 4})
+              Worker('email',     emailProcessor,     {concurrency: 2})
+              Worker('maintenance', maintenanceProcessor) + repeatable jobs
+```
+
+| Queue | Job | Producer | Payload | Job ID (deduplication) |
+|---|---|---|---|---|
+| `evaluation` | `evaluate` | API (submit, retry, regrade), maintenance | `{submissionId, attempt}` | `eval:{submissionId}:{attempt}` |
+| `evidence` | `recompute-student` | execution worker, API (claims, retag), maintenance | `{studentId, trigger}` | none (safe to repeat; see evidence-rules §6) |
+| `evidence` | `rebuild-candidate` | API (profile change) | `{studentId}` | none |
+| `evidence` | `backfill` | admin | `{rulesVersion \| skillId \| challengeId}` | `backfill:{scope}:{ts}` |
+| `email` | `send` | API | `{template, userId, sealedToken?}`: no address, token AES-GCM encrypted | BullMQ id; `removeOnComplete`/`removeOnFail` |
+| `maintenance` | `reap-stuck` (repeat 60s), `sweep-containers` (repeat 5m), `reconcile-evidence` (repeat 5m) | itself | — | fixed repeat keys |
+
+**Job payloads carry only IDs.** The worker re-reads everything from MongoDB, so Redis never holds source code, test data or personal information.
+
+**One exception: email links.** A link needs the raw single-use token, and the database stores only its hash. Email jobs therefore carry the token **encrypted** (AES-256-GCM with `JOB_PAYLOAD_KEY`, which only the API and the jobs worker hold). Redis sees ciphertext only, and jobs are removed once finished (decision E). The shared zod schema rejects any other field, including a plaintext email address or token.
+
+**Executor interface**
+
+```js
+// execution/executor.js
+/** @returns {Promise<ExecutionResult>} */
+execute({ sourceCode, language, tests: [{ id, input }], limits })
+// ExecutionResult = { compile: {ok, output, timeMs}, runs: [{id, exitCode, signal,
+//   cpuTimeMs, wallTimeMs, peakMemoryKb, stdout, stdoutTruncated, stderr, oomKilled}], infraError? }
+```
+
+Comparing output against expected output and deciding the verdict happens **outside** the executor, in the worker process (`compare.js` + `verdict.js`). The sandbox never sees expected outputs. The `FakeExecutor` returns scripted results, so Phases 7 and 9 can be built and tested before Docker execution exists. Sandbox details are in [execution-security.md](execution-security.md).
+
+## 7. Data flow summary
+
+```text
+Submit:   Browser → API (validate, rate limit, store Submission QUEUED) → Redis evaluation job → 202
+Execute:  Exec worker claims (QUEUED→RUNNING, lease) → loads tests → sandbox → compare →
+          insert Evaluation (unique submissionId+attempt) → Submission COMPLETED → enqueue evidence
+Evidence: Jobs worker → bump student.evidenceSeq → recalculate all affected skills from DB →
+          conditional upsert SkillEvidence (seq guard) → append status-change events →
+          rebuild CandidateSearchIndex entry (if discoverable)
+Read:     Browser polls /submissions/:id/status → final → fetches result + evidence
+Discover: Employer → API → single indexed query on candidateSearchIndex → serializer → page
+```
+
+## 8. Architecture decision records
+
+| # | Decision | Alternatives | Why | Cost we accept |
+|---|---|---|---|---|
+| ADR-1 | Modular monolith + separate worker | Microservices | One deployable app for a solo developer; module boundaries are kept in code; the worker is separate only where isolation is required | Modules share one database, so discipline is needed to keep boundaries |
+| ADR-2 | Worker split into execution and jobs roles | One undifferentiated worker | The execution host is high risk and should hold the fewest secrets | Two process configurations |
+| ADR-3 | npm workspaces with `packages/shared` | Duplicate models; publish a package | One schema definition, no publishing | Workspace setup |
+| ADR-4 | Evidence = full recalculation per student from the source data | Incrementing counters | Idempotent; handles regrades, retags, rule changes and duplicate jobs naturally | Recalculation reads all of a student's evaluations (small: bounded by number of challenges × attempts) |
+| ADR-5 | Snapshot challenge tags and difficulty on each submission | Always use current tags | Evidence doesn't silently change when content is edited (E6); retroactive re-tag is an explicit admin action | Slightly more logic in effective-skill resolution |
+| ADR-6 | `candidateSearchIndex` read model | Joining collections at query time; `$lookup` | Multi-skill + profile filters in one indexed query with real pagination | An extra rebuild path; eventual consistency of a few seconds (hiding a profile is immediate) |
+| ADR-7 | Expected outputs never enter the sandbox | Compare inside the container | Program can't read answers | Output streamed back to worker (capped) |
+| ADR-8 | Evidence rules in code, versioned | Admin-editable thresholds in the database | Reviewable, testable, reproducible (E10) | Threshold change requires a deploy + backfill |
+| ADR-9 | Short JWT access token + rotating opaque refresh token | Long-lived JWT; server sessions only | Revocable sessions, theft detection, cheap request authentication | Refresh complexity on the client |
+| ADR-10 | Load the user from the database on every authenticated request | Trust JWT claims | Suspension and role changes take effect immediately | One indexed lookup per request |
+| ADR-11 | Status polling | SSE/WebSocket | Simple, works through any proxy (D8) | Small request overhead |
+| ADR-12 | Offset-free cursor pagination | `skip`/`limit` | Stable, efficient at depth | Cursor encoding per sort |
+| ADR-13 | `EXECUTION_ENABLED` kill switch | Deploy everything or nothing | Lets us deploy the product without public code execution (S4) | One more config flag |
+| ADR-14 | Refresh tokens: `sessions` + `refreshTokens`, successor derived by HMAC (auth-design §2.4) | One token per session record; storing raw tokens to replay them | Duplicate refreshes get the same token (Q5) while only hashes are stored | A 10 s replay window, documented and accepted |
+| ADR-15 | Account deletion as an ordered list of steps in one transaction, after a committed session revocation | Background cleanup jobs; soft delete | A hard delete with no partial states (R5); later modules plug in a step + test | Each module must remember to register its step, which the no-leftovers test enforces |

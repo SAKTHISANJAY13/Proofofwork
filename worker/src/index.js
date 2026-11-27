@@ -1,0 +1,43 @@
+import mongoose from 'mongoose';
+import { loadEnv } from './config/env.js';
+import { createLogger } from './config/logger.js';
+import { createShutdown } from './lifecycle.js';
+import { createQueueConsumers } from './queues/index.js';
+
+let env;
+try {
+  env = loadEnv();
+} catch (err) {
+  console.error(err.message); // eslint-disable-line no-console
+  process.exit(1);
+}
+
+const logger = createLogger({
+  level: env.LOG_LEVEL,
+  pretty: env.NODE_ENV === 'development',
+  roles: env.WORKER_ROLES,
+});
+
+const usesDb = env.WORKER_ROLES.includes('jobs');
+const consumers = createQueueConsumers({ roles: env.WORKER_ROLES, env, logger });
+
+const shutdown = createShutdown({
+  logger,
+  tasks: [() => consumers.stop(), () => (usesDb ? mongoose.disconnect() : undefined)],
+});
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  logger.fatal({ err: reason }, 'Unhandled promise rejection');
+  void shutdown('unhandledRejection');
+});
+
+logger.info({ env: env.NODE_ENV }, 'Worker starting');
+if (usesDb) {
+  mongoose.set('bufferCommands', false);
+  await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 10_000, autoIndex: false });
+  logger.info('MongoDB connected');
+}
+await consumers.start();
+logger.info('Worker started');

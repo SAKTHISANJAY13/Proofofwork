@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Environment files — never commit real values
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+coverage/
+.vite/
+
+# Logs and temporary files
+logs/
+*.log
+npm-debug.log*
+tmp/
+.tmp/
+*.tmp
+
+# OS / editor
+.DS_Store
+.idea/
+*.swp
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Playwright output
+e2e/.output/
