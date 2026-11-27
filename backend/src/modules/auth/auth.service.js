@@ -91,7 +91,7 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
     const doc = await AuthToken.findOneAndUpdate(
       { tokenHash: sha256(raw), purpose, usedAt: null, expiresAt: { $gt: now } },
       { $set: { usedAt: now } },
-      { session: dbSession, new: true },
+      { session: dbSession, returnDocument: 'after' },
     );
     if (!doc) throw invalidToken();
     return doc;

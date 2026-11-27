@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
@@ -17,6 +17,16 @@ export default async function globalSetup() {
   await mongoose.connect(E2E.mongoUri, { serverSelectionTimeoutMS: 5000 });
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
+  // Dropping the database also drops the indexes the API built at startup (including
+  // the unique ones), so rebuild them, then load the skill taxonomy.
+  const backend = fileURLToPath(new URL('../backend/', import.meta.url));
+  for (const script of ['src/scripts/ensureIndexes.js', 'src/scripts/seedSkills.js']) {
+    execFileSync(process.execPath, [script], {
+      cwd: backend,
+      env: { ...process.env, MONGODB_URI: E2E.mongoUri },
+      stdio: 'pipe',
+    });
+  }
 
   const redis = new Redis(E2E.redisUrl);
   await redis.flushdb(); // db 1 only

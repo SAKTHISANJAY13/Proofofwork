@@ -18,7 +18,12 @@ export default defineConfig({
         extends: true,
         test: { name: 'unit', include: ['src/**/*.test.js'], exclude: ['src/**/*.int.test.js'] },
       },
-      { extends: true, test: { name: 'integration', include: ['src/**/*.int.test.js'] } },
+      {
+        extends: true,
+        // Integration files share one real Redis (and flush it between tests), so they
+        // must not run in parallel with each other.
+        test: { name: 'integration', include: ['src/**/*.int.test.js'], fileParallelism: false },
+      },
     ],
   },
 });

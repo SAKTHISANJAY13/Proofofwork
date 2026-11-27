@@ -12,7 +12,7 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 | API | `npm run dev -w backend` (`node --watch`) | 4000 |
 | Worker (both roles) | `npm run dev -w worker` with `WORKER_ROLES=execution,jobs` | — (no inbound port) |
 | Frontend | `npm run dev -w frontend` (Vite, proxies `/api` → 4000) | 5173 |
-| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker; database `proofwork_e2e`, Redis db 1 | 4100, 5174 |
+| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker; database `proofwork_e2e` (dropped, re-indexed and seeded each run), Redis db 1 | 4100, 5174 |
 | Sandbox image (Phase 8) | `npm run sandbox:build` → `proofwork-sandbox:dev` | — |
 
 **Prerequisites (all free):**
@@ -22,11 +22,17 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 
 **Start everything:** `npm run infra:up`, then in three terminals `npm run dev:backend`, `npm run dev:worker` and `npm run dev:frontend`. Each app runs on its own; see the root README.
 
+**First-time order:** `npm install` → `npm run setup:env` → `npm run infra:up` → `npm run db:indexes` → `npm run seed:skills` → `npm run admin:create`.
+
 **First admin:** `npm run admin:create -- --email you@example.com` (password prompted, hidden).
 
 **Indexes:** `npm run db:indexes` (development also builds indexes automatically).
 
-**Seed data (Phase 4/6):** `npm run seed` will load skills and challenges from `backend/src/scripts/seed/`.
+**Skills:** `npm run seed:skills` loads the taxonomy from `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes. Challenge seeding arrives in Phase 6.
+
+**Claim counters:** `npm run db:reconcile-claims` recomputes `claimedSkillsCount` from the claim records (database-design §2.6a). A fresh database doesn't need it. Run it with the API stopped.
+
+**Updating an existing checkout to Phase 4:** `npm install`, `npm run db:indexes`, `npm run seed:skills`, then `npm run db:reconcile-claims` if the database already held student profiles.
 
 **Email:** `EMAIL_TRANSPORT=console`. Emails, including their single-use links, are printed to the **worker terminal**. They go straight to stdout, not through the logger. The jobs worker needs the same `JOB_PAYLOAD_KEY` as the API.
 
@@ -43,7 +49,7 @@ The worker talks to Docker through the local socket (`DOCKER_HOST` or the defaul
 Each app validates its own env with zod at startup. Key variables:
 
 ```text
-# implemented (Phase 2–3)
+# implemented (Phase 2–4; Phase 4 added none)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
           COOKIE_SECURE, TRUST_PROXY
@@ -89,15 +95,18 @@ Browser ──────────────► api.<domain>  (API contain
 1. Buy a domain. Set up DNS for `app.` and `api.`; HTTPS via the platform or Let's Encrypt.
 2. Create the Atlas project and cluster. Create database users: `api` (readWrite) and `execution` (custom role). Set up an IP access list.
 3. Provision managed Redis with TLS and `noeviction`.
-4. Deploy the API: run `npm run db:indexes` once, then start. Health check: `/api/health/ready`.
+4. Deploy the API: run `npm run db:indexes` and `npm run seed:skills`, then start. Health check: `/api/health/ready`.
+   - Set **`TRUST_PROXY` to the exact number of reverse proxies** in front of the API. Too low and every visitor shares one rate-limit bucket; too high and clients can spoof their IP.
+   - Proxies, CDNs and log tools in front of the API **must not record the `X-Profile-Token` header** (or cookies). Don't cache `/api/public/*`.
+   - When upgrading a database that already holds profiles, run `npm run db:reconcile-claims` before starting.
 5. Deploy the jobs worker (`WORKER_ROLES=jobs`).
-6. Deploy the frontend with `VITE_API_BASE_URL`.
+6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p`), and should not add third-party scripts: the public page holds a secret in memory. If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
 7. Smoke test with `EXECUTION_ENABLED=false`.
 8. **Only after the execution checklist passes:** provision the VM, install Docker and gVisor, pull the pinned image, start the execution worker, then turn on `EXECUTION_ENABLED=true`.
 
 ## 5. Logging and monitoring
 
-- `pino` JSON logs with `requestId`/`jobId`. Passwords, tokens, cookies, source code and test data are never logged (redaction paths are configured).
+- `pino` JSON logs with `requestId`/`jobId`. Passwords, tokens (including the `x-profile-token` header), cookies, source code and test data are never logged (redaction paths are configured).
 - Health endpoints for liveness and readiness.
 - Admin evaluation monitor (queue depth, failure rate).
 - Production: the platform's log drain + uptime checks. Alerts on INTERNAL_ERROR rate > 5 % per 15 min and on queue wait > 2 min.
@@ -108,7 +117,7 @@ These follow R5: delete for real, and treat pseudonymized data as personal data.
 
 | Data | Retention | On account deletion |
 |---|---|---|
-| Application records (MongoDB) | While the account exists | Hard-deleted in one transaction (database-design §4). Only identifier-free aggregate counters remain |
+| Application records (MongoDB), including profile, claims and the public-link hash | While the account exists | Hard-deleted in one transaction (database-design §4). The public link stops working at once. Only identifier-free aggregate counters remain |
 | Email jobs (Redis) | Until processed (`removeOnComplete` / `removeOnFail`) | Jobs for a deleted user are dropped when they run. Payloads never hold an address or plaintext token |
 | Rate-limit and email-cap counters (Redis) | ≤ 1 hour (window TTL) | Keys are HMACs, never raw emails; they expire on their own |
 | Application logs | **30 days** in production; local logs are the developer's | May contain a user id (never emails, passwords or tokens: redaction tests G-01). They expire with the retention period |

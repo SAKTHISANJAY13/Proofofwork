@@ -39,7 +39,7 @@ languageSkill('cpp17') = skills.findOne({ languageKey: 'cpp17' })   # "C++"
 
 Difficulty always comes from `sub.challengeSnapshot.difficulty`. Retroactive changes apply to tags only. If a difficulty is wrong, the challenge should be archived and replaced.
 
-Deprecated skills keep their evidence and appear with a "deprecated" label.
+Inactive (retired) skills keep their claims and evidence and appear with a "retired" label.
 
 ## 3. Metrics per (student, skill)
 
@@ -129,6 +129,8 @@ The status-change history (`skillEvidenceEvents`) records what caused each chang
 
 ### Algorithm (jobs worker, `recompute-student`)
 
+Phase 9 work. The `evidenceSeq` / `evidenceAppliedSeq` fields and the claim triggers don't exist yet; until then every claim is reported as `CLAIMED`.
+
 ```text
 1. seq ← studentProfiles.findOneAndUpdate({userId}, {$inc: {evidenceSeq: 1}}).evidenceSeq
 2. READ (all after step 1):
@@ -191,7 +193,7 @@ Skills: **C++** (LANGUAGE), **DSA** (UMBRELLA), **Sorting & Binary Search** (TOP
 
 ## 9. MVP skill taxonomy and challenge coverage
 
-**Proposed, pending approval R1.**
+**Approved (R1); implemented in Phase 4** as the seed file `backend/src/scripts/seed/skills.data.js`. Trees & Graphs stays a single topic until there are enough challenges to evidence Trees and Graphs separately.
 
 | Kind | Skills |
 |---|---|

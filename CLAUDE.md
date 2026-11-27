@@ -1,14 +1,38 @@
 # CLAUDE.md — working rules for ProofWork
 
-Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R IDs). Don't re-ask decided questions, and don't change approved decisions silently.
+Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
+
+## Status
+
+| Phase                                                                          | State                                                                                   |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                                                 |
+| **5 Organizations**                                                            | next; needs an approved plan                                                            |
+| 6–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
 
 ## How we work
 
-- Work one roadmap phase at a time ([docs/roadmap.md](docs/roadmap.md)): understand → architecture → plan → **wait for approval** → implement only the approved scope → explain → verify → summarize. Never start the next phase on your own.
+- Work one roadmap phase at a time: understand → architecture → plan → **wait for approval** → implement only the approved scope → explain → verify → summarize. Never start the next phase on your own.
 - The developer is learning. Explain _why_, not just _what_.
 - **Never `git commit` or `git push` without explicit instruction.**
-- Change approved docs only when explicitly approved. Then edit narrowly; don't rewrite.
+- Change approved docs only when explicitly approved. Then edit narrowly.
 - Report verification honestly. Never claim a check passed that wasn't run.
+
+## Architecture
+
+A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), a React app (`frontend/`) and `packages/shared` used by API and worker. MongoDB is the source of truth; Redis holds queues and rate-limit counters. No microservices.
+
+**Module boundaries** (`backend/src/modules/`):
+
+| Module     | Owns                                                    | Notes                                                                         |
+| ---------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `auth`     | users (credentials), sessions, refresh and email tokens |                                                                               |
+| `users`    | account deletion                                        | runs every module's deletion step                                             |
+| `students` | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public` |
+| `skills`   | skills                                                  | search, categories, seeding; exports `toSkillView`                            |
+| `health`   | —                                                       |                                                                               |
+
+A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/crypto`, `/text`).
 
 ## Hard rules (from the spec and docs)
 
@@ -18,25 +42,68 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 4. Evidence is a deterministic, versioned recalculation from stored evaluations. No running counters, no ML.
 5. `INTERNAL_ERROR` (infrastructure failure) never counts against a student.
 6. Authorize every protected operation on the backend: role + resource. Frontend guards are only for user experience.
-7. Validate every input with zod. Use the standard response envelopes (`{data, meta?}` / `{error:{code,message,details?,requestId}}`).
+7. Validate every input with zod. Use the standard response envelopes.
 8. No secrets in git. Every frontend `VITE_*` variable is public.
 9. No paid service may be a prerequisite for local development, and security is never weakened to fit the budget.
 10. Avoid unnecessary dependencies and abstractions.
-11. Auth (docs/auth-design.md): never store or log raw tokens or passwords; tokens are stored as hashes; email job payloads carry `userId` + an AES-GCM `sealedToken`, never an address or plaintext token.
-12. Account deletion is a hard delete (R5). **Any new collection holding personal data must add a step to `ACCOUNT_DELETION_STEPS`** (`backend/src/modules/users/accountDeletion.service.js`) **and extend the no-leftovers test.**
-13. Every new protected route goes into the authorization matrix (`backend/src/test/authzMatrix.test.js`).
 
-## Repo conventions
+## API and validation conventions
 
-- npm workspaces: `packages/shared`, `frontend`, `backend`, `worker`. Install with `npm install <pkg> -w <app>`. Mongoose models, enums, queue contracts and crypto helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/crypto`); the API and worker both import them.
-- Node 26, ES modules (`"type": "module"`), JavaScript + JSDoc.
-- Backend modules live in `backend/src/modules/<name>/` as `*.routes.js` → `*.controller.js` → `*.service.js` (+ `*.validators.js`, `*.serializers.js`, `*.test.js`). Keep business logic out of route handlers.
-- `backend/src/app.js` builds the app from injected dependencies (env, logger, health checks, email queue, rate-limit Redis, clock); it doesn't listen or connect to any database. Tests use `buildTestApp()` / `createClient()` / `signUp()` from `backend/src/test/helpers.js`: an in-memory MongoDB replica set, a fake email queue and a controllable clock. `server.js` wires the real dependencies.
-- Middleware order and guards: `authenticate` → `requireRole(...)` → `requireVerified` (→ `requireActiveOrg` from Phase 5). Services receive `clock` and must use `clock.now()`, never `new Date()`, so time-based behaviour stays testable.
-- Multi-document writes go through `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
-- Expected client errors: `throw new AppError(code, status, message, details)`. Unknown errors become a generic 500.
-- Frontend: feature folders under `frontend/src/features/`. Use design tokens from `src/styles/index.css` (`bg-surface`, `text-fg`, `border-line`, …), never raw hex values. Call the API only through `src/services/http.js`, via a feature `api.js`. Auth state comes only from `useAuth()`. Use the shared components (`Button`, `TextField`, `PasswordField`, `Alert`, `Spinner`) and `useSubmit()` for forms. Frontend tests use `installFakeBackend()` + `renderApp()` from `src/test/`.
-- Tests: Vitest beside the code (`*.test.js(x)`).
+- `{data, meta?}` on success; `{error: {code, message, details?, requestId}}` on failure. Contracts: docs/api-contracts.md. Don't change a contract silently.
+- Layout: `*.routes.js` → `*.controller.js` → `*.service.js`, plus `*.validators.js`, `*.serializers.js`, `*.test.js`. No business logic in routes.
+- `validate({body, query, params})` with `.strict()` zod schemas; read `req.valid`. Map writable fields explicitly; never spread a request body into a database update.
+- Expected errors: `throw new AppError(code, status, message, details)`. Unknown errors become a generic 500.
+- Responses are built by serializers from an allow-list of fields.
+
+## Authentication and authorization (docs/auth-design.md)
+
+- Never store or log raw tokens or passwords; tokens are stored as hashes. Email job payloads carry `userId` + an AES-GCM `sealedToken`, never an address or plaintext token.
+- Guards: `authenticate` → `requireRole(...)` → `requireVerified` (→ `requireActiveOrg` from Phase 5). Unsafe methods need CSRF (applied globally).
+- Identity comes only from the session (`req.user.id`). Own-data routes are `/…/me/…` and take no user id.
+- Every new route goes into the authorization matrix (`backend/src/test/authzMatrix.test.js`).
+
+## Public profile security (docs/api-contracts.md §5)
+
+- `GET /api/public/profile`, token **only** in the `X-Profile-Token` header; never in a path, query string, log or storage.
+- Token: 256-bit random, only its SHA-256 stored, shown once, replaceable and revocable.
+- The response is exactly `toPublicProfileView`'s fields: no email, ids, settings or timestamps. Every failure is the same 404. Keep `no-store`, `noindex`, the 60/min/IP limit (allows if Redis is down) and log redaction (`app.js`, `config/logger.js`).
+- Frontend (`features/publicProfile/`): read `/p#<token>`, keep it in memory, clear the address bar. **Add no analytics or third-party scripts.**
+
+## Skills, claims and evidence status
+
+- A claim is self-declared. No claim stores a status and no endpoint accepts one; the server reports `CLAIMED` until the evidence engine (Phase 9). Never label a claim as demonstrated.
+- Skills are never deleted: retire with `status: INACTIVE`. Existing claims and evidence stay readable; inactive skills can't be newly claimed.
+- The taxonomy is `backend/src/scripts/seed/skills.data.js` (`npm run seed:skills`). Never change a slug. Keep Trees & Graphs as one topic (R1).
+- Profile completion measures completeness only; it never feeds evidence or ranking.
+
+## Transaction and data invariants
+
+- Multi-document writes use `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
+- Any transaction that **creates or overwrites student data** calls `guardActiveUser(userId, session)` first (increments `users.dataVersion`), so it can't race account deletion.
+- `studentProfiles.claimedSkillsCount` changes only together with the claim insert or delete, and the insert only after a conditional increment below 30. Never write it from input. Repair: `npm run db:reconcile-claims` (API stopped).
+- A claim transaction ends with `guardActiveSkill` (bumps `skills.claimVersion` only while `ACTIVE`), so no claim commits after a retirement. Anything that retires a skill must write the skill document.
+- `users.fullName` is the only copy of a name.
+- Account deletion is a hard delete (R5). **A new collection holding personal data adds a step to `ACCOUNT_DELETION_STEPS`** and extends the no-leftovers test.
+- Services receive `clock` and use `clock.now()`, never `new Date()`, so time-based behaviour stays testable.
+
+## Frontend conventions
+
+- Feature folders under `frontend/src/features/`; API calls in each feature's `api.js` through `src/services/http.js` (the only axios client). Auth state only from `useAuth()`.
+- Loading with `useResource` (ignores stale responses), forms with `useSubmit` or `EditableSection`, unsaved work guarded by one `useUnsavedChanges` per page (and `confirmDiscard()` before sign-out).
+- Rules copied from the server (links, limits) must stay covered by `rules.parity.test.js`.
+
+## UI design system
+
+- Tailwind v4 tokens in `src/styles/index.css`: `canvas` #171E26, `surface` #202A35, `elevated` #293642, `line` #3A4753, `fg` #E8EDF0, `muted` #A7B3BC, `accent` #4F9D91, `accent-2` #D6A45D, `success`, `warning`, `danger`. Use the names, never hex values. Font: Inter. Icons: Lucide.
+- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place a status gets a label and colour).
+- Professional and calm: no gradients, neon, glassmorphism, decorative charts, empty cards or pill clutter. Every screen has loading, empty and error states, works at 390 px, and is keyboard-usable with accessible names.
+
+## Testing requirements
+
+- Tests are part of each change (Vitest beside the code). Cover authorization, validation, privacy and concurrency, not only the happy path.
+- Backend: `buildTestApp()` / `createClient()` / `signUp()` (`backend/src/test/helpers.js`): in-memory replica set, fake email queue, controllable clock. `app.js` takes injected dependencies; `server.js` wires real ones. Integration tests (`*.int.test.js`) use the `redis-test` container.
+- Frontend: `installFakeBackend()` / `installStudentBackend()` + `renderApp()` (`src/test/`).
+- End-to-end: Playwright in `e2e/` against the real stack.
 
 ## Commands
 
@@ -44,11 +111,13 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 npm run setup:env                              # create .env files with generated secrets (never overwrites)
 npm run infra:up | infra:down | infra:status   # local MongoDB + Redis (Colima must be running)
 npm run db:indexes                             # sync indexes from the shared models
+npm run seed:skills                            # load/update the skill taxonomy
+npm run db:reconcile-claims                    # repair claim counters (API stopped)
 npm run admin:create -- --email x@y.z          # the only way to create an admin (S7)
 npm run dev:backend | dev:worker | dev:frontend
-npm run lint && npm run format:check && npm test
+npm run lint && npm run format:check && npm test && npm run build -w frontend
 docker compose --profile test up -d redis-test && npm run test:integration
-npm run test:e2e                               # Playwright, real stack on :4100/:5174, db proofwork_e2e
+npm run test:e2e                               # real stack on :4100/:5174, db proofwork_e2e
 ```
 
-npm 11 blocks dependency install scripts by default. `fsevents`, `argon2`, `msgpackr-extract` and `mongodb-memory-server` are denied on purpose (their prebuilt binaries work; the test MongoDB downloads on first use). Review new entries with `npm install-scripts ls` before approving any.
+Node 26, ES modules, JavaScript + JSDoc. Install with `npm install <pkg> -w <app>`. npm 11 blocks dependency install scripts by default; `fsevents`, `argon2`, `msgpackr-extract` and `mongodb-memory-server` are denied on purpose (their prebuilt binaries work). Review new entries with `npm install-scripts ls` before approving any.

@@ -13,6 +13,10 @@ const userSchema = new mongoose.Schema(
     emailVerifiedAt: { type: Date, default: null },
     passwordChangedAt: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },
+    // Concurrency guard: every transaction that writes a student's data also bumps
+    // this, so it write-conflicts with a concurrent account deletion (which deletes
+    // this document). Whichever commits second retries and sees the other's result.
+    dataVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

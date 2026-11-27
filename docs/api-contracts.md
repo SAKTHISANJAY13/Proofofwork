@@ -1,6 +1,8 @@
 # API Contracts — ProofWork
 
-Base path: `/api`. All bodies are JSON. Every endpoint validates `params`, `query` and `body` with strict zod schemas (unknown keys are rejected).
+Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
+
+**Implementation status:** §2, §3 (Phase 3) and §4–§6 (Phase 4) describe the running API. §7 onwards is the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -23,6 +25,8 @@ Base path: `/api`. All bodies are JSON. Every endpoint validates `params`, `quer
 | 400 | `WEAK_PASSWORD`, `TOKEN_INVALID`, `INVALID_JSON` | password policy; email links; malformed body |
 | 401 | `INVALID_CREDENTIALS`, `REFRESH_INVALID` | wrong email or password; refresh failed |
 | 409 | `ALREADY_VERIFIED` | resend after verification |
+| 409 | `ALREADY_CLAIMED`, `CLAIM_LIMIT`, `SKILL_INACTIVE` | skill claims (§4) |
+| 404 | `NOT_CLAIMED` | removing a skill that isn't claimed |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | state-changing request with a non-JSON body |
 | 404 | `NOT_FOUND` | Also returned in place of 403 when merely confirming that something exists would leak information (e.g., a candidate who isn't discoverable) |
 | 409 | `CONFLICT` | unique violation, invalid state transition |
@@ -72,29 +76,112 @@ All POSTs need the CSRF header, including the public ones (see `/csrf`). Behavio
 |---|---|---|---|---|---|---|
 | U1 | DELETE | `/me` | auth (not admin) | `{password, confirm: "DELETE"}` | `204`. Sessions revoked first, then a hard delete in one transaction (database-design §4). Cookies cleared, anonymous `pw_csrf` | `401 INVALID_CREDENTIALS` · `400 VALIDATION_ERROR` (confirmation missing or wrong) · `403 FORBIDDEN` (admin) · `429` (5/15 min) |
 
-## 4. Student — `/api/students/me`
+## 4. Student — `/api/students/me` (implemented in Phase 4)
 
-| Method | Path | Auth | Body | Response |
+**Access:** signed in **and** role `STUDENT` (employers and admins get `403 FORBIDDEN`). The student is always the session's user: **no route takes a user id**, and ids in a body are rejected. Unsafe methods need the CSRF header. Unverified students may use everything except the two actions marked *verified*.
+
+| # | Method & path | Body | Success | Errors (besides `401`/`403`) |
 |---|---|---|---|---|
-| GET | `/profile` | student | — | full own profile |
-| PATCH | `/profile` | student | partial `{fullName, headline, bio, education, links, location}` | profile; enqueues `rebuild-candidate` |
-| PATCH | `/visibility` | student | `{discoverable?, publicLinkEnabled?}` | `{visibility, publicUrl?}`. Turning `discoverable` off deletes the search-index entry before responding |
-| GET | `/skills` | student | — | claimed skills, each with its evidence status |
-| POST | `/skills` | student | `{skillId}` | `201`; `409` if already claimed; `400` if the skill is deprecated |
-| DELETE | `/skills/:skillId` | student | — | `204` (unclaiming keeps evidence; status falls back to ASSESSED or higher, or the row disappears) |
-| GET | `/dashboard` | student | — | `{counts by status, recentSubmissions[5], recentStatusChanges[5], challengeProgress}` |
+| S1 | `GET /profile` | — | `200` own profile (§4.1). Reading never creates a profile document | — |
+| S2 | `PATCH /profile` | any of `fullName, headline, bio, location, education, links` (§4.2) | `200` own profile | `400 VALIDATION_ERROR` (including an empty body) · `415` |
+| S3 | `PATCH /visibility` | `{discoverable: boolean}` | `200` own profile | `400` · `403 EMAIL_NOT_VERIFIED` when turning **on** (*verified*). Turning off is always allowed |
+| S4 | `POST /public-link` | — | `201 {urlPath: "/p#<token>", createdAt}`. Creates or **replaces** the link; the old one stops working | `403 EMAIL_NOT_VERIFIED` (*verified*) |
+| S4b | `DELETE /public-link` | — | `204`. Revokes the link; safe to repeat | — |
+| S5 | `GET /skills` | — | `200` array of claims (§4.3), ordered by category, then name | — |
+| S6 | `POST /skills` | `{skillId}` (24-character hex) | `201` claim | `400` (bad id, or any other field such as a status) · `404 NOT_FOUND` (no such skill) · `409 SKILL_INACTIVE` · `409 CLAIM_LIMIT` (30) · `409 ALREADY_CLAIMED` |
+| S7 | `DELETE /skills/:skillId` | — | `204` | `400` (bad id) · `404 NOT_CLAIMED` |
 
-## 5. Public profile — `/api/public`
+At the 30-claim limit, a repeat of an existing claim also answers `CLAIM_LIMIT` (the limit is checked first). A skill retired while a claim for it is in progress is refused with `SKILL_INACTIVE`; no claim is committed after a retirement. A write that could create data (S2, S3, S4, S6) and reaches the service after the account was deleted or suspended answers `401` and stores nothing.
 
-| Method | Path | Auth | Response |
+`GET /students/me/dashboard` is planned for Phase 10.
+
+### 4.1 Own profile (S1–S3 response)
+
+```json
+{ "data": {
+  "fullName": "Ada Lovelace", "email": "ada@example.com", "emailVerified": true,
+  "headline": "CS undergrad", "bio": "…", "location": "Chennai, India",
+  "education": { "institution": "Anna University", "degree": "B.E.", "fieldOfStudy": "Computer Science", "graduationYear": 2027 },
+  "links": { "github": "https://github.com/ada", "linkedin": null, "portfolio": null },
+  "visibility": { "discoverable": false, "publicLink": { "active": true, "createdAt": "2026-11-27T10:00:00.000Z" } },
+  "completion": { "percent": 80, "items": [ { "key": "headline", "label": "Add a headline", "done": true } ] },
+  "updatedAt": "2026-11-27T10:00:00.000Z" } }
+```
+
+- Absent values are `null` (`education` is `null` when there is no entry). The public link's token is **never** returned here.
+- **Completion (P4-12)** has five items worth 20 % each: `headline`; `education` (institution **and** degree **and** graduation year); `bio` (≥ 50 characters); `links` (at least one); `skills` (at least 3 claims, retired ones included). It measures profile completeness only. It is not a skill measure and never feeds evidence or ranking.
+
+### 4.2 Profile validation (S2)
+
+Only the keys sent are changed. `education` and `links` **replace the whole object**; `null` clears a field or object. Empty strings become `null`. Control and zero-width characters are removed from text; `bio` keeps newlines and tabs.
+
+| Field | Rules |
+|---|---|
+| `fullName` | 2–100 characters, whitespace collapsed. Stored on `users.fullName` |
+| `headline` | ≤ 120 |
+| `bio` | ≤ 2000, plain text |
+| `location` | ≤ 100. City and/or country only: letters, spaces and `. , ' ’ ( ) -`. **No digits**, so no street numbers or postal codes (P4-6) |
+| `education` | `{institution ≤150, degree ≤100, fieldOfStudy ≤100, graduationYear}` with all four keys; year is an integer from 1990 to the current year + 8, or `null`. An entry with every field empty is stored as `null` |
+| `links` | `{github, linkedin, portfolio}` with all three keys. All: `https` only, a public domain name (no IP address, `localhost` or single-label host), no embedded credentials, no whitespace, ≤ 200 characters. **GitHub:** host exactly `github.com` or `www.github.com`, no port, query or fragment, path `/<username>`; stored as `https://github.com/<username>`. **LinkedIn:** host exactly `linkedin.com` or `www.linkedin.com`, no port, path `/in/<handle>`; stored as `https://www.linkedin.com/in/<handle>`. **Portfolio:** any https URL passing the common rules (the server never fetches it) |
+
+Errors use dotted paths, e.g. `details: [{ "path": "links.github", "message": "Use your GitHub profile URL, …" }]`.
+
+### 4.3 Claim (S5, S6)
+
+```json
+{ "skill": { "id": "…", "name": "C++", "slug": "cpp", "description": "…", "category": "Languages",
+             "kind": "LANGUAGE", "assessable": true, "active": true },
+  "evidenceStatus": "CLAIMED", "claimedAt": "2026-11-27T10:00:00.000Z" }
+```
+
+- A claim is **self-declared**. `evidenceStatus` is computed by the server and is always `CLAIMED` until the evidence engine (Phase 9). No request can set it.
+- A skill that becomes inactive after being claimed stays listed with `active: false`. It can be removed but not claimed again.
+
+## 5. Public profile — `/api/public` (implemented in Phase 4)
+
+| # | Method & path | Auth | Request | Success |
+|---|---|---|---|---|
+| PB1 | `GET /profile` | none: **the link token is the credential** | header `X-Profile-Token: <token>` | `200` public profile |
+
+**The token goes only in the header.** Never put it in a path or query string; neither is read.
+
+```json
+{ "data": {
+  "fullName": "Ada Lovelace", "headline": "…", "bio": "…", "location": "Chennai, India",
+  "education": { "institution": "…", "degree": "…", "fieldOfStudy": "…", "graduationYear": 2027 },
+  "links": { "github": "https://github.com/ada", "linkedin": null, "portfolio": null },
+  "claimedSkills": [ { "name": "C++", "category": "Languages", "evidenceStatus": "CLAIMED" } ],
+  "disclaimer": "Claimed skills are self-reported and have not been verified by ProofWork." } }
+```
+
+- **Exactly these fields.** Never: email, any id, visibility settings, timestamps, account status. `location` is present only when the student entered one. Retired skills the student claimed are included.
+- **`404 NOT_FOUND`**, identical in every case: header missing or malformed, unknown token, revoked or replaced link, account suspended or deleted. Links don't expire on their own.
+- **`429 RATE_LIMITED`**: 60 requests per minute per IP, counted in Redis across all API instances. If Redis is unavailable this limit **allows** requests (read-only route; the 256-bit token is what protects it). The client IP honours `TRUST_PROXY`.
+- Every response, including `404` and `429`, sends `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`.
+- Cross-origin calls are allowed only from `FRONTEND_URL`.
+
+**Token lifecycle**
+- **Generated** by S4: 32 random bytes, base64url (43 characters).
+- **Stored** only as its SHA-256 hash (`studentProfiles.publicLink.tokenHash`). The raw token is returned once and can't be recovered.
+- **Replaced** by calling S4 again; **revoked** by S4b or account deletion. Both take effect on the next request.
+- **Shared** as `<frontend>/p#<token>`. The fragment never reaches the web server; the page moves the token into memory, clears the address bar and sends the header.
+- **Logging:** the API logger redacts the `x-profile-token` header, and masks anything appended to the public route's URL. Proxies and log tools in front of the API must not record this header.
+
+Discoverability (S3) and the public link are **independent**: turning one off leaves the other as it was. Discoverability has no visible effect until employer search (Phase 11).
+
+## 6. Skills — `/api/skills` (implemented in Phase 4)
+
+Any signed-in user, any role. Only **active** skills are returned.
+
+| # | Method & path | Query | Success |
 |---|---|---|---|
-| GET | `/profiles/:publicSlug` | public | Same shape as the employer candidate view, minus organization data; `404` unless `publicLinkEnabled` and the account is ACTIVE |
+| K1 | `GET /` | `q` (≤ 50), `category`, `kind`, `limit` (1–50, default 20). Unknown parameters → `400` | `200 [skill]`, same shape as in §4.3 |
+| K2 | `GET /categories` | — | `200 [{category, count}]`, in taxonomy order, only categories with active skills |
 
-## 6. Skills — `/api/skills`
-
-| Method | Path | Auth | Query | Response |
-|---|---|---|---|---|
-| GET | `/` | auth | `q` (prefix/alias), `kind`, `category`, `limit` | `[{id, name, slug, kind, category, assessable}]`, ACTIVE only |
+- `category`: `Languages`, `Algorithms & Data Structures`, `CS Fundamentals`, `Web Development`, `Databases`, `Tools`. `kind`: `LANGUAGE`, `UMBRELLA`, `TOPIC`, `CLAIM_ONLY`.
+- **Search:** `q` is normalized (Unicode NFKC, case, whitespace) and treated as literal text. It matches the start of a skill name, the start of any word in a name, or the start of an alias. Ranked in that order, then by name.
+- **Without `q`:** ordered by category (alphabetically), then name.
+- `assessable` is `false` for `CLAIM_ONLY` skills. Lists are not cursor-paginated.
 
 ## 7. Challenges & submissions (student)
 
@@ -182,7 +269,7 @@ Response item:
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/:studentId` | `{profile (no email, no location unless set public), education, links, claimedSkills, evidence: [{skill, status, metrics, isStale}], challengeSummary: {attempted, passed, byDifficulty}, disclaimer, saved, noteCount}`. `404` if not discoverable (live check) |
+| GET | `/:studentId` | `{profile (no email; location only if the student provided it), education, links, claimedSkills, evidence: [{skill, status, metrics, isStale}], challengeSummary: {attempted, passed, byDifficulty}, disclaimer, saved, noteCount}`. `404` if not discoverable (live check) |
 | GET | `/:studentId/skills/:skillId` | Like the student evidence detail, but `contributions` show `{challenge title, difficulty, passed, attempts, bestScore, firstPassedAt}`. **No submission IDs, no source code, no list of failed submissions** (P2, P4) |
 | GET | `/compare?ids=a,b,c,d` | 2–4 IDs (D3); `{candidates:[…summary], skillMatrix: {skillIds:[…], rows: [{studentId, cells: [{status, uniquePassed}]}]}}`. Non-discoverable IDs are reported as `unavailable` (no profile data returned) |
 
@@ -210,7 +297,7 @@ All `employer+org`, and `:orgId` must be the caller's organization.
 | GET | `/organizations` | `status, cursor` |
 | POST | `/organizations/:id/approve` | PENDING → ACTIVE; notifies the owner by email |
 | POST | `/organizations/:id/suspend` | `{reason}` |
-| GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: DEPRECATED` instead of DELETE) |
+| GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: INACTIVE` instead of DELETE) |
 | GET / POST | `/challenges` | list (all statuses) / create DRAFT |
 | GET / PATCH | `/challenges/:id` | full detail incl. reference solution / edit fields |
 | PATCH | `/challenges/:id/tags` | `{skillIds, retroactive: boolean, reason}` (E6) |

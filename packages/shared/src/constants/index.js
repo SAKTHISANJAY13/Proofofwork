@@ -35,3 +35,44 @@ export const AUTH_LIFETIMES = Object.freeze({
   VERIFY_EMAIL_TOKEN_MS: 24 * 60 * 60 * 1000,
   RESET_PASSWORD_TOKEN_MS: 30 * 60 * 1000,
 });
+
+// ---------------------------------------------------------------------------
+// Phase 4: skills, profiles, claims
+// ---------------------------------------------------------------------------
+
+/** INACTIVE skills can't be newly claimed; existing claims and evidence stay intact (P4-3). */
+export const SKILL_STATUS = Object.freeze({ ACTIVE: 'ACTIVE', INACTIVE: 'INACTIVE' });
+
+/** See docs/evidence-rules.md §9. CLAIM_ONLY skills have no challenges ("not yet assessable"). */
+export const SKILL_KIND = Object.freeze({
+  LANGUAGE: 'LANGUAGE',
+  UMBRELLA: 'UMBRELLA',
+  TOPIC: 'TOPIC',
+  CLAIM_ONLY: 'CLAIM_ONLY',
+});
+
+export const SKILL_CATEGORIES = Object.freeze([
+  'Languages',
+  'Algorithms & Data Structures',
+  'CS Fundamentals',
+  'Web Development',
+  'Databases',
+  'Tools',
+]);
+
+/**
+ * Evidence states (docs/evidence-rules.md). Phase 4 only ever reports CLAIMED; the
+ * evidence engine (Phase 9) computes the others. Clients can never set a status.
+ */
+export const EVIDENCE_STATUS = Object.freeze({
+  CLAIMED: 'CLAIMED',
+  ASSESSED: 'ASSESSED',
+  PARTIALLY_DEMONSTRATED: 'PARTIALLY_DEMONSTRATED',
+  DEMONSTRATED: 'DEMONSTRATED',
+});
+
+export const PROFILE_LIMITS = Object.freeze({
+  MAX_CLAIMED_SKILLS: 30, // P4-9
+  GRADUATION_YEAR_MIN: 1990,
+  GRADUATION_YEAR_AHEAD: 8, // current year + 8
+});

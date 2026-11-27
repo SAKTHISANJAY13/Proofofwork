@@ -15,7 +15,15 @@ export function installFakeBackend(routes = {}) {
     const method = config.method.toUpperCase();
     const body =
       typeof config.data === 'string' && config.data ? JSON.parse(config.data) : config.data;
-    const call = { method, path: config.url, body, csrf: config.headers.get('X-CSRF-Token') };
+    const call = {
+      method,
+      path: config.url,
+      body,
+      params: config.params,
+      headers: config.headers.toJSON(),
+      withCredentials: config.withCredentials,
+      csrf: config.headers.get('X-CSRF-Token'),
+    };
     calls.push(call);
 
     const handler = routes[`${method} ${config.url}`];

@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phase 3 is complete: authentication and authorization (registration with email verification, sessions, password reset and change, roles, account deletion). Next is Phase 4, student profiles and skills. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–4 are complete: authentication and authorization, and student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles). Challenges and evidence aren't built yet. Next is Phase 5, organizations. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -48,15 +48,26 @@ npm install
 #    generated secrets. Existing .env files are never overwritten.
 npm run setup:env
 
-# 4. Start MongoDB + Redis, and create the database indexes
+# 4. Start MongoDB + Redis, create the database indexes, load the skill list
 npm run infra:up
 npm run db:indexes
+npm run seed:skills
 
 # 5. Create your administrator account (password is prompted, hidden)
 npm run admin:create -- --email you@example.com --name "Your Name"
 ```
 
 The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY` must be identical in `backend/.env` and `worker/.env`**; `setup:env` takes care of that. Every variable is documented in that app's `.env.example`.
+
+### Database commands
+
+| Command                       | When to run it                                                                                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run db:indexes`          | First setup, and after pulling changes to the models                                                                                                           |
+| `npm run seed:skills`         | First setup, and after editing `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes (retire a skill with `status: 'INACTIVE'`)             |
+| `npm run db:reconcile-claims` | Only if claim counters could be wrong: a database holding student profiles from before the counter existed, or after manual edits. Run it with the API stopped |
+
+**Already set up before Phase 4?** Run `npm install`, `npm run db:indexes`, `npm run seed:skills` and, if you had student profiles, `npm run db:reconcile-claims`.
 
 ## Running the application
 
@@ -70,9 +81,9 @@ Run each app in its own terminal:
 
 Then open http://localhost:5173:
 
-1. Create an account.
+1. Create a student account.
 2. Copy the verification link from the **worker** terminal into the browser.
-3. Sign in.
+3. Sign in, then open **Profile** to fill in your details, claim skills and, if you like, create a public link.
 
 ### Health endpoints
 
@@ -91,24 +102,34 @@ Full design: [docs/auth-design.md](docs/auth-design.md).
 - **Registration** never reveals whether an email is already registered. Email links carry their token after `#`, so it never reaches a server.
 - **Account deletion** (Account security page) removes the account and its records for real.
 
+## Student profiles and public links in brief
+
+Full contract: [docs/api-contracts.md](docs/api-contracts.md) §4–§6.
+
+- **Claimed skills are self-reported.** They're always shown as "Claimed"; nothing lets a student mark a skill as demonstrated. Up to 30 per student.
+- **Discoverability** is off by default and needs a verified email to turn on. Employer search doesn't exist yet.
+- **Public links** look like `/p#<token>`. The token is shown once, only its hash is stored, and replacing or revoking it takes effect immediately. The page sends it to the API in the `X-Profile-Token` header.
+
 ## Tests and quality checks
 
 ```bash
 npm run lint             # ESLint across all apps
 npm run format:check     # Prettier (npm run format to fix)
 npm test                 # unit tests in every workspace. No Docker needed (in-memory MongoDB)
+npm run build -w frontend   # production build
 
 # Integration tests: real Redis + BullMQ
 docker compose --profile test up -d redis-test
 npm run test:integration
 
 # End-to-end: a real browser against the real API, worker and frontend
-npm run infra:up         # MongoDB + Redis must be running
-npm run test:e2e         # uses its own ports (4100/5174), database (proofwork_e2e) and Redis db 1
+npx playwright install chromium   # once
+npm run infra:up                  # MongoDB + Redis must be running
+npm run test:e2e
 ```
 
 - The first `npm test` downloads a MongoDB 7.0.48 binary (~70 MB) for the in-memory test database.
-- The first `npm run test:e2e` needs Playwright's browser: run `npx playwright install chromium` once.
+- The E2E tests need `backend/.env` and `worker/.env` (from `npm run setup:env`). They use their own ports (4100 and 5174), database (`proofwork_e2e`, dropped and seeded on every run) and Redis database 1, so your development data is untouched and your dev servers can stay running.
 
 ## Local infrastructure
 

@@ -40,8 +40,8 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Area | Features |
 |---|---|
 | Auth | Register (student / employer), login, logout, refresh, email verification, forgot/reset password, change password, delete account |
-| Student profile | Name, headline, bio, education, links, location, initials avatar, discoverability opt-in (off by default), public share-link opt-in |
-| Skills | Searchable taxonomy; claim and unclaim skills; claim-only skills are labeled "not yet assessable" |
+| Student profile | Name, headline, bio, one education entry (institution, degree, field of study, graduation year), GitHub/LinkedIn/portfolio links, optional city/country location, initials avatar, completion checklist, discoverability opt-in (off by default), revocable public share link |
+| Skills | Searchable platform taxonomy with category and type filters; claim and remove up to 30 skills; claims are shown as self-reported; claim-only skills are labeled "not yet assessable"; retired skills stay on existing claims |
 | Challenges | Explorer with search, difficulty and skill filters, and solved/attempted state; detail page with statement, constraints, examples |
 | Editor | Monaco editor, C++17 only, submit button, status polling with increasing delay, result view |
 | Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
@@ -67,10 +67,10 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - A new account is created with `emailVerifiedAt = null`, and a verification email is queued (printed in the worker terminal in development).
    - If the email already has an account, that inbox gets a neutral "you already have an account" email instead.
 2. **Verify email.** Clicking the link sets `emailVerifiedAt`. The student then signs in. Unverified students can sign in, browse challenges and edit their profile (they see a reminder banner with "Resend"), but **cannot submit code** (S3).
-3. **Onboarding.**
-   - Complete the profile (education, headline, links).
-   - Claim skills. Claims are labeled "Claimed — not yet evidenced".
-   - Answer an explicit prompt: *"Allow verified employers to discover your profile?"* The default is **No** (P1).
+3. **Set up the profile** (no step-by-step wizard; P4-10). The student home shows a completion checklist, each item worth 20 %: headline; education (institution, degree and graduation year); bio of at least 50 characters; one link; three claimed skills. It measures how complete the profile is, never skill.
+   - Edit basic info, education and links, each saved on its own. Location is optional and limited to city/country.
+   - Search the skill list and claim skills (up to 30). Every claim is labeled **Claimed** and self-reported.
+   - Choose whether verified employers may discover the profile. The default is **off** (P1), and turning it on needs a verified email.
 4. **Explore challenges.** Filter by difficulty and skill; see an Attempted/Solved badge on each.
 5. **Open a challenge.** Read the statement, input/output format, constraints and public examples, plus previous attempts.
 6. **Write and submit.** Monaco editor → Submit. The API checks the request, rate limits (5/min, 100/day; S6), stores an unchangeable submission and returns `202` with its ID.
@@ -87,8 +87,11 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
     - Contributing challenges, each linking to its submission.
     - Difficulty breakdown, last-assessed date and any stale label (E5).
     - Status history.
-11. **Share.** Optionally enable a public profile link, a separate opt-in from employer discoverability.
-12. **Account.** Change password, toggle visibility, delete account (P5).
+11. **Share.** Optionally create a public profile link (verified email required), separate from employer discoverability.
+    - The link is shown **once** to copy; the platform keeps only a fingerprint of it.
+    - It shows name, headline, bio, education, location (if given), links and claimed skills marked self-reported. Never the email.
+    - The student can replace or revoke it at any time. Anyone with a working link can view it without signing in.
+12. **Account.** Change password, change visibility, delete account (P5).
 
 ### 6.2 Employer
 
@@ -101,7 +104,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - Sorting: most demonstrated skills, most recently assessed, most unique passes.
    - Results are paginated server-side.
 6. **Inspect a candidate.**
-   - Profile and education; claimed and evidenced skills.
+   - Profile and education (location only if the student provided it); claimed and evidenced skills.
    - Per-skill evidence: status, rule explanation, contributing challenges with difficulty and best result.
    - The **unproctored** disclaimer (E9).
    - Never shown: email, source code, hidden tests, or a list of individual failed submissions (P2, P4, P6).
@@ -116,7 +119,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 3. **Skill taxonomy.**
    - Create or edit skills, aliases and categories.
    - Mark skills assessable or claim-only.
-   - Deprecate instead of delete.
+   - Retire (`INACTIVE`) instead of delete; existing claims and evidence stay.
 4. **Challenge authoring.**
    1. Create a draft and add public and hidden test cases.
    2. Validate with the reference solution. Publishing requires it to be ACCEPTED.
@@ -141,11 +144,11 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 
 **Public:**
 - Landing, Login, Register, Verify email, Forgot password, Reset password.
-- Public profile (opt-in link).
+- Public profile (`/p`, opened with a share link).
 - Accept invite.
 
 **Student:**
-- Dashboard, Profile, Edit profile, Skills.
+- Student workspace (completion), Profile (view and edit sections, skills and visibility on one page).
 - Challenge explorer, Challenge detail + editor (one page).
 - Submission history, Submission detail.
 - Evidence dashboard, Skill evidence detail.

@@ -11,7 +11,8 @@
     "./constants": "./src/constants/index.js",
     "./models": "./src/models/index.js",
     "./queues": "./src/queues/index.js",
-    "./crypto": "./src/crypto/index.js"
+    "./crypto": "./src/crypto/index.js",
+    "./text": "./src/text/index.js"
   },
   "scripts": {
     "test": "vitest run"

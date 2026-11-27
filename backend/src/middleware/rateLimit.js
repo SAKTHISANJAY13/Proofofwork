@@ -77,6 +77,14 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       limit: 3,
       key: (req) => req.user.id,
     }),
+    // Public profile pages (P4-8). Read-only, so it fails OPEN if Redis is down.
+    publicProfileIp: limiter({
+      name: 'public-profile-ip',
+      windowMs: MINUTE,
+      limit: 60,
+      key: ip,
+      failClosed: false,
+    }),
     sensitiveUser: limiter({
       name: 'sensitive-user',
       windowMs: 15 * MINUTE,

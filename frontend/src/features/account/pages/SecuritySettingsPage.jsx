@@ -4,30 +4,13 @@ import { CircleCheck, TriangleAlert } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import PasswordField from '../../../components/PasswordField.jsx';
+import Section from '../../../components/Section.jsx';
 import TextField from '../../../components/TextField.jsx';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
 import ResendVerificationButton from '../../auth/ResendVerificationButton.jsx';
 import { useAuth } from '../../auth/useAuth.js';
 import { PASSWORD_MIN, compact, validateNewPassword } from '../../auth/validation.js';
-
-function Section({ title, description, tone, children }) {
-  return (
-    <section
-      aria-labelledby={`${title}-heading`.replace(/\s+/g, '-').toLowerCase()}
-      className={`rounded-lg border bg-surface p-6 ${tone === 'danger' ? 'border-danger/40' : 'border-line'}`}
-    >
-      <h2
-        id={`${title}-heading`.replace(/\s+/g, '-').toLowerCase()}
-        className="text-base font-semibold"
-      >
-        {title}
-      </h2>
-      {description && <p className="mt-1 text-sm text-muted">{description}</p>}
-      <div className="mt-5">{children}</div>
-    </section>
-  );
-}
 
 function EmailStatus() {
   const { user } = useAuth();

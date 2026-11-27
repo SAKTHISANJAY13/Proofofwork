@@ -1,10 +1,11 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import Alert from '../components/Alert.jsx';
 import Button from '../components/Button.jsx';
 import ResendVerificationButton from '../features/auth/ResendVerificationButton.jsx';
 import { homePathFor } from '../features/auth/routing.js';
 import { useAuth } from '../features/auth/useAuth.js';
+import { confirmDiscard } from '../hooks/useUnsavedChanges.js';
 import { errorMessage } from '../services/errors.js';
 
 const ROLE_LABEL = { STUDENT: 'Student', EMPLOYER: 'Employer', ADMIN: 'Admin' };
@@ -26,6 +27,7 @@ function UserMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const onLogout = async () => {
+    if (!confirmDiscard()) return;
     await logout().catch(() => {});
     navigate('/login', { replace: true });
   };
@@ -37,6 +39,15 @@ function UserMenu() {
       >
         Home
       </NavLink>
+      {user.role === 'STUDENT' && (
+        <NavLink
+          to="/student/profile"
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"
+        >
+          <UserRound className="size-4" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">Profile</span>
+        </NavLink>
+      )}
       <NavLink
         to="/settings/security"
         className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"

@@ -8,7 +8,7 @@ Every phase follows the module workflow: understand → architecture → plan �
 flowchart TD
   P1[1 Product & architecture docs ✅] --> P2[2 Foundation]
   P2 --> P3[3 Auth]
-  P3 --> P4[4 Student profile & skills]
+  P3 --> P4[4 Student profile & skills ✅]
   P3 --> P5[5 Organizations]
   P4 --> P6[6 Challenges]
   P6 --> P7[7 Submissions + queue<br/>FakeExecutor]
@@ -58,13 +58,19 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
   - A Playwright E2E suite against the real stack.
 - **Moved out of Phase 3:** suspension *tooling* (admin endpoints) is Phase 13. Suspension *enforcement* (login, refresh and every request) is implemented and tested.
 
-### Phase 4 — Student profiles & skills
-- studentProfiles, skills, studentSkills; skill seed (R1 taxonomy); profile CRUD; visibility toggles; public slug; claim/unclaim.
-- Frontend: onboarding (with the discoverability prompt, default off), profile, edit profile, skills picker, settings.
-- **Exit:** API tests; visibility tests.
+### Phase 4 — Student profiles & skills ✅
+- **Delivered:**
+  - `skills`, `studentProfiles`, `studentSkills`; the R1 taxonomy (20 skills) with an idempotent seed.
+  - Skill search and categories; own profile, completion checklist, discoverability, up to 30 claims (transactional counter), account deletion extended.
+  - Public profile links: hashed, revocable tokens; `GET /api/public/profile` with `X-Profile-Token`.
+  - Frontend: student home, profile with per-section editing, skill picker, visibility and link controls, public page at `/p`.
+- **Changed from the original outline:** no onboarding wizard (P4-10); the public link is a hashed token rather than a stored slug.
+- **Left for later phases:** evidence-recalculation triggers on claims (Phase 9); search-index removal when discoverability is turned off (Phase 11); skill management UI (Phase 13).
 
 ### Phase 5 — Organizations
 - organizations, organizationMembers (one per employer), invites (email), owner/recruiter policies, last-owner invariant, PENDING status.
+- Depends on Phase 3: sessions and roles, `requireVerified`, the email queue and templates, rate limiting.
+- Must extend: account deletion (membership step, last-owner block, no-leftovers test) and the authorization matrix.
 - Frontend: organization setup, "awaiting approval" state, settings, members, invites, accept-invite page.
 - Approval through an admin API endpoint (the UI comes in Phase 13).
 - **Exit:** membership and permission tests.
@@ -88,6 +94,7 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 
 ### Phase 9 — Skill evidence engine
 - `shared/evidence` pure engine + rules v1; recompute processor with the seq guard + transaction; events; candidateSearchIndex rebuild; triggers from evaluation, claims, retag and coverage; backfill job.
+- Adds `evidenceSeq` / `evidenceAppliedSeq` to `studentProfiles` and the recalculation hooks to claim and removal.
 - **Exit:** every worked example in evidence-rules §7 as a unit test; concurrency/idempotency tests; 100 % branch coverage on the engine.
 
 ### Phase 10 — Student dashboard & evidence UI
@@ -96,6 +103,7 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 
 ### Phase 11 — Employer discovery
 - `/candidates` search (filters, sort, signed cursor), candidate profile, candidate skill evidence (employer serializer).
+- Removes a student's search-index entry in the same request that turns discoverability off; filters use `studentProfiles.educationKeys`.
 - Frontend: discovery with filters in the URL, results table, candidate pages.
 - **Exit:** `explain()` confirms index use; privacy tests (no email or source code; hiding takes effect immediately).
 

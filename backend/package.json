@@ -13,7 +13,9 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --project integration",
     "db:indexes": "node src/scripts/ensureIndexes.js",
-    "admin:create": "node src/scripts/createAdmin.js"
+    "admin:create": "node src/scripts/createAdmin.js",
+    "seed:skills": "node src/scripts/seedSkills.js",
+    "db:reconcile-claims": "node src/scripts/reconcileClaimCounts.js"
   },
   "dependencies": {
     "@proofwork/shared": "^0.1.0",

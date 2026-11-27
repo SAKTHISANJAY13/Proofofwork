@@ -23,6 +23,7 @@ export function createLogger({ level = 'info', pretty = false, destination } = {
           '*.refreshToken',
           '*.accessToken',
           '*.sealedToken',
+          'req.headers["x-profile-token"]', // public-profile token (app.js masks it too)
         ],
         censor: '[redacted]',
       },

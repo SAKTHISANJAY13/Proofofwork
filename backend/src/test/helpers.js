@@ -149,6 +149,7 @@ export function createClient(app) {
     jar,
     get: (path, opts) => send('get', path, undefined, opts),
     post: (path, body, opts) => send('post', path, body, opts),
+    patch: (path, body, opts) => send('patch', path, body, opts),
     del: (path, body, opts) => send('delete', path, body, opts),
     cookie: (name) => jar.get(name)?.value,
     setCookie: (name, value, path = '/') => jar.set(name, { value, path }),

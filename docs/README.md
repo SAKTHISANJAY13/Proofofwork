@@ -2,7 +2,7 @@
 
 ProofWork is a skill verification and talent discovery platform built on evidence. Students prove skills by solving coding challenges. The platform turns their evaluated submissions into skill evidence that can be traced back to its source. Employers then find candidates by what those candidates have demonstrated.
 
-> **Status:** Phases 1–3 are done: architecture, repository foundation, and authentication & authorization. Next is Phase 4 (student profiles & skills), which needs R1 and R6. See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
+> **Status:** Phases 1–4 are done: architecture, repository foundation, authentication & authorization, and student profiles with the skill taxonomy. Next is Phase 5 (organizations). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
 
 ## Reading order
 

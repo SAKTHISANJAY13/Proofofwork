@@ -222,11 +222,12 @@ Templates: `VERIFY_EMAIL`, `ACCOUNT_EXISTS`, `RESET_PASSWORD`, `PASSWORD_CHANGED
 4. **One transaction** runs the ordered steps in `ACCOUNT_DELETION_STEPS` and writes an audit entry `{action: ACCOUNT_DELETED, role, at}` with **no user id or email**. If any step fails, nothing is deleted.
 5. **Response:** `204`. Session cookies are cleared and an anonymous CSRF token is issued.
 
-**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Phase 3 deletes `refreshTokens`, `sessions`, `authTokens` and the `users` record.
+**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Implemented steps: `refreshTokens`, `sessions`, `authTokens`, `studentSkills`, `studentProfiles` (including the public-link hash) and the `users` record.
 
 **Extension rule for later phases.** Every module that stores personal data must:
 - add its own step to `ACCOUNT_DELETION_STEPS`, and
-- extend the "no leftovers" test. That test seeds the user's data, deletes the account, then searches **every collection** for the user's id, email, session ids and token hashes.
+- extend the "no leftovers" test. That test seeds the user's data, deletes the account, then searches **every collection** for the user's id, email, session ids, token hashes, profile id and text, public-link hash and claim ids.
+- if it writes student data, call the user guard first (database-design §2.6b), so a write racing deletion can't recreate data.
 
 Data that stays elsewhere for a while is covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
 - email jobs for deleted users are dropped when they run
@@ -251,13 +252,16 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 | `assertOwnsSubmission(user, sub)` | `sub.studentId == user.id`, otherwise **404** |
 | `assertOrgMember(user, orgId, {roles, requireActive})` | membership exists for that organization (+ role, + active), otherwise 403/404 |
 | `assertCandidateVisible(studentId)` | profile `discoverable`, user ACTIVE (a live check, not the search index), otherwise **404** |
-| `assertPublicProfile(slug)` | `publicLinkEnabled` + ACTIVE, otherwise 404 |
 | `assertNotLastOwner(orgId, userId)` | used on demote, remove or leave |
 | `assertNoteEditable(user, note)` | author (edit); author or OWNER (delete) |
 
 `:orgId` in a URL is never trusted on its own: it must equal the caller's membership `orgId`.
 
-**Layer 4: serializers** decide exactly which fields leave the server. For example, `toUserView` can never emit `passwordHash`.
+**Layer 4: serializers** decide exactly which fields leave the server. For example, `toUserView` can never emit `passwordHash`, and `toPublicProfileView` builds the public profile field by field.
+
+**Own data (Phase 4).** `/students/me/*` applies `authenticate` + `requireRole('STUDENT')` to the whole router. No route takes a user id, so ownership is the session's user by construction. Turning discoverability on and creating a public link also require a verified email (P4-7).
+
+**Link-token access (Phase 4).** `GET /public/profile` has no session. The credential is the 256-bit token in `X-Profile-Token`, looked up by hash; the owner must be an `ACTIVE` student, otherwise a uniform 404 (api-contracts §5).
 
 **Authorization-matrix test** (`backend/src/test/authzMatrix.test.js`): every route × {anonymous, unverified student, student, employer, admin, suspended}. Each later phase adds its routes to it.
 
@@ -266,7 +270,9 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 | Capability | Student | Employer (org PENDING) | Recruiter (ACTIVE) | Owner (ACTIVE) | Admin |
 |---|---|---|---|---|---|
 | Change password, delete own account | ✓ | ✓ | ✓ | ✓ | change only |
-| Edit own profile, claims, visibility | ✓ | — | — | — | — |
+| View and edit own profile, claims, visibility, public link | ✓ (sharing needs verified) | — | — | — | — |
+| Search the skill list | ✓ | ✓ | ✓ | ✓ | ✓ |
+| View a public profile with its link | anyone who has the link | | | | |
 | Submit code | ✓ verified | — | — | — | — |
 | Create organization | — | ✓ verified (if none) | — | — | — |
 | Edit organization, members, invites | — | Owner: edit and view members only | — | ✓ | ✓ (suspend) |
@@ -290,6 +296,7 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 | `POST /auth/verify-email/resend` | 3 / hour | user | reject (503) | implemented |
 | `POST /auth/change-password`, `DELETE /users/me` | 5 / 15 min | user | reject (503) | implemented |
 | Emails delivered | 5 / hour | recipient (worker) | — | implemented |
+| `GET /public/profile` | 60 / min | IP | **allow** (read-only; the token protects it) | implemented |
 | `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | Phase 7 |
 | `GET /candidates*` | 120 / min | user | allow | Phase 11 |
 | Organization invites | 20 / day | org | reject | Phase 5 |

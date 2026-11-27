@@ -2,6 +2,9 @@ import { createBrowserRouter } from 'react-router';
 import AppLayout from '../layouts/AppLayout.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import RoleHomePage from '../features/home/RoleHomePage.jsx';
+import PublicProfilePage from '../features/publicProfile/pages/PublicProfilePage.jsx';
+import StudentHomePage from '../features/students/pages/StudentHomePage.jsx';
+import StudentProfilePage from '../features/students/pages/StudentProfilePage.jsx';
 import NotFoundPage from '../features/system/NotFoundPage.jsx';
 import RouteErrorPage from '../features/system/RouteErrorPage.jsx';
 import { AuthProvider } from '../features/auth/AuthProvider.jsx';
@@ -44,6 +47,8 @@ export const routes = [
       { path: 'verify-email', element: <VerifyEmailPage /> },
       { path: 'forgot-password', element: <ForgotPasswordPage /> },
       { path: 'reset-password', element: <ResetPasswordPage /> },
+      // Public profile: the secret is in the URL fragment (/p#<token>).
+      { path: 'p', element: <PublicProfilePage /> },
 
       // Signed-in only
       {
@@ -52,7 +57,10 @@ export const routes = [
           { path: 'settings/security', element: <SecuritySettingsPage /> },
           {
             element: <RequireRole roles={['STUDENT']} />,
-            children: [{ path: 'student', element: <RoleHomePage role="STUDENT" /> }],
+            children: [
+              { path: 'student', element: <StudentHomePage /> },
+              { path: 'student/profile', element: <StudentProfilePage /> },
+            ],
           },
           {
             element: <RequireRole roles={['EMPLOYER']} />,

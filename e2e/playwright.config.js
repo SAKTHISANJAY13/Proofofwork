@@ -40,7 +40,9 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: 'npm run dev -w frontend -- --port 5174',
+      // --bypass-lock: this is a separate, isolated instance; it may run while a developer's
+      // own Vite (port 5173) is up.
+      command: 'npm run dev -w frontend -- --port 5174 --bypass-lock',
       cwd: '..',
       url: E2E.frontendUrl,
       env: { API_PROXY_TARGET: `http://localhost:${E2E.apiPort}` },

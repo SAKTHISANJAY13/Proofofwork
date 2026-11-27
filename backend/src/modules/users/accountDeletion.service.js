@@ -1,4 +1,12 @@
-import { AuditLog, AuthToken, RefreshToken, Session, User } from '@proofwork/shared/models';
+import {
+  AuditLog,
+  AuthToken,
+  RefreshToken,
+  Session,
+  StudentProfile,
+  StudentSkill,
+  User,
+} from '@proofwork/shared/models';
 import { AUDIT_ACTIONS, ROLES, SESSION_REVOKE_REASONS } from '@proofwork/shared/constants';
 import { AppError } from '../../lib/AppError.js';
 import { verifyPassword } from '../../lib/passwords.js';
@@ -26,6 +34,15 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
   {
     name: 'authTokens',
     run: ({ userId, session }) => AuthToken.deleteMany({ userId }, { session }),
+  },
+  // Phase 4: claims and profile (incl. the public-link token hash).
+  {
+    name: 'studentSkills',
+    run: ({ userId, session }) => StudentSkill.deleteMany({ studentId: userId }, { session }),
+  },
+  {
+    name: 'studentProfiles',
+    run: ({ userId, session }) => StudentProfile.deleteMany({ userId }, { session }),
   },
   { name: 'user', run: ({ userId, session }) => User.deleteOne({ _id: userId }, { session }) },
 ]);

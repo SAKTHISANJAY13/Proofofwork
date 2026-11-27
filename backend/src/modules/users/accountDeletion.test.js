@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
-import { AuditLog, RefreshToken, Session, User } from '@proofwork/shared/models';
+import {
+  AuditLog,
+  RefreshToken,
+  Session,
+  Skill,
+  StudentProfile,
+  StudentSkill,
+  User,
+} from '@proofwork/shared/models';
 import { hashPassword } from '../../lib/passwords.js';
 import {
   STRONG_PASSWORD,
@@ -76,7 +84,28 @@ describe('account deletion (D-*)', () => {
     await createClient(ctx.app)
       .init()
       .then((c) => c.post('/api/auth/forgot-password', { email: 'd4-victim@example.com' })); // reset token
+    // Phase 4 data: profile (with education + public link) and claims.
+    const [cpp, git] = await Skill.create([
+      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp' },
+      { name: 'Git', kind: 'CLAIM_ONLY', category: 'Tools' },
+    ]);
+    await victim.patch('/api/students/me/profile', {
+      headline: 'Victim headline',
+      education: {
+        institution: 'Victim University',
+        degree: 'B.E.',
+        fieldOfStudy: null,
+        graduationYear: 2027,
+      },
+    });
+    const publicToken = (await victim.post('/api/students/me/public-link')).body.data.urlPath.split(
+      '#',
+    )[1];
+    await victim.post('/api/students/me/skills', { skillId: String(cpp._id) });
+    await victim.post('/api/students/me/skills', { skillId: String(git._id) });
+
     const keeper = await signUp(ctx, { email: 'd4-keeper@example.com' });
+    await keeper.post('/api/students/me/skills', { skillId: String(cpp._id) });
 
     const victimUser = await User.findOne({ email: 'd4-victim@example.com' }).lean();
     const victimId = String(victimUser._id);
@@ -88,6 +117,11 @@ describe('account deletion (D-*)', () => {
     ).map((t) => t.tokenHash);
     expect(victimSessionIds.length).toBe(2);
     expect(victimTokenHashes.length).toBeGreaterThanOrEqual(3);
+    const victimProfile = await StudentProfile.findOne({ userId: victimUser._id }).lean();
+    const victimClaimIds = (await StudentSkill.find({ studentId: victimUser._id }).lean()).map(
+      (c) => String(c._id),
+    );
+    expect(victimClaimIds).toHaveLength(2);
 
     const res = await del(victim);
     expect(res.status).toBe(204);
@@ -100,9 +134,23 @@ describe('account deletion (D-*)', () => {
       'd4-victim@example.com',
       ...victimSessionIds,
       ...victimTokenHashes,
+      String(victimProfile._id),
+      victimProfile.publicLink.tokenHash,
+      'Victim headline',
+      'Victim University',
+      ...victimClaimIds,
     ]) {
       expect(dump).not.toContain(needle);
     }
+    // The public link is dead.
+    const anon = await createClient(ctx.app).init();
+    expect(
+      (await anon.get('/api/public/profile', { headers: { 'X-Profile-Token': publicToken } }))
+        .status,
+    ).toBe(404);
+    // Skills themselves are platform data and stay; the keeper's claim is untouched.
+    expect(await Skill.countDocuments()).toBe(2);
+    expect(await StudentSkill.countDocuments()).toBe(1);
 
     // Audit entry exists and carries no identity.
     const audit = await AuditLog.findOne({ action: 'ACCOUNT_DELETED' }).lean();
@@ -127,6 +175,8 @@ describe('account deletion (D-*)', () => {
       'refreshTokens',
       'sessions',
       'authTokens',
+      'studentSkills',
+      'studentProfiles',
       'user',
     ]);
   });
@@ -155,6 +205,43 @@ describe('account deletion (D-*)', () => {
     // …but every session was revoked first, so no device stays signed in.
     expect((await Session.findOne().lean()).revokeReason).toBe('ACCOUNT_DELETED');
     expect((await client.get('/api/auth/me')).status).toBe(401);
+  });
+
+  it('D-05b a failure AFTER the profile and claim steps rolls all of them back', async () => {
+    const steps = [...ACCOUNT_DELETION_STEPS];
+    const userStep = steps.findIndex((st) => st.name === 'user');
+    steps.splice(userStep, 0, {
+      name: 'boom',
+      run: async () => {
+        throw new Error('simulated failure after studentSkills + studentProfiles');
+      },
+    });
+    const ctx = buildTestApp({ deletionSteps: steps });
+    const client = await signUp(ctx, { email: 'd5b@example.com' });
+    const [cpp] = await Skill.create([
+      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp' },
+    ]);
+    await client.patch('/api/students/me/profile', { headline: 'Still here' });
+    await client.post('/api/students/me/skills', { skillId: String(cpp._id) });
+    const token = (await client.post('/api/students/me/public-link')).body.data.urlPath.split(
+      '#',
+    )[1];
+
+    expect((await del(client)).status).toBe(500);
+
+    const user = await User.findOne({ email: 'd5b@example.com' }).lean();
+    expect(user).toBeTruthy();
+    const profile = await StudentProfile.findOne({ userId: user._id }).lean();
+    expect(profile).toMatchObject({ headline: 'Still here', claimedSkillsCount: 1 });
+    expect(profile.publicLink).toBeTruthy();
+    expect(await StudentSkill.countDocuments({ studentId: user._id })).toBe(1);
+    // Sessions were still revoked first (committed before the transaction).
+    expect((await client.get('/api/auth/me')).status).toBe(401);
+    // The account still exists, so its public link still resolves.
+    const anon = await createClient(ctx.app).init();
+    expect(
+      (await anon.get('/api/public/profile', { headers: { 'X-Profile-Token': token } })).status,
+    ).toBe(200);
   });
 
   it('D-07 requires authentication and is rate limited', async () => {

@@ -94,14 +94,50 @@
 | Install scripts denied: `argon2`, `msgpackr-extract`, `mongodb-memory-server`, `fsevents` | Their prebuilt binaries work without the scripts (npm 11 blocks scripts by default) |
 | Playwright E2E with its own ports, database and Redis db | Tests the frontend against the real backend without touching development data |
 
+## Approved for Phase 4 (2026-11-27), implemented
+
+| ID | Decision |
+|---|---|
+| R1 | MVP taxonomy: C++ (language), Data Structures & Algorithms (umbrella), seven topics, eleven claim-only skills (evidence-rules §9). **Trees & Graphs stays one topic** until challenge coverage supports separate evidence |
+| R6 | College and degree are free text, with normalized copies for later filtering; a curated list later |
+| P4-3 | Skill status `ACTIVE \| INACTIVE`. Inactive skills can't be newly claimed; existing claims and historical evidence stay intact and readable |
+| P4-4 | Skills keep `kind`, `aliases` and `languageKey` |
+| P4-5 | One primary education entry (institution, degree, field of study, graduation year) |
+| P4-6 | Location optional, city/country level only, never a precise address; shown only when provided and visibility permits |
+| P4-7 | A verified email is required to turn on discoverability or create a public link; turning off is always allowed |
+| P4-8 | Public links use high-entropy random tokens stored only as hashes, revocable and replaceable; `noindex`, `no-store`, 60 requests/min/IP |
+| P4-8b | The token travels in the `X-Profile-Token` header (`GET /api/public/profile`), not in the URL path |
+| P4-9 | At most 30 claimed skills, enforced atomically |
+| P4-10 | No onboarding wizard; a completion checklist and visibility explanations instead |
+| P4-11 | `/auth/me` keeps `profile: null`; profile pages call the student API |
+| P4-12 | Completion: five items worth 20 % each. It measures completeness only, never proficiency or evidence |
+
+### From the Phase 4 backend review
+
+| Decision |
+|---|
+| The claim limit uses a transactional counter (`claimedSkillsCount`) with a reconcile command |
+| Every transaction that creates or overwrites student data guards on the user document, so it can't race account deletion |
+| GitHub and LinkedIn links accept exact hostnames only (country subdomains such as `in.linkedin.com` are rejected); portfolios accept any public https URL |
+| The public-profile limit allows requests when Redis is down; auth limits still reject |
+| A skill retired while being claimed must not be claimed: claim transactions write to the skill document, accepting that claims of one skill commit one at a time |
+
+### Implementation decisions made during Phase 4 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| The public link has its own endpoints (`POST`/`DELETE /students/me/public-link`) | It can be shown only once, so it isn't a simple switch |
+| Links are `/p#<token>`; the page keeps the token only in memory | Keeps it out of web-server logs and storage; reloading needs the original link |
+| No "preview my public profile" button | Opening the link would record it in the student's browser history |
+| The client adds `https://` to bare addresses and mirrors server rules, checked by a parity test | Quick feedback without drift |
+| Sign-out, navigation and tab close ask before discarding unsaved edits or an uncopied link; an ended session redirects at once | Prevents accidental loss without keeping private pages on screen |
+
 ## Open — need your approval before the relevant phase
 
 | ID | Decision | Proposal | Needed by |
 |---|---|---|---|
-| **R1** | MVP skill taxonomy and the 20-challenge coverage matrix | evidence-rules §9: Stacks/Queues/Linked Lists merged into *Linear Data Structures*, Trees/Graphs merged into *Trees & Graphs*, so every topic reaches coverage ≥ 4 with 20 challenges. Other skills are claim-only | Phase 4 (skill seed), Phase 6 (content) |
 | **R2** | Breadth rule for UMBRELLA/LANGUAGE skills | DSA and C++ reach DEMONSTRATED only if the passes cover **≥ 3 distinct topics** | Phase 9 |
 | **R3** | Sandbox resource limits | execution-security §3 | Phase 8 |
-| R6 | College/degree input | Free text + normalized prefix matching for the MVP; a curated list later | Phase 4 |
 
 ## Deferred (decided at Phase 14, no action now)
 - D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.

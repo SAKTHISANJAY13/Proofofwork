@@ -14,7 +14,8 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | End-to-end | **Playwright** (`e2e/`) against the real local stack. From Phase 7 it uses `FakeExecutor` by default, and Docker in the `e2e:docker` profile |
 | Sandbox security | Vitest suite in `worker/test/attacks/`, run against the real `DockerExecutor` |
 | Lint / format | ESLint + Prettier (`npm run lint`, `npm run format:check`). A pre-commit hook (lint-staged) is planned, not yet added |
-| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests |
+| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js` adds a stateful fake of the student and skills API |
+| Client/server parity | `frontend/src/features/students/rules.parity.test.js` imports the server's link rules and shared constants and fails if the client copies drift |
 
 ## 2. Test levels
 
@@ -57,7 +58,9 @@ Additional must-have tests:
 
 ## 4. E2E journeys (Playwright)
 
-**Implemented in Phase 3** (`e2e/tests/auth.spec.js`, 10 journeys):
+The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the skill taxonomy and starts the worker. Emails are read from the worker's console-transport output.
+
+**Authentication** (`e2e/tests/auth.spec.js`, 10 journeys):
 - register → verify via the emailed link → sign in → session survives a reload → sign out
 - a duplicate registration looks identical
 - a protected page → sign in → back to that page (`?next`)
@@ -69,27 +72,44 @@ Additional must-have tests:
 - account deletion
 - the unverified-email banner + resend
 
-Emails are read from the worker's console-transport output.
+**Profiles and skills** (`e2e/tests/profile.spec.js`, 3 journeys):
+- complete the profile → claim three skills → turn discoverability on → create and copy a public link → open it in a signed-out browser (token only in the header, address bar cleared) → replace it (old one dies) → revoke it → remove a claim
+- unsaved changes are protected; link validation matches the server
+- an unverified student can't share; an employer can't open student pages
 
 **Planned for later phases:**
 
+1. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
+2. Submit a WA then an AC on the same challenge → unique counts unchanged after the WA.
+3. Register as an employer → create an organization → (admin approves through the API) → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
+4. Pending-organization employer → discovery is locked.
 
-1. Register as a student → verify email (link read from the console-transport log captured in the test) → complete profile → claim C++ → opt in to discovery.
-2. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
-3. Submit a WA then an AC on the same challenge → unique counts unchanged after the WA.
-4. Register as an employer → create an organization → (admin approves through the API) → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
-5. Pending-organization employer → discovery is locked.
+## 4a. Guarantees with dedicated tests (implemented)
+
+| Guarantee | Where |
+|---|---|
+| Every route × every kind of caller | `backend/src/test/authzMatrix.test.js` |
+| Account deletion leaves nothing behind; a failed step rolls everything back | `modules/users/accountDeletion.test.js` |
+| The 30-claim limit under concurrency; counter equals records; rollback; deletion racing writes | `modules/students/claimConcurrency.test.js` |
+| No claim commits after a skill's retirement (forced and unforced races, checked against commit order); many students claiming one skill | `modules/students/claimRetirement.test.js` |
+| Public profile exposes only listed fields; uniform 404; token never logged; proxy trust | `modules/students/publicProfile.test.js` |
+| Public-profile rate limit across instances and with Redis down | `backend/src/test/publicRateLimit.int.test.js` |
+| The page sends the token only in the header and clears the address bar | `features/publicProfile/publicProfile.test.jsx` |
 
 ## 5. Running tests
 
 ```text
 npm test                    # unit tests, all workspaces. No Docker needed (in-memory MongoDB 7.0.48, fakes)
 npm run test:integration    # needs: docker compose --profile test up -d redis-test  (real Redis/BullMQ)
-npm run test:e2e            # needs: npm run infra:up  (Playwright starts API :4100, frontend :5174, worker;
-                            #   uses database proofwork_e2e + Redis db 1, never development data)
+npm run test:e2e            # needs: backend/.env and worker/.env (npm run setup:env), npm run infra:up,
+                            #   and once: npx playwright install chromium
+                            #   Starts API :4100, frontend :5174 and a worker; uses database
+                            #   proofwork_e2e + Redis db 1, never development data
 npm run test:exec           # Phase 8: DockerExecutor + attack corpus (needs Docker and the sandbox image)
 npm run test:exec -- --runtime=runsc   # Linux/gVisor only, required before launch
 ```
+
+Integration test files run one at a time, because they share one Redis and clear it. The E2E frontend can run while your own dev server is up.
 
 The tests in `test:exec` are tagged `requires-docker` and are skipped (with a clear message) when Docker isn't available. A skipped run never counts as a pass in phase sign-off.
 

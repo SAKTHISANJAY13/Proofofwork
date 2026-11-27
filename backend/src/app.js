@@ -18,6 +18,13 @@ import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAccountDeletionService } from './modules/users/accountDeletion.service.js';
 import { createUsersController } from './modules/users/users.controller.js';
 import { createUsersRouter } from './modules/users/users.routes.js';
+import { createSkillsService } from './modules/skills/skills.service.js';
+import { createSkillsController } from './modules/skills/skills.controller.js';
+import { createSkillsRouter } from './modules/skills/skills.routes.js';
+import { createStudentsService } from './modules/students/students.service.js';
+import { createStudentsController } from './modules/students/students.controller.js';
+import { createPublicRouter, createStudentsRouter } from './modules/students/students.routes.js';
+import { maskSensitiveUrl, PUBLIC_TOKEN_HEADER } from './modules/students/publicLink.js';
 
 /**
  * Build the Express application. It does not listen on a port and does not connect
@@ -53,6 +60,21 @@ export function createApp({
       genReqId: (req) => req.id,
       // Health checks are polled constantly; don't flood the log with them.
       autoLogging: { ignore: (req) => req.url.startsWith('/api/health') },
+      // Public-profile tokens are secrets: never write them to logs.
+      // Applies to every log line pino-http writes for a request: "request completed",
+      // "request errored" and 4xx/5xx. Express route params are masked too.
+      serializers: {
+        req(req) {
+          const url = maskSensitiveUrl(req.url);
+          if (url !== req.url) req.query = {};
+          req.url = url;
+          // Copy before editing: this object is the live request's headers.
+          if (req.headers?.[PUBLIC_TOKEN_HEADER]) {
+            req.headers = { ...req.headers, [PUBLIC_TOKEN_HEADER]: '[redacted]' };
+          }
+          return req;
+        },
+      },
     }),
   );
 
@@ -94,6 +116,20 @@ export function createApp({
       limits,
     }),
   );
+
+  app.use(
+    '/api/skills',
+    createSkillsRouter({
+      controller: createSkillsController({ service: createSkillsService() }),
+      authenticate,
+    }),
+  );
+
+  const studentsController = createStudentsController({
+    service: createStudentsService({ clock }),
+  });
+  app.use('/api/students', createStudentsRouter({ controller: studentsController, authenticate }));
+  app.use('/api/public', createPublicRouter({ controller: studentsController, limits }));
 
   app.use(notFound);
   app.use(errorHandler(logger));

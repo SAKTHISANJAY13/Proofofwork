@@ -59,6 +59,14 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, CSRF_SECRET: valid.JWT_ACCESS_SECRET })).toThrow(/different/);
   });
 
+  it('TRUST_PROXY must be a hop count (0–10), never "true" (trust everyone)', () => {
+    expect(parseEnv(valid).TRUST_PROXY).toBe(0);
+    expect(parseEnv({ ...valid, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    for (const bad of ['true', 'loopback', '-1', '11']) {
+      expect(() => parseEnv({ ...valid, TRUST_PROXY: bad }), bad).toThrow(/TRUST_PROXY/);
+    }
+  });
+
   it('requires COOKIE_SECURE=true in production', () => {
     expect(() => parseEnv({ ...valid, NODE_ENV: 'production' })).toThrow(/COOKIE_SECURE/);
     expect(

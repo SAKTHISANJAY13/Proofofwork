@@ -46,27 +46,29 @@ proofwork/
 │   └── shared/                  # used by backend + worker
 │       └── src/
 │           ├── models/          # Mongoose schemas (one definition, two consumers)
-│           ├── constants/       # enums: roles, verdicts, statuses, difficulties
-│           ├── evidence/        # pure rules engine: rules/v1.js, compute.js
-│           ├── queues/          # queue names, job payload schemas (zod), job id helpers
-│           └── config/          # shared env-parsing helpers
+│           ├── constants/       # enums and limits: roles, statuses, skill kinds
+│           ├── text/            # normalizeKey, slugify, escapeRegExp
+│           ├── queues/          # queue names, job payload schemas (zod)
+│           ├── crypto/          # random tokens, hashing, HMAC, AES-GCM
+│           └── evidence/        # Phase 9: pure rules engine (rules/v1.js, compute.js)
 ├── backend/                     # own package.json + .env.example (C1: one env template per app)
 │   └── src/
 │       ├── config/              # env validation (zod), db, redis, logger
 │       ├── middleware/          # auth, csrf, rateLimit, validate, error, requestId
 │       ├── modules/
-│       │   ├── auth/            # routes, controller, service, validators, tests
-│       │   ├── users/
-│       │   ├── students/
-│       │   ├── skills/
-│       │   ├── organizations/
-│       │   ├── challenges/
-│       │   ├── submissions/
-│       │   ├── evidence/
-│       │   ├── candidates/
-│       │   └── admin/
-│       ├── lib/                 # http errors, response helpers, pagination cursor, policies
-│       ├── scripts/             # admin:create, seed:skills, seed:challenges
+│       │   ├── health/          # ✅
+│       │   ├── auth/            # ✅ routes, controller, service, validators, tests
+│       │   ├── users/           # ✅ account deletion
+│       │   ├── students/        # ✅ own profile, visibility, public link, claims, public profile
+│       │   ├── skills/          # ✅ search, categories, taxonomy seeding
+│       │   ├── organizations/   # Phase 5
+│       │   ├── challenges/      # Phase 6
+│       │   ├── submissions/     # Phase 7
+│       │   ├── evidence/        # Phase 9
+│       │   ├── candidates/      # Phase 11
+│       │   └── admin/           # Phase 13
+│       ├── lib/                 # errors, responses, cookies, tokens, transactions (cursor and policies later)
+│       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, reconcileClaimCounts, seed/
 │       ├── app.js               # builds the Express app (no listen; testable)
 │       └── server.js            # listen + graceful shutdown
 ├── worker/
@@ -96,7 +98,7 @@ proofwork/
 
 **Node.js 26 LTS** across all apps (`.nvmrc`, `engines` in every `package.json`).
 
-`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./queues` (queue names and job schemas) and `./crypto` (token, HMAC and AES-GCM helpers).
+`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./text`, `./queues` (queue names and job schemas) and `./crypto` (token, HMAC and AES-GCM helpers). The worker entries above marked for later phases (execution, sandbox, evidence) don't exist yet.
 
 `e2e/` (root) holds the Playwright end-to-end suite. It runs the whole stack on separate ports, a separate database (`proofwork_e2e`) and Redis database 1 (testing-strategy §5).
 
@@ -124,27 +126,35 @@ proofwork/
 
 ```text
 frontend/src/
-├── app/            # main entry, router definition, providers, route guards
-├── layouts/        # PublicLayout, StudentLayout, EmployerLayout, AdminLayout
-├── components/     # design-system primitives: Button, Input, Select, Table, Badge,
-│                   # EvidenceStatusBadge, EmptyState, ErrorState, Skeleton, Pagination, Dialog
+├── app/            # main entry and the route table
+├── layouts/        # AppLayout (header per role, notices, verify-email banner)
+├── components/     # shared primitives: Button, TextField, PasswordField, TextArea, Select,
+│                   # Switch, Section, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge
 ├── features/
-│   ├── auth/       # pages, forms, useAuth, auth API
-│   ├── student/    # profile, settings, onboarding
-│   ├── skills/     # skill picker, claimed-skill list
-│   ├── challenges/ # explorer, detail, editor
-│   ├── submissions/# history, detail, useSubmissionPolling
-│   ├── evidence/   # dashboard, skill detail, rule explanation
-│   ├── employer/   # org setup, members, invites
-│   ├── candidates/ # discovery, candidate profile, compare, saved, notes
-│   └── admin/
-├── services/       # http.js (axios instance), apiError.js
-├── hooks/          # generic hooks only (useDebounce, useQueryParams)
-├── utils/
-└── styles/         # tailwind.css, tokens
+│   ├── auth/          # pages, AuthProvider, guards, auth API
+│   ├── account/       # security settings (password, deletion)
+│   ├── home/          # landing page, placeholder role homes
+│   ├── students/      # student home and profile pages, sections, API, validation
+│   ├── skills/        # skill search (combobox), claimed-skill list, skills API
+│   ├── publicProfile/ # /p: token handling and the read-only profile
+│   ├── system/        # not-found and error pages
+│   └── …              # later: challenges, submissions, evidence, employer, candidates, admin
+├── services/       # http.js (the one axios client), sessionRefresh.js, errors.js
+├── hooks/          # useSubmit, useResource, useDebouncedValue, useUnsavedChanges
+├── styles/         # index.css (Tailwind v4 theme)
+└── test/           # fake backends, render helper
 ```
 
-Each feature folder owns its `pages/`, `components/`, and an `api.js` holding its endpoint functions. Shared code moves to `components/` only when a second feature needs it.
+**Routes today**
+
+| Path | Access |
+|---|---|
+| `/`, `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password`, `/p` | anyone |
+| `/login`, `/register` | signed out |
+| `/settings/security`, `/employer`, `/admin` | signed in (role pages: that role) |
+| `/student`, `/student/profile` | students |
+
+Each feature folder keeps its API calls in an `api.js` and its pages and components together. Shared code moves to `components/` or `hooks/` only when a second feature needs it.
 
 **Key mechanisms**
 - **Auth state.** `AuthProvider` is the single owner of sign-in state.
@@ -160,8 +170,13 @@ Each feature folder owns its `pages/`, `components/`, and an `api.js` holding it
     - A failed refresh or `UNAUTHENTICATED` → a `sessionEvents` 'expired' event, and the user is signed out.
 
   Details in auth-design §10.
-- **URL as state.** Discovery and explorer filters live in query parameters, so results can be shared and the back button works.
-- **Polling.** `useSubmissionPolling(id)` waits 1s, then 1.5×, capped at 5s, with a 2-minute ceiling. It stops on a final state or when the page is hidden (Page Visibility API).
+- **Loading data** (`hooks/useResource.js`): ignores responses that arrive after a newer request, a local update or unmount, and re-fetches if data was replaced mid-request, so a slow response can't overwrite newer state.
+- **Student writes.** Profile and visibility changes are sent one at a time (`features/students/api.js`), because each returns the whole profile. Student pages are keyed by user id, so switching accounts never shows another person's state.
+- **Unsaved work** (`hooks/useUnsavedChanges.js`): one guard per page asks before in-app navigation, tab close or sign-out. An ended session redirects without asking.
+- **Public profile** (`features/publicProfile/`): the token is read from `/p#<token>`, kept only in memory, removed from the address bar, and sent only as `X-Profile-Token`. The page adds `noindex`.
+- **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` imports the server code and fails if they drift. The server is the authority.
+- **URL as state** (later phases). Discovery and explorer filters live in query parameters, so results can be shared and the back button works.
+- **Polling** (Phase 7). `useSubmissionPolling(id)` waits 1s, then 1.5×, capped at 5s, with a 2-minute ceiling. It stops on a final state or when the page is hidden (Page Visibility API).
 - **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
 - **Design tokens.** Tailwind v4 is configured in CSS: the palette from the spec is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `fg`, `muted`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter.
 - **Status semantics.** `EvidenceStatusBadge` is the single place that maps a status to its color, icon and label. The labels are always: Claimed, Assessed, Partially demonstrated, Demonstrated.
@@ -180,6 +195,8 @@ x.validators.js   # zod schemas for body/query/params
 x.serializers.js  # role-specific output shaping (e.g., student vs employer view)
 x.test.js         # integration tests (supertest)
 ```
+
+**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `users` owns account deletion, which runs each module's deletion step in one transaction.
 
 **Request pipeline**
 
@@ -241,11 +258,15 @@ Comparing output against expected output and deciding the verdict happens **outs
 Submit:   Browser → API (validate, rate limit, store Submission QUEUED) → Redis evaluation job → 202
 Execute:  Exec worker claims (QUEUED→RUNNING, lease) → loads tests → sandbox → compare →
           insert Evaluation (unique submissionId+attempt) → Submission COMPLETED → enqueue evidence
-Evidence: Jobs worker → bump student.evidenceSeq → recalculate all affected skills from DB →
+Evidence: (Phase 9) Jobs worker → bump student.evidenceSeq → recalculate all affected skills from DB →
           conditional upsert SkillEvidence (seq guard) → append status-change events →
           rebuild CandidateSearchIndex entry (if discoverable)
 Read:     Browser polls /submissions/:id/status → final → fetches result + evidence
 Discover: Employer → API → single indexed query on candidateSearchIndex → serializer → page
+Profile:  Browser → API (session, role STUDENT, validate) → transaction (user guard) → MongoDB
+Claim:    … → transaction: guard → profile → counter < 30 → insert claim
+Share:    /p#token → browser keeps token in memory → GET /api/public/profile (X-Profile-Token)
+          → lookup by SHA-256 → allow-listed fields
 ```
 
 ## 8. Architecture decision records
@@ -267,3 +288,7 @@ Discover: Employer → API → single indexed query on candidateSearchIndex → 
 | ADR-13 | `EXECUTION_ENABLED` kill switch | Deploy everything or nothing | Lets us deploy the product without public code execution (S4) | One more config flag |
 | ADR-14 | Refresh tokens: `sessions` + `refreshTokens`, successor derived by HMAC (auth-design §2.4) | One token per session record; storing raw tokens to replay them | Duplicate refreshes get the same token (Q5) while only hashes are stored | A 10 s replay window, documented and accepted |
 | ADR-15 | Account deletion as an ordered list of steps in one transaction, after a committed session revocation | Background cleanup jobs; soft delete | A hard delete with no partial states (R5); later modules plug in a step + test | Each module must remember to register its step, which the no-leftovers test enforces |
+| ADR-16 | Public profile link: 256-bit token, only its hash stored, carried in the URL fragment and then the `X-Profile-Token` header | A stored slug; the token in the API path | A database leak yields no usable links; the token stays out of web-server and request-path logs; revocable | The link can be shown only once; the browser's own history may keep it |
+| ADR-17 | `claimedSkillsCount` changed in the same transaction as the claim | Count then insert; unlimited claims | The 30-claim limit holds under concurrency | A denormalized counter, with a reconcile command |
+| ADR-18 | `users.dataVersion` bumped inside every transaction that creates or overwrites student data | Checking the user exists outside the transaction | A write racing account deletion can't leave data behind (R5) | One extra write per student mutation |
+| ADR-19 | Each claim transaction writes to the skill it claims, only while the skill is `ACTIVE` | Checking the status before or inside the transaction without writing | A claim can't commit after the skill's retirement (P4-3) | Simultaneous claims of one skill are serialized |
