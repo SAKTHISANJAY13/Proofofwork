@@ -28,7 +28,7 @@ export default function Alert({ tone = 'info', title, children, onDismiss, class
       className={`flex gap-3 rounded-md border px-3 py-2.5 text-sm ${toneClass} ${className}`}
     >
       <Icon className={`mt-0.5 size-4 shrink-0 ${iconClass}`} aria-hidden="true" />
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="min-w-0 flex-1 space-y-0.5 break-words">
         {title && <p className="font-medium">{title}</p>}
         {children && <div className="text-muted">{children}</div>}
       </div>

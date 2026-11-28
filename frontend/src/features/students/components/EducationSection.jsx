@@ -1,8 +1,8 @@
+import Detail from '../../../components/Detail.jsx';
+import EditableSection from '../../../components/EditableSection.jsx';
 import Select from '../../../components/Select.jsx';
 import TextField from '../../../components/TextField.jsx';
 import { YEAR_MIN, educationPayload, validateEducation, yearMax } from '../validation.js';
-import Detail from './Detail.jsx';
-import EditableSection from './EditableSection.jsx';
 
 function yearOptions() {
   const years = [];

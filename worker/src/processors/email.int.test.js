@@ -65,4 +65,60 @@ describe('email queue end-to-end (real Redis)', () => {
     await queue.obliterate({ force: true });
     await queue.close();
   });
+
+  it('sends an invitation to the invited address and caps it per address', async () => {
+    const jobKey = randomBytes(32);
+    const sent = [];
+    const redis = conn();
+    const inviteQueue = `${queueName}-invite`;
+    const processor = createEmailProcessor({
+      env: { APP_BASE_URL: 'http://localhost:5173' },
+      logger: pino({ level: 'silent' }),
+      jobKey,
+      redis,
+      findInvite: async () => ({
+        orgId: 'abcdefabcdefabcdefabcdef',
+        email: 'invitee@example.com',
+        role: 'RECRUITER',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+      findOrganization: async () => ({ name: 'Acme Labs', status: 'ACTIVE' }),
+      transport: { send: async (m) => sent.push(m) },
+    });
+    const queue = new Queue(inviteQueue, { connection: conn() });
+    const events = new QueueEvents(inviteQueue, { connection: conn() });
+    const worker = new Worker(inviteQueue, processor, { connection: conn() });
+    await events.waitUntilReady();
+
+    const token = 'integration-invite-token-abcdefghij';
+    const results = [];
+    for (let i = 0; i < 6; i += 1) {
+      const job = await queue.add(
+        'send',
+        {
+          template: 'ORG_INVITE',
+          inviteId: '111111111111111111111111',
+          sealedToken: seal(jobKey, token),
+        },
+        EMAIL_JOB_OPTIONS,
+      );
+      results.push(await job.waitUntilFinished(events, 10_000));
+    }
+
+    expect(sent).toHaveLength(5);
+    expect(sent[0].to).toBe('invitee@example.com');
+    expect(sent[0].text).toContain(`/invite#token=${token}`);
+    expect(results.at(-1)).toEqual({ status: 'dropped', reason: 'recipient_cap' });
+    // The cap's key in Redis does not contain the address.
+    const capKeys = await redis.keys('email-cap:*');
+    expect(capKeys.length).toBeGreaterThan(0);
+    expect(capKeys.join(' ')).not.toContain('invitee');
+
+    await worker.close();
+    await events.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+    await redis.del(...capKeys);
+  });
 });

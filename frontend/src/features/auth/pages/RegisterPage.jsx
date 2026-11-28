@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Briefcase, GraduationCap } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
@@ -34,7 +34,14 @@ const ROLE_OPTIONS = [
 
 export default function RegisterPage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ fullName: '', email: '', password: '', role: 'STUDENT' });
+  const [params] = useSearchParams();
+  // An invitation links here with ?role=EMPLOYER. The choice stays the visitor's.
+  const [form, setForm] = useState(() => ({
+    fullName: '',
+    email: '',
+    password: '',
+    role: params.get('role') === 'EMPLOYER' ? 'EMPLOYER' : 'STUDENT',
+  }));
   const [errors, setErrors] = useState({});
   const [submit, { submitting, error }] = useSubmit(authApi.register);
 

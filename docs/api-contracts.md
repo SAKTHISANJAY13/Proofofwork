@@ -2,7 +2,7 @@
 
 Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
 
-**Implementation status:** §2, §3 (Phase 3) and §4–§6 (Phase 4) describe the running API. §7 onwards is the approved plan for later phases.
+**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5) describe the running API. The other sections are the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -27,6 +27,9 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 | 409 | `ALREADY_VERIFIED` | resend after verification |
 | 409 | `ALREADY_CLAIMED`, `CLAIM_LIMIT`, `SKILL_INACTIVE` | skill claims (§4) |
 | 404 | `NOT_CLAIMED` | removing a skill that isn't claimed |
+| 409 | `ALREADY_MEMBER`, `INVITE_EXISTS`, `LAST_OWNER`, `ORG_FIELDS_LOCKED`, `STALE_REVIEW` | organizations (§9, §12.1); `LAST_OWNER` also from account deletion |
+| 403 | `INVITE_EMAIL_MISMATCH` | accepting an invitation sent to another address |
+| 503 | `SERVICE_UNAVAILABLE` | the email queue or Redis is down |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | state-changing request with a non-JSON body |
 | 404 | `NOT_FOUND` | Also returned in place of 403 when merely confirming that something exists would leak information (e.g., a candidate who isn't discoverable) |
 | 409 | `CONFLICT` | unique violation, invalid state transition |
@@ -58,7 +61,7 @@ All POSTs need the CSRF header, including the public ones (see `/csrf`). Behavio
 | A5 | POST | `/login` | public | `{email, password}` | `200 {user}` + `pw_at`, `pw_rt` and a rotated `pw_csrf` | `401 INVALID_CREDENTIALS` (same for unknown email and wrong password) · `403 ACCOUNT_SUSPENDED` (only after a correct password) · `429` |
 | A6 | POST | `/refresh` | `pw_rt` cookie | — | `204` + rotated cookies. Duplicates within 10 s get the **same** new token | `401 REFRESH_INVALID`. Cookies cleared, anonymous `pw_csrf` issued. Reuse after the grace window revokes the session |
 | A7 | POST | `/logout` | none needed | — | `204`. Revokes the session (found from `pw_at` or `pw_rt`), clears cookies, anonymous `pw_csrf`. Safe to repeat | — |
-| A8 | GET | `/me` | auth | — | `200 {user: {id, email, fullName, role, status, emailVerified}, profile: null, org: null}`. `profile` and `org` are filled in by Phases 4 and 5 | `401 TOKEN_EXPIRED` (client refreshes) · `401 UNAUTHENTICATED` · `403 ACCOUNT_SUSPENDED` |
+| A8 | GET | `/me` | auth | — | `200 {user: {id, email, fullName, role, status, emailVerified}, profile: null, org: null}`. Both stay `null`: pages read `GET /students/me/profile` (P4-11) and `GET /organizations/me` (P5-13) | `401 TOKEN_EXPIRED` (client refreshes) · `401 UNAUTHENTICATED` · `403 ACCOUNT_SUSPENDED` |
 | A9 | POST | `/forgot-password` | public | `{email}` | **always `204`** | `429` |
 | A10 | POST | `/reset-password` | public | `{token, newPassword}` | `204`. Revokes **all** sessions, marks the email verified, **no automatic login** (decision A) | `400 TOKEN_INVALID` · `400 WEAK_PASSWORD` (the token is not consumed) |
 | A11 | POST | `/change-password` | auth | `{currentPassword, newPassword}` | `200 {user}`. Revokes **every** session including this one, issues a **new session** to this device (Q3) | `401 INVALID_CREDENTIALS` · `400 WEAK_PASSWORD` · `429` (5/15 min) |
@@ -74,7 +77,7 @@ All POSTs need the CSRF header, including the public ones (see `/csrf`). Behavio
 
 | # | Method | Path | Auth | Body | Success | Errors |
 |---|---|---|---|---|---|---|
-| U1 | DELETE | `/me` | auth (not admin) | `{password, confirm: "DELETE"}` | `204`. Sessions revoked first, then a hard delete in one transaction (database-design §4). Cookies cleared, anonymous `pw_csrf` | `401 INVALID_CREDENTIALS` · `400 VALIDATION_ERROR` (confirmation missing or wrong) · `403 FORBIDDEN` (admin) · `429` (5/15 min) |
+| U1 | DELETE | `/me` | auth (not admin) | `{password, confirm: "DELETE"}` | `204`. Sessions revoked first, then a hard delete in one transaction (database-design §4). Cookies cleared, anonymous `pw_csrf` | `401 INVALID_CREDENTIALS` (wrong password; with `details: {reason: "PASSWORD_CHANGED"}` when the password was accepted and then changed or reset before the deletion committed: nothing is deleted) · `401 UNAUTHENTICATED` (no session or account, including when another deletion of it committed first) · `400 VALIDATION_ERROR` (confirmation missing or wrong) · `403 FORBIDDEN` (admin) · `409 LAST_OWNER` (the only owner of an organization with other members) · `429` (5/15 min) |
 
 ## 4. Student — `/api/students/me` (implemented in Phase 4)
 
@@ -212,26 +215,49 @@ Another student's submission returns `404`.
 | GET | `/` | student | `[{skill, claimed, status, metrics, isStale, coverageCapped, lastAssessedAt}]`, grouped by status in the UI |
 | GET | `/skills/:skillId` | student | `{skill, status, claimed, rulesVersion, rule: {description, requirements:[{key, label, required, actual, met}]}, metrics, contributions: [{challenge, difficulty, attempts, passed, bestSubmissionId, bestVerdict, bestScore, firstPassedAt}], history: [{fromStatus, toStatus, trigger, at}], disclaimer}` |
 
-## 9. Organizations — `/api/organizations`
+## 9. Organizations (implemented in Phase 5)
 
-| Method | Path | Auth | Body | Response |
-|---|---|---|---|---|
-| POST | `/` | employer, verified, not already a member | `{name, website?, description?}` | `201 {org}` with status PENDING; the creator becomes OWNER (transaction) |
-| GET | `/me` | employer | — | my organization + my role, or `null` |
-| PATCH | `/:orgId` | owner | `{name?, website?, description?}` | org |
-| GET | `/:orgId/members` | member (any status) | — | `[{userId, fullName?, email, role, joinedAt}]`. Emails of fellow members are visible within the organization |
-| PATCH | `/:orgId/members/:userId` | owner | `{role}` | member; can't demote the last owner |
-| DELETE | `/:orgId/members/:userId` | owner, or self | — | `204`; the last owner can't leave |
-| GET | `/:orgId/invites` | owner | — | pending invites |
-| POST | `/:orgId/invites` | owner, org ACTIVE | `{email, role}` | `201`; queues an invite email; `409` if a pending invite already exists |
-| DELETE | `/:orgId/invites/:inviteId` | owner | — | `204` |
+### 9.1 `/api/organizations` — role `EMPLOYER`
 
-### `/api/invites`
+A `:orgId` that isn't the caller's organization answers `404`, whether or not it exists. A member without the needed role gets `403 FORBIDDEN`. Both are checked before the body is read, and again inside the transaction that makes a change.
 
-| Method | Path | Auth | Body | Response |
-|---|---|---|---|---|
-| GET | `/:token` | public | — | `{orgName, role, emailHint: "a***@x.com", expired}` |
-| POST | `/accept` | employer, verified | `{token}` | `200 {org}`. The logged-in email must match the invite email; `409` if already in an organization (D1) |
+| # | Method & path | Who | Body | Success | Errors (besides `400`/`401`/`403`) |
+|---|---|---|---|---|---|
+| O1 | `POST /` | *verified*, without an organization | `{name, website?, description?}` | `201 {role: "OWNER", organization}`, status `PENDING` | `403 EMAIL_NOT_VERIFIED` · `409 ALREADY_MEMBER` · `429` |
+| O2 | `GET /me` | employer | — | `200 {organization, role}`, or `200` with `data: null` | — |
+| O3 | `PATCH /:orgId` | owner | any of `name, website, description` | `200 {organization, role}` | `404` · `409 ORG_FIELDS_LOCKED` |
+| O4 | `POST /:orgId/resubmit` | owner | `{}` | `200 {organization, role}`: `REJECTED` → `PENDING` | `404` · `409 CONFLICT` (not `REJECTED`) · `429` |
+| O5 | `GET /:orgId/members` | any member, any status | — | `200 [{userId, fullName, email, role, joinedAt}]`, oldest first | `404` |
+| O6 | `PATCH /:orgId/members/:userId` | owner; organization `ACTIVE` | `{role: OWNER\|RECRUITER}` | `200` member | `403 ORG_NOT_ACTIVE` · `404` · `409 LAST_OWNER` |
+| O7 | `DELETE /:orgId/members/:userId` | owner, or the member themselves; **any status** | — | `204` | `404` · `409 LAST_OWNER` |
+| O8 | `GET /:orgId/invites` | owner, any status | — | `200 [invite]`: pending and unexpired, newest first | `404` |
+| O9 | `POST /:orgId/invites` | *verified* owner; organization `ACTIVE` | `{email, role}` | `201` invite | `403 ORG_NOT_ACTIVE` · `409 INVITE_EXISTS` / `ALREADY_MEMBER` (of **this** organization) · `429` · `503` |
+| O10 | `DELETE /:orgId/invites/:inviteId` | owner, any status | — | `204` | `404` (also another organization's invitation) |
+
+**Organization:** `{id, name, slug, website, description, status, reviewNote, createdAt}`. `status` is `PENDING | ACTIVE | REJECTED | SUSPENDED`; `reviewNote` is filled only while `REJECTED` or `SUSPENDED`.
+**Invite:** `{id, email, role, status, expiresAt, createdAt}`. No token or hash ever leaves the server.
+
+**Validation.** `name` 2–120 characters (control and invisible characters removed, whitespace collapsed). `website` an https address on a public domain, at most 200 characters, stored normalized. `description` at most 2000. `""` or `null` clears an optional field. Unknown fields (including `status` or `slug`) are rejected.
+
+**What can be edited (P5-4, P5-10):**
+
+| Field | `PENDING` / `REJECTED` | `ACTIVE` | `SUSPENDED` |
+|---|---|---|---|
+| name, website | yes | `409 ORG_FIELDS_LOCKED` | `409` |
+| description | yes | yes | `409` |
+
+Sending a locked field with its current value is not a change.
+
+**Invitations.** At most one pending invitation per address in an organization; valid 7 days; single use. O9 answers the same way whether or not the address has an account, is a student, or belongs to another organization. If the email can't be queued, the invitation is revoked and the answer is `503`. There is no resend endpoint: a client resends with O10 then O9. Removing or demoting a member revokes the pending invitations they sent (P5-9).
+
+### 9.2 `/api/invites`
+
+| # | Method & path | Who | Body | Success | Errors |
+|---|---|---|---|---|---|
+| I1 | `POST /preview` | public (CSRF header needed) | `{token}` | `200 {organizationName, role, emailHint: "a***@x.com", expiresAt}`. Uses nothing up | `400 TOKEN_INVALID` · `429` |
+| I2 | `POST /accept` | *verified* employer | `{token}` | `200 {organization, role}` | `400 TOKEN_INVALID` · `403 INVITE_EMAIL_MISMATCH` · `409 ALREADY_MEMBER` · `429` |
+
+The token travels only in the body, never in a path or query (P5-5). `TOKEN_INVALID` is the one answer for an unknown, expired, revoked or used invitation, and for one whose organization isn't `ACTIVE` (P5-6). A refused accept leaves the invitation usable.
 
 ## 10. Candidates (employer) — `/api/candidates`
 
@@ -289,14 +315,26 @@ All `employer+org`, and `:orgId` must be the caller's organization.
 
 ## 12. Admin — `/api/admin` (all `admin`)
 
+### 12.1 Organization review — `/api/admin/organizations` (implemented in Phase 5)
+
+| # | Method & path | Input | Success |
+|---|---|---|---|
+| AD1 | `GET /` | `status` (default `PENDING`), `cursor`, `limit` (≤ 50) | `200` summaries `{id, name, slug, website, status, revision, submittedAt, createdAt}`, oldest submission first; `meta: {nextCursor, limit}` |
+| AD2 | `GET /:id` | — | `200` detail: summary plus `{description, reviewNote, reviewedAt, owners: [{userId, fullName, email, emailVerified, joinedAt}], history: [{action, at, reason}]}` |
+| AD3 | `POST /:id/approve` | `{revision}` | `PENDING` → `ACTIVE`; emails the owners |
+| AD4 | `POST /:id/reject` | `{revision, reason}` | `PENDING` → `REJECTED`; emails the owners (the reason is shown in the app, not the email) |
+| AD5 | `POST /:id/suspend` | `{reason}` | `ACTIVE` → `SUSPENDED` |
+| AD6 | `POST /:id/reactivate` | `{}` | `SUSPENDED` → `ACTIVE` |
+
+AD3–AD6 return the AD2 detail. Errors: `404`; `409 CONFLICT` from any other status; `409 STALE_REVIEW` when `revision` no longer matches (the name or website changed, or it was resubmitted, since the admin loaded it); `400` (`reason` is 1–500 characters). Admins never manage membership.
+
+### 12.2 Other admin endpoints (planned)
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/stats` | users by role, organizations by status, submissions (24h/7d), verdict distribution, queue depths, INTERNAL_ERROR rate |
 | GET | `/users` | `q, role, status, cursor` |
 | PATCH | `/users/:id/status` | `{status: ACTIVE\|SUSPENDED, reason}` (audited) |
-| GET | `/organizations` | `status, cursor` |
-| POST | `/organizations/:id/approve` | PENDING → ACTIVE; notifies the owner by email |
-| POST | `/organizations/:id/suspend` | `{reason}` |
 | GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: INACTIVE` instead of DELETE) |
 | GET / POST | `/challenges` | list (all statuses) / create DRAFT |
 | GET / PATCH | `/challenges/:id` | full detail incl. reference solution / edit fields |

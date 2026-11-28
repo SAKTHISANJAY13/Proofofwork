@@ -8,6 +8,7 @@ import { decodeKey32, openSealed } from '@proofwork/shared/crypto';
 import { emailJobSchema } from '@proofwork/shared/queues';
 import { createApp } from '../app.js';
 import { parseEnv } from '../config/env.js';
+import { hashPassword } from '../lib/passwords.js';
 
 export const silentLogger = pino({ level: 'silent' });
 
@@ -163,6 +164,31 @@ export function createClient(app) {
 
 export const STRONG_PASSWORD = 'correct horse battery staple';
 export const OTHER_STRONG_PASSWORD = 'violet otters juggle quietly';
+
+let seedPasswordHash;
+
+/**
+ * Create a user directly in the database, then sign in through the real API. For tests
+ * that need more accounts than the registration rate limit allows.
+ */
+export async function seedUser(
+  ctx,
+  { email, role = 'EMPLOYER', verified = true, fullName = 'Test User' } = {},
+) {
+  seedPasswordHash ??= await hashPassword(STRONG_PASSWORD);
+  const user = await models.User.create({
+    email,
+    passwordHash: seedPasswordHash,
+    fullName,
+    role,
+    emailVerifiedAt: verified ? new Date() : null,
+  });
+  const client = await createClient(ctx.app).init();
+  const login = await client.post('/api/auth/login', { email, password: STRONG_PASSWORD });
+  if (login.status !== 200)
+    throw new Error(`login failed: ${login.status} ${JSON.stringify(login.body)}`);
+  return { client, user, id: String(user._id) };
+}
 
 /** Register + verify + log in a user through the real API. Returns a logged-in client. */
 export async function signUp(

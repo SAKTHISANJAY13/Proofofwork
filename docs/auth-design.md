@@ -121,6 +121,8 @@ The alternative was false logouts for people with several tabs open.
 
 A weak new password is checked **before** the reset token is consumed, so the link still works for a second try.
 
+**Writes follow the check.** Sign-in and change password verify the password, then write in a transaction that matches the account only if it is still `ACTIVE` with the same `passwordChangedAt` (database-design §2.6b). A sign-in with the old password that overlaps a reset creates no session (`401 INVALID_CREDENTIALS`), and of two simultaneous password changes only the first applies.
+
 ## 3. CSRF
 
 Cookies are sent automatically, so cross-site request forgery is blocked explicitly:
@@ -190,16 +192,35 @@ Steps 2 and 3 cost two indexed lookups per request. In return, logout, password 
 **Tokens.** Each is a 256-bit random value. The database stores only its SHA-256 hash. Unknown, used, cancelled and expired tokens all get the same `400 TOKEN_INVALID`.
 
 **What goes into an email job.**
-- The API queues `{template, userId, sealedToken?}`, where `sealedToken` is the raw token encrypted with **AES-256-GCM** using `JOB_PAYLOAD_KEY` (decision E).
+- The API queues one strict shape per kind of email, where `sealedToken` is the raw token encrypted with **AES-256-GCM** using `JOB_PAYLOAD_KEY` (decision E):
+
+| Templates | Job |
+|---|---|
+| `VERIFY_EMAIL`, `RESET_PASSWORD` | `{template, userId, sealedToken}` |
+| `ACCOUNT_EXISTS`, `PASSWORD_CHANGED` | `{template, userId}` |
+| `ORG_APPROVED`, `ORG_REJECTED` | `{template, userId, orgId}` |
+| `ORG_INVITE` | `{template, inviteId, sealedToken}` (the recipient may have no account) |
+
 - **Redis never holds an email address or a plaintext token.** The shared zod schema rejects any other field.
 - Jobs are removed from Redis once finished.
 
-**What the jobs worker does with a job.**
+**What the jobs worker does with a job** (repeated on every attempt).
 1. Validates the payload.
-2. Looks up the recipient by `userId`. If the account was deleted, the job is dropped.
-3. Enforces at most **5 emails per recipient per hour** across all templates. The Redis counter key is an HMAC of the user id.
-4. Decrypts the token. Decryption fails loudly if the payload was tampered with.
-5. Sends the email.
+2. Finds the recipient: the user by `userId`, or the address on the invitation. A deleted account, or an invitation that is no longer pending and unexpired, drops the job.
+3. For organization emails, drops the job unless the organization still has the status the email describes (`ACTIVE` for approval and invitations, `REJECTED` for rejection).
+4. Enforces at most **5 emails per address per hour** across all templates. The Redis counter key is an HMAC of the address.
+5. Decrypts the token. Decryption fails loudly if the payload was tampered with.
+6. Sends the email.
+
+**Known limit: the lookup/send race.** Steps 2 and 3 read the database and step 6 sends, with no lock between them (a database transaction can't include sending mail). Whatever changes in that gap, normally milliseconds, is not seen:
+
+| Changes in the gap | Result |
+|---|---|
+| The account is deleted | That one email still goes to the address. Its link, if any, is dead: deletion removed the token. Later jobs and retries are dropped |
+| An invitation is revoked, replaced or accepted, or its organization is suspended or deleted | The email is still sent. Accepting its link fails with `TOKEN_INVALID` |
+| An approved organization is suspended, or a rejected one is resubmitted | The now out-of-date notice is still sent |
+
+This is accepted: no email grants access by itself, because every link is checked again when it is used. The window is stated by tests in `worker/src/processors/email.test.js`. A slow mail transport (Phase 14) does not widen it, since the checks run immediately before the send.
 
 **Links put the token in the URL fragment,** for example `APP_BASE_URL/verify-email#token=…`.
 - Browsers never send the fragment to a server, so tokens can't appear in access logs or `Referer` headers.
@@ -210,7 +231,20 @@ Steps 2 and 3 cost two indexed lookups per request. In return, logout, password 
 - `console` (development only; startup is refused in production): prints the email straight to stdout, not through the logger.
 - `resend`: production, added in Phase 14.
 
-Templates: `VERIFY_EMAIL`, `ACCOUNT_EXISTS`, `RESET_PASSWORD`, `PASSWORD_CHANGED`.
+### 6.3 Invitation tokens
+
+| Concern | Handling |
+|---|---|
+| Generation | 256-bit random; only its SHA-256 is stored; 7 days; leaves `PENDING` exactly once |
+| Email job | The invitation id and the token sealed with AES-GCM; no address |
+| Link | `APP_BASE_URL/invite#token=…`: the fragment never reaches a server |
+| Browser | Kept in memory only (so it survives signing in), removed from the address bar, never in storage or history. A reload forgets it: reopen the email |
+| API | Only in a request body (P5-5). Request bodies aren't logged, including malformed and oversized ones. Responses never contain a token or its hash |
+| Preview (public) | Organization name, role, masked address, expiry. 30 / 15 min per IP |
+| Accept | A signed-in, verified employer **whose address matches**. A refusal doesn't use the invitation up |
+| Unusable | Unknown, expired, revoked, used, or organization not `ACTIVE`: the same `400 TOKEN_INVALID` (P5-6) |
+
+The `console` email transport prints links, including invitation links, to the worker terminal. It is refused in production.
 
 ## 7. Account deletion (Q6, R5)
 
@@ -218,20 +252,41 @@ Templates: `VERIFY_EMAIL`, `ACCOUNT_EXISTS`, `RESET_PASSWORD`, `PASSWORD_CHANGED
 
 1. **Admins:** `403`, since admin accounts can't be deleted through the API.
 2. **Re-authentication:** the password is verified (`401` if wrong). The route is rate limited.
-3. **Revoke first:** every session is revoked, and that change is committed **before** anything is deleted. If a later step fails, every device is still signed out.
-4. **One transaction** runs the ordered steps in `ACCOUNT_DELETION_STEPS` and writes an audit entry `{action: ACCOUNT_DELETED, role, at}` with **no user id or email**. If any step fails, nothing is deleted.
+3. **Check, then revoke:** a step may refuse first (the only owner of an organization with other members gets `409 LAST_OWNER`, nothing changes). Then every session is revoked, only if the password is still the verified one (§7.1), and that change is committed **before** anything is deleted. If a later step fails, every device is still signed out. (If the other owner steps down between the check and the transaction, it aborts: the account is kept, signed out.)
+4. **One transaction** runs the ordered steps in `ACCOUNT_DELETION_STEPS` and writes an audit entry `{action: ACCOUNT_DELETED, role, at}` with **no user id or email**. The last step removes the account only if it is still there with the verified password (§7.1, §7.2). If any step fails, nothing is deleted.
 5. **Response:** `204`. Session cookies are cleared and an anonymous CSRF token is issued.
 
-**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Implemented steps: `refreshTokens`, `sessions`, `authTokens`, `studentSkills`, `studentProfiles` (including the public-link hash) and the `users` record.
+**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Implemented steps: `refreshTokens`, `sessions`, `authTokens`, `studentSkills`, `studentProfiles` (including the public-link hash), `organizationMembership`, `organizationReferences`, `auditReferences` and the `users` record (database-design §4).
 
 **Extension rule for later phases.** Every module that stores personal data must:
 - add its own step to `ACCOUNT_DELETION_STEPS`, and
-- extend the "no leftovers" test. That test seeds the user's data, deletes the account, then searches **every collection** for the user's id, email, session ids, token hashes, profile id and text, public-link hash and claim ids.
-- if it writes student data, call the user guard first (database-design §2.6b), so a write racing deletion can't recreate data.
+- extend the "no leftovers" tests. They seed the user's data, delete the account, then search **every collection** for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references.
+- if it writes data linked to a user, use a user guard (database-design §2.6b), so a write racing deletion can't recreate data. Authentication operations are covered the same way (`authDeletionRaces.test.js` forces both orders).
 
-Data that stays elsewhere for a while is covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
-- email jobs for deleted users are dropped when they run
-- Redis counters hold only keyed hashes and expire within an hour
+### 7.1 A password change or reset during a deletion
+
+**Policy (R7): a deletion is authorized by the password it verified, and whichever commits first wins.** If a change or reset commits before the deletion does, the deletion is refused and the current password must be confirmed again. So an owner who resets a stolen password stops a deletion that was confirmed with the old one.
+
+| The change or reset commits… | Result |
+|---|---|
+| Before the password check | The old password is simply wrong: `401 INVALID_CREDENTIALS`; nothing changes |
+| After the check, before sessions are revoked | The deletion is refused (`401 INVALID_CREDENTIALS`, `details.reason: PASSWORD_CHANGED`) and revokes no session |
+| After sessions are revoked, before the deletion commits | The deletion is refused the same way, and nothing is deleted or recorded as deleted. Sessions it revoked stay revoked; a change keeps the new session it issued |
+| Not before the deletion commits | The change or reset doesn't happen: `401 UNAUTHENTICATED` for a change, `400 TOKEN_INVALID` for a reset |
+
+How it holds: the account's `passwordChangedAt` is read with the password hash. Revocation runs in a transaction that first writes the account only if that value is unchanged (`lockUser`), and the last deletion step removes the account only if it is unchanged. A change or reset writes the same document, so one running at the same time conflicts, and whichever commits second retries and sees the other's result. `authDeletionRaces.test.js` forces each order.
+
+The security page uses `details.reason` to say that the account wasn't deleted because the password changed, clears the password field and asks for it again; without it, the password is reported as incorrect.
+
+### 7.2 Overlapping deletions
+
+**Only one deletion of an account succeeds.** Another one running at the same time answers `401 UNAUTHENTICATED`, the same as a request for an account that no longer exists. The last step removes the account or throws, so the losing transaction rolls back completely: organization cleanup happens once, and exactly one `ACCOUNT_DELETED` entry (and one of any organization entry) is written. If the first deletion fails and rolls back, the other can still succeed.
+
+### 7.3 Data outside the database
+
+Covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
+- email jobs for deleted users are dropped when they run (§6.2 describes the one narrow exception)
+- Redis rate-limit counters are keyed by IP address, a keyed hash of an email, or a user or organization id, and expire with their window (at most 24 hours, the per-organization invitation limit)
 - logs and backups follow the retention policy
 
 ## 8. Authorization model
@@ -242,17 +297,17 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 - Self-registration offers only STUDENT or EMPLOYER. ADMIN comes only from the CLI (S7).
 
 **Layer 2: state gates (route level).**
-- `requireVerified`: `emailVerifiedAt != null`, otherwise `403 EMAIL_NOT_VERIFIED`. Built in Phase 3; later phases apply it to `POST /submissions`, `POST /submissions/:id/retry`, all `/candidates`, organization create and invite accept.
-- `requireActiveOrg` (Phase 5): loads the membership and organization and requires `org.status === ACTIVE`. Applied to `/candidates` and to shortlists and notes.
+- `requireVerified`: `emailVerifiedAt != null`, otherwise `403 EMAIL_NOT_VERIFIED`. Built in Phase 3. Applied to organization creation, invitation create and accept (Phase 5); later phases apply it to `POST /submissions`, `POST /submissions/:id/retry` and all `/candidates`.
+- `requireActiveOrg` (built in Phase 5): loads the caller's own membership and organization and requires `status === ACTIVE`, otherwise `403 ORG_NOT_ACTIVE`. It will be applied to `/candidates` and to shortlists and notes (Phases 11 and 12).
 
-**Layer 3: resource policies** (service level, `lib/policies.js`, added by the phases that need them):
+**Layer 3: resource policies** (service level, `lib/policies.js`, added by the phases that need them). Organization routes check membership in middleware (`requireOrgMember`) before reading the body, and again inside the transaction that writes:
 
 | Policy | Rule |
 |---|---|
 | `assertOwnsSubmission(user, sub)` | `sub.studentId == user.id`, otherwise **404** |
-| `assertOrgMember(user, orgId, {roles, requireActive})` | membership exists for that organization (+ role, + active), otherwise 403/404 |
+| `assertOrgMember(userId, orgId, {roles, session})` | membership exists for that organization, otherwise **404**; lacking the role, `403` |
 | `assertCandidateVisible(studentId)` | profile `discoverable`, user ACTIVE (a live check, not the search index), otherwise **404** |
-| `assertNotLastOwner(orgId, userId)` | used on demote, remove or leave |
+| `assertNotLastOwner(orgId, session)` | after a demotion, removal or departure, an owner must remain, otherwise `409 LAST_OWNER` |
 | `assertNoteEditable(user, note)` | author (edit); author or OWNER (delete) |
 
 `:orgId` in a URL is never trusted on its own: it must equal the caller's membership `orgId`.
@@ -263,7 +318,20 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 
 **Link-token access (Phase 4).** `GET /public/profile` has no session. The credential is the 256-bit token in `X-Profile-Token`, looked up by hash; the owner must be an `ACTIVE` student, otherwise a uniform 404 (api-contracts §5).
 
-**Authorization-matrix test** (`backend/src/test/authzMatrix.test.js`): every route × {anonymous, unverified student, student, employer, admin, suspended}. Each later phase adds its routes to it.
+**Authorization-matrix test** (`backend/src/test/authzMatrix.test.js`): every route × {anonymous, unverified student, student, employer, admin, suspended}. Each later phase adds its routes to it. `organizationMatrix.test.js` adds the relationships: owner, recruiter, another organization's owner, and owners of pending, rejected and suspended organizations, including cross-organization ids.
+
+### Organization permissions (Phase 5)
+
+| Action | Owner | Recruiter | Organization status |
+|---|---|---|---|
+| View the organization and member list (with emails) | ✓ | ✓ | any |
+| Edit details | ✓ | — | name and website until approval; description until suspension |
+| Resubmit for review | ✓ | — | `REJECTED` |
+| Invite; change a role | ✓ | — | `ACTIVE` |
+| List and revoke invitations; remove a member | ✓ | — | any |
+| Leave | ✓ (not the last owner) | ✓ | any |
+
+Members of other organizations get `404`; students and admins `403`. Admins review organizations (approve, reject, suspend, reactivate) but never manage membership. Creating an organization, inviting and accepting need a verified email.
 
 ### Permission matrix (summary)
 
@@ -275,7 +343,7 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 | View a public profile with its link | anyone who has the link | | | | |
 | Submit code | ✓ verified | — | — | — | — |
 | Create organization | — | ✓ verified (if none) | — | — | — |
-| Edit organization, members, invites | — | Owner: edit and view members only | — | ✓ | ✓ (suspend) |
+| Edit organization, members, invites | — | Owner: edit, view and remove members (below) | — | ✓ | review only |
 | Discover, view, compare candidates | — | ✗ | ✓ | ✓ | ✗ (admins use admin views) |
 | Shortlist & notes | — | ✗ | ✓ | ✓ (+ delete any note) | ✗ |
 | Challenges, tests, regrade | — | — | — | — | ✓ |
@@ -295,11 +363,14 @@ Data that stays elsewhere for a while is covered in [deployment.md §6](deployme
 | `POST /auth/forgot-password` | 3 / hour | email | reject (503) | implemented |
 | `POST /auth/verify-email/resend` | 3 / hour | user | reject (503) | implemented |
 | `POST /auth/change-password`, `DELETE /users/me` | 5 / 15 min | user | reject (503) | implemented |
-| Emails delivered | 5 / hour | recipient (worker) | — | implemented |
+| Emails delivered | 5 / hour | recipient address, hashed (worker) | job fails and retries | implemented |
 | `GET /public/profile` | 60 / min | IP | **allow** (read-only; the token protects it) | implemented |
 | `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | Phase 7 |
 | `GET /candidates*` | 120 / min | user | allow | Phase 11 |
-| Organization invites | 20 / day | org | reject | Phase 5 |
+| `POST /organizations` + resubmit | 5 / hour | user | reject (503) | implemented |
+| Organization invites | 20 / day | organization (from the verified membership) | reject (503) | implemented |
+| `POST /invites/preview` | 30 / 15 min | IP | reject (503) | implemented |
+| `POST /invites/accept` | 10 / 15 min | user | reject (503) | implemented |
 | Everything else | 300 / min | user or IP | allow | not yet built |
 
 **Why limits reject requests when Redis is down.** The library passes store errors to `next(err)` instead of throwing. The wrapper turns those into `503`, so taking Redis down can't switch brute-force protection off. A limit that's exceeded answers `429 RATE_LIMITED` with `Retry-After`.
@@ -340,6 +411,7 @@ No API path creates admins.
 | `MONGODB_URI_EXECUTION` (scoped user) | execution worker | Phase 8 |
 | `REDIS_URL` | API, both worker roles | |
 | `RESEND_API_KEY` | jobs worker only | Phase 14 |
-| `CURSOR_HMAC_SECRET` | API | Phase 11 (pagination) |
+
+Pagination cursors are signed with `TOKEN_HMAC_SECRET` under a per-list label, so they need no secret of their own (built in Phase 5).
 
 Every service validates its environment with zod and refuses to start if anything required is missing or malformed. Error messages name the variable, never its value. `.env` files are git-ignored, and every app has a documented `.env.example` that includes commands to generate each secret.

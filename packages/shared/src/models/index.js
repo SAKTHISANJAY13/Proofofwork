@@ -6,3 +6,6 @@ export { AuditLog } from './AuditLog.js';
 export { Skill } from './Skill.js';
 export { StudentProfile } from './StudentProfile.js';
 export { StudentSkill } from './StudentSkill.js';
+export { Organization } from './Organization.js';
+export { OrganizationMember } from './OrganizationMember.js';
+export { OrganizationInvite } from './OrganizationInvite.js';

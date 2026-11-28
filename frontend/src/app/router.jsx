@@ -1,7 +1,14 @@
 import { createBrowserRouter } from 'react-router';
 import AppLayout from '../layouts/AppLayout.jsx';
 import HomePage from '../features/home/HomePage.jsx';
-import RoleHomePage from '../features/home/RoleHomePage.jsx';
+import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
+import ReviewDetailPage from '../features/admin/pages/ReviewDetailPage.jsx';
+import ReviewListPage from '../features/admin/pages/ReviewListPage.jsx';
+import InvitePage from '../features/invites/pages/InvitePage.jsx';
+import OrganizationLayout from '../features/organizations/OrganizationLayout.jsx';
+import MembersPage from '../features/organizations/pages/MembersPage.jsx';
+import OrganizationDetailsPage from '../features/organizations/pages/OrganizationDetailsPage.jsx';
+import OrganizationOverviewPage from '../features/organizations/pages/OrganizationOverviewPage.jsx';
 import PublicProfilePage from '../features/publicProfile/pages/PublicProfilePage.jsx';
 import StudentHomePage from '../features/students/pages/StudentHomePage.jsx';
 import StudentProfilePage from '../features/students/pages/StudentProfilePage.jsx';
@@ -49,6 +56,8 @@ export const routes = [
       { path: 'reset-password', element: <ResetPasswordPage /> },
       // Public profile: the secret is in the URL fragment (/p#<token>).
       { path: 'p', element: <PublicProfilePage /> },
+      // Invitation: the secret is in the URL fragment (/invite#token=…).
+      { path: 'invite', element: <InvitePage /> },
 
       // Signed-in only
       {
@@ -64,11 +73,25 @@ export const routes = [
           },
           {
             element: <RequireRole roles={['EMPLOYER']} />,
-            children: [{ path: 'employer', element: <RoleHomePage role="EMPLOYER" /> }],
+            children: [
+              {
+                path: 'employer',
+                element: <OrganizationLayout />,
+                children: [
+                  { index: true, element: <OrganizationOverviewPage /> },
+                  { path: 'organization', element: <OrganizationDetailsPage /> },
+                  { path: 'organization/members', element: <MembersPage /> },
+                ],
+              },
+            ],
           },
           {
             element: <RequireRole roles={['ADMIN']} />,
-            children: [{ path: 'admin', element: <RoleHomePage role="ADMIN" /> }],
+            children: [
+              { path: 'admin', element: <AdminHomePage /> },
+              { path: 'admin/organizations', element: <ReviewListPage /> },
+              { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
+            ],
           },
         ],
       },

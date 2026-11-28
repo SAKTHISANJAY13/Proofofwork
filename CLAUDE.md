@@ -1,14 +1,15 @@
 # CLAUDE.md — working rules for ProofWork
 
-Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
+Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4/P5 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
 
 ## Status
 
 | Phase                                                                          | State                                                                                   |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                                                 |
-| **5 Organizations**                                                            | next; needs an approved plan                                                            |
-| 6–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
+| 5 Organizations                                                                | ✅ done                                                                                 |
+| **6 Challenge management**                                                     | next; needs an approved plan                                                            |
+| 7–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
 
 ## How we work
 
@@ -24,13 +25,14 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 
 **Module boundaries** (`backend/src/modules/`):
 
-| Module     | Owns                                                    | Notes                                                                         |
-| ---------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `auth`     | users (credentials), sessions, refresh and email tokens |                                                                               |
-| `users`    | account deletion                                        | runs every module's deletion step                                             |
-| `students` | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public` |
-| `skills`   | skills                                                  | search, categories, seeding; exports `toSkillView`                            |
-| `health`   | —                                                       |                                                                               |
+| Module          | Owns                                                    | Notes                                                                         |
+| --------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `auth`          | users (credentials), sessions, refresh and email tokens |                                                                               |
+| `users`         | account deletion                                        | runs every module's deletion step                                             |
+| `students`      | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public` |
+| `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                            |
+| `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                     |
+| `health`        | —                                                       |                                                                               |
 
 A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/crypto`, `/text`).
 
@@ -57,10 +59,12 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 
 ## Authentication and authorization (docs/auth-design.md)
 
-- Never store or log raw tokens or passwords; tokens are stored as hashes. Email job payloads carry `userId` + an AES-GCM `sealedToken`, never an address or plaintext token.
-- Guards: `authenticate` → `requireRole(...)` → `requireVerified` (→ `requireActiveOrg` from Phase 5). Unsafe methods need CSRF (applied globally).
+- Never store or log raw tokens or passwords; tokens are stored as hashes. Email job payloads carry ids (`userId`, `orgId` or `inviteId`) + an AES-GCM `sealedToken`, never an address or plaintext token.
+- Guards: `authenticate` → `requireRole(...)` → `requireVerified` (→ `requireActiveOrg`, for candidate data). Unsafe methods need CSRF (applied globally).
 - Identity comes only from the session (`req.user.id`). Own-data routes are `/…/me/…` and take no user id.
-- Every new route goes into the authorization matrix (`backend/src/test/authzMatrix.test.js`).
+- A `:orgId` is never trusted: `requireOrgMember` answers 404 to non-members, and services re-check inside the transaction (`lib/policies.js`). Admins review organizations but never manage members.
+- Every new route goes into the authorization matrix (`backend/src/test/authzMatrix.test.js`); organization routes also into `organizationMatrix.test.js`.
+- Invitation tokens travel only in request bodies; the frontend keeps them in memory only (`features/invites/`).
 
 ## Public profile security (docs/api-contracts.md §5)
 
@@ -79,11 +83,13 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ## Transaction and data invariants
 
 - Multi-document writes use `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
-- Any transaction that **creates or overwrites student data** calls `guardActiveUser(userId, session)` first (increments `users.dataVersion`), so it can't race account deletion.
+- Any transaction that **creates or overwrites a user's data** calls a guard from `lib/userGuard.js` first (they increment `users.dataVersion`), so it can't race account deletion: `guardActiveUser`; `lockUser` for sign-in and password changes (matching the verified `passwordChangedAt`); `guardAccountByEmail` when recording someone's address (invitations).
+- Every transaction that changes an organization, its members or its invitations calls `guardOrg` first, re-checks the caller's role, and keeps at least one owner.
 - `studentProfiles.claimedSkillsCount` changes only together with the claim insert or delete, and the insert only after a conditional increment below 30. Never write it from input. Repair: `npm run db:reconcile-claims` (API stopped).
 - A claim transaction ends with `guardActiveSkill` (bumps `skills.claimVersion` only while `ACTIVE`), so no claim commits after a retirement. Anything that retires a skill must write the skill document.
 - `users.fullName` is the only copy of a name.
 - Account deletion is a hard delete (R5). **A new collection holding personal data adds a step to `ACCOUNT_DELETION_STEPS`** and extends the no-leftovers test.
+- Account deletion is authorized by the password it verified (R7): it revokes sessions and removes the user only while `passwordChangedAt` is unchanged. Anything that changes a password must set `passwordChangedAt`. Only one overlapping deletion succeeds: the `user` step must stay last and must throw when it removes nothing (P5-17).
 - Services receive `clock` and use `clock.now()`, never `new Date()`, so time-based behaviour stays testable.
 
 ## Frontend conventions
@@ -95,14 +101,15 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ## UI design system
 
 - Tailwind v4 tokens in `src/styles/index.css`: `canvas` #171E26, `surface` #202A35, `elevated` #293642, `line` #3A4753, `fg` #E8EDF0, `muted` #A7B3BC, `accent` #4F9D91, `accent-2` #D6A45D, `success`, `warning`, `danger`. Use the names, never hex values. Font: Inter. Icons: Lucide.
-- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place a status gets a label and colour).
+- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status).
 - Professional and calm: no gradients, neon, glassmorphism, decorative charts, empty cards or pill clutter. Every screen has loading, empty and error states, works at 390 px, and is keyboard-usable with accessible names.
 
 ## Testing requirements
 
 - Tests are part of each change (Vitest beside the code). Cover authorization, validation, privacy and concurrency, not only the happy path.
 - Backend: `buildTestApp()` / `createClient()` / `signUp()` (`backend/src/test/helpers.js`): in-memory replica set, fake email queue, controllable clock. `app.js` takes injected dependencies; `server.js` wires real ones. Integration tests (`*.int.test.js`) use the `redis-test` container.
-- Frontend: `installFakeBackend()` / `installStudentBackend()` + `renderApp()` (`src/test/`).
+- Frontend: `installFakeBackend()` / `installStudentBackend()` / `installOrganizationBackend()` + `renderApp()` (`src/test/`).
+- Races: force the order with `interleave()` (`backend/src/test/interleave.js`) rather than relying on repeated runs.
 - End-to-end: Playwright in `e2e/` against the real stack.
 
 ## Commands

@@ -9,7 +9,7 @@
 - **Ownership** says which module writes a collection. Other modules read only.
 - MongoDB runs as a replica set, even a single node in development. That allows multi-document transactions where noted (e.g., creating an organization and its owner membership together).
 
-**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4). The other collections are the approved design for later phases.
+**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5). The other collections are the approved design for later phases.
 
 ## 1. Entity overview
 
@@ -51,7 +51,7 @@ erDiagram
 | emailVerifiedAt | Date \| null | Gates submitting and searching (S3) |
 | lastLoginAt | Date \| null | |
 | passwordChangedAt | Date \| null | Set on change or reset (all sessions are revoked at the same time) |
-| dataVersion | Number = 0 | Concurrency guard for student data (§2.6b). Never returned by the API |
+| dataVersion | Number = 0 | Concurrency guard against account deletion and password changes (§2.6b). Never returned by the API |
 
 Indexes: `{email: 1}` unique (implemented) · `{role: 1, status: 1, createdAt: -1}` for the admin user list, added in Phase 13.
 
@@ -183,47 +183,67 @@ So no claim commits after its skill's retirement. Anything that retires a skill 
 
 #### 2.6b User guard (`users.dataVersion`)
 
-A request that passed authentication could still be writing while the account is being deleted. So every transaction that can **create or overwrite** student data (profile update, visibility change, public-link creation, claim) first increments `users.dataVersion`, matching only an `ACTIVE` user. It therefore write-conflicts with the deletion of that same document: whichever transaction commits second retries, sees the result, and a deleted account gets nothing written. Removing a claim and revoking a link don't need the guard: they cannot create data.
+A request that passed authentication could still be writing while the account is being deleted. So every transaction that can **create or overwrite** a user's data first increments `users.dataVersion` (`lib/userGuard.js`). It therefore write-conflicts with the deletion of that same document: whichever transaction commits second retries, sees the result, and a deleted account gets nothing written. Removing a claim and revoking a link don't need the guard: they cannot create data.
+
+| Where | Guard |
+|---|---|
+| Profile update, visibility, public link, claim; organization creation; invitation accept and create (the sender); resend verification | `guardActiveUser`: the account must be `ACTIVE`, otherwise `401` |
+| Sign-in, password change | `lockUser`, matching `ACTIVE` **and the `passwordChangedAt` that was verified**, so no session can follow a deletion or a password change |
+| Forgot password; re-registering an unverified address | `lockUser`; if the account has gone, nothing is sent (forgot password) or registration creates a new account |
+| Invitation create (the **invited** address) | `guardAccountByEmail`: writes that account if there is one, so a deletion running at the same time conflicts and erases the invitation too |
+| Account deletion (the session revocation) | `lockUser`, matching the verified `passwordChangedAt`; the final delete matches it too, so a password change, reset or another deletion committing first refuses this one (R7 and P5-17, auth-design §7.1–7.2) |
+
+Operations that only change existing records (verify email, reset password, refresh, sign-out) conflict with the deletion on those records themselves.
+
+After a deletion commits, its address is free: it can be registered or invited like any other. No list of deleted addresses is kept.
 
 ### 2.7 `organizations` (owner: organizations)
 
 | Field | Type | Notes |
 |---|---|---|
-| name | String (2–120) | |
-| slug | String | **unique** |
-| website | String (https URL), optional | |
-| description | String (≤2000) | |
-| status | enum `PENDING \| ACTIVE \| SUSPENDED` | default `PENDING` (P3) |
-| createdBy | ObjectId → users | |
-| reviewedBy, reviewedAt, reviewNote | | Admin audit |
+| name | String (2–120) | Not unique |
+| slug | String | **unique**, never changes (from the first name, with a random suffix on collision) |
+| website | String (https URL, ≤200) \| null | |
+| description | String (≤2000) \| null | |
+| status | enum `PENDING \| ACTIVE \| REJECTED \| SUSPENDED` | default `PENDING` (P3, P5-1) |
+| revision | Number | +1 on a name or website change and on resubmission; approve and reject must match it (P5-11) |
+| membershipVersion | Number | Organization guard (§2.9a); never returned |
+| createdBy | ObjectId → users \| null | Cleared when that account is deleted |
+| submittedAt | Date | Orders the review queue |
+| reviewedBy, reviewedAt, reviewNote | | The latest decision; the note (≤500) is the rejection or suspension reason |
 
-Indexes: `{slug: 1}` unique · `{status: 1, createdAt: -1}`.
+Indexes: `{slug: 1}` unique · `{status: 1, submittedAt: 1, _id: 1}`.
 
 ### 2.8 `organizationMembers` (owner: organizations)
 
 | Field | Type | Notes |
 |---|---|---|
-| orgId | ObjectId → organizations | |
-| userId | ObjectId → users (role EMPLOYER) | |
-| role | enum `OWNER \| RECRUITER` | |
+| orgId | ObjectId → organizations | immutable |
+| userId | ObjectId → users (role EMPLOYER) | immutable |
+| role | enum `OWNER \| RECRUITER` | `createdAt` is when they joined |
 
-Indexes: `{orgId: 1, userId: 1}` unique · **`{userId: 1}` unique** (enforces D1: one organization per employer).
+Indexes: **`{userId: 1}` unique** (D1: one organization per employer) · `{orgId: 1, userId: 1}` unique · `{orgId: 1, role: 1}`.
 
-Rule enforced in the service: an organization always keeps at least one OWNER. The last owner cannot leave or be demoted.
+An organization always keeps at least one OWNER: the last owner cannot leave, be removed or be demoted.
 
 ### 2.9 `organizationInvites` (owner: organizations)
 
 | Field | Type | Notes |
 |---|---|---|
-| orgId | ObjectId | |
-| email | String (lowercased) | |
+| orgId | ObjectId | immutable |
+| email | String (lowercased) | immutable |
 | role | enum `OWNER \| RECRUITER` | |
-| tokenHash | String | **unique** |
-| invitedBy | ObjectId | |
-| expiresAt | Date | 7 days |
+| tokenHash | String | **unique**, immutable; the raw token is never stored |
+| invitedBy | ObjectId \| null | Cleared when that account is deleted |
+| status | enum `PENDING \| ACCEPTED \| REVOKED \| EXPIRED` | Leaves `PENDING` once. `EXPIRED` is set when a newer invitation replaces an expired one; expiry itself is always checked by date |
+| expiresAt | Date | 7 days, immutable |
 | acceptedAt, acceptedBy, revokedAt | | |
 
-Indexes: `{tokenHash: 1}` unique · `{orgId: 1, email: 1, acceptedAt: 1}` · TTL `{expiresAt: 1}` with a 30-day grace period (kept for audit, then removed).
+Indexes: `{tokenHash: 1}` unique · `{orgId: 1, email: 1}` unique **where `status = PENDING`** · `{orgId: 1, status: 1, createdAt: -1}` · `{email: 1}` · TTL on `expiresAt` + 30 days. `createdAt` only (no `updatedAt`).
+
+#### 2.9a Organization guard (`organizations.membershipVersion`)
+
+Two owners could each remove the other: each transaction would count two owners in its own snapshot, delete a different document, and both would commit, leaving none (write skew). So every transaction that changes an organization's details, status, members or invitations **writes the organization document first** (`guardOrg`). The later transaction conflicts, retries and sees the other's result. It then re-checks the caller's role, makes the change, and confirms an owner remains. Changes within one organization therefore commit one at a time.
 
 ### 2.10 `challenges` (owner: challenges; written by admin)
 
@@ -407,11 +427,31 @@ Notes are editable by their author and deletable by the author or an OWNER.
 
 ### 2.19 `auditLogs` (owner: admin)
 
-Implemented in Phase 3: `{action, role, details, at}` with `action ∈ ACCOUNT_DELETED | ADMIN_CREATED`. Index `{action: 1, at: -1}`.
+| Field | Type | Notes |
+|---|---|---|
+| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5) |
+| role | String | The actor's platform role |
+| actorId | ObjectId → users | Who did it (organization events) |
+| targetType, targetId | `ORGANIZATION`, ObjectId | What it was done to |
+| subjectId | ObjectId → users | The member affected (join, role change, removal) |
+| details | Object | Review events `{revision, reason?}` (`reasonRedacted` after redaction); role change `{from, to}`; join `{role}`; removal `{left}` |
+| at | Date | There are no `createdAt` / `updatedAt` fields |
+
+Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{actorId: 1, at: -1}`. There is no index on `subjectId` (§3). Entries never contain an email address.
 
 **`ACCOUNT_DELETED` entries contain no user id or email** (R5): only the role and the time.
 
-Phase 13 adds `actorId`, `targetType` and `targetId` for admin actions (approve or suspend an organization, suspend a user, publish, retag, regrade, backfill, view source code) and organization ownership changes. It also adds indexes `{targetType: 1, targetId: 1, at: -1}` · `{actorId: 1, at: -1}`. Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
+**Retention (organization entries).**
+
+| When | What happens to the entries |
+|---|---|
+| The organization exists | Kept in full, including the admin's rejection and suspension reasons (`details.reason`, free text) |
+| A person deletes their account | Their `actorId` and `subjectId` are removed. The event, time, role and other details stay. Reasons are **not** edited if the organization remains, so a reason that names them still does |
+| The organization is permanently deleted (its only member deletes their account) | Every `details.reason` for it is erased and `details.reasonRedacted: true` is set, in the same transaction. Action, time, role, `targetId`, `details.revision` and the `actorId` of people who still have accounts (including the reviewing admin) stay. If the deletion rolls back, nothing is redacted |
+
+Audit entries have no expiry.
+
+Phase 13 will add further admin actions (suspend a user, publish, retag, regrade, backfill, view source code). Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
 
 ## 3. Query patterns → index map
 
@@ -429,6 +469,15 @@ Phase 13 adds `actorId`, `targetType` and `targetId` for admin actions (approve 
 | Evidence recalculation input | evaluations + submissions | `studentId, challengeId` |
 | Challenge explorer | challenges | `status, difficulty, publishedAt` / `status, skillIds` |
 | Load tests for execution | challengeTestCases | `challengeId, visibility, order` |
+| My organization; is the caller a member | organizationMembers | `userId` / `orgId, userId` |
+| Member list; owners of an organization | organizationMembers | `orgId, userId` / `orgId, role` |
+| Admin review queue (cursor on `submittedAt, _id`) | organizations | `status, submittedAt, _id` |
+| Invitation by token | organizationInvites | `tokenHash` |
+| Pending invitations; those a member sent | organizationInvites | `orgId, status, createdAt` |
+| Invitations to an address (account deletion) | organizationInvites | `email` |
+| Review history; reason redaction | auditLogs | `targetType, targetId, at` |
+| Audit entries by actor (account deletion) | auditLogs | `actorId, at` |
+| **Not indexed**, account deletion only | auditLogs `subjectId`; organizationInvites `invitedBy`, `acceptedBy`; organizations `createdBy` | Full collection scan. Fine at MVP size; add indexes before `auditLogs` grows large |
 | Discovery | candidateSearchIndex | see §2.16 |
 | Organization shortlist | savedCandidates | `orgId, createdAt` |
 | Reaper | submissions | `state, enqueuedAt` / `state, lease.expiresAt` |
@@ -437,10 +486,11 @@ Phase 13 adds `actorId`, `targetType` and `targetId` for admin actions (approve 
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first.<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `studentSkills` → `studentProfiles` (including the public-link hash) → `users`. Write an audit entry with no identity. Any failure rolls back every step.<br/>4. Later phases add their steps: skillEvidence, skillEvidenceEvents, candidateSearchIndex, savedCandidates and candidateNotes about the student; **submissions (including source code) and evaluations are deleted**.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" test, which searches every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash and claim ids. Skills are platform data and stay. |
-| User (employer) delete | Membership removed. Phase 5 adds a check blocking deletion if they're the last OWNER of an organization with other members. Notes they wrote stay with the organization with **`authorId` cleared** (shown as "Former member"), so no reference to the deleted person remains |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: skillEvidence, skillEvidenceEvents, candidateSearchIndex, savedCandidates and candidateNotes about the student; **submissions (including source code) and evaluations are deleted**.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. From Phase 12, notes they wrote stay with the organization with **`authorId` cleared** (shown as "Former member") |
 | User suspend | `status=SUSPENDED`; sessions revoked; candidateSearchIndex entry removed; profile hidden |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
+| Organization delete | Only when its only member deletes their account: the organization (including the current review note) and its invitations are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
 | Skill | Set `INACTIVE`, never deleted. Inactive skills can't be newly claimed or tagged; existing claims and evidence stay intact and readable |
 | Challenge | DRAFT can be deleted (along with its test cases) if it has no submissions; PUBLISHED → ARCHIVED only; archived challenges keep counting toward evidence (E7) |
 | Test case | Can be edited or deleted freely (it bumps `testSetVersion`); old evaluations keep their own `testSetVersion` |
@@ -450,7 +500,7 @@ Phase 13 adds `actorId`, `targetType` and `targetId` for admin actions (approve 
 
 1. **zod at the API boundary:** shape, lengths, formats, enums. Unknown keys are rejected (`.strict()`).
 2. **Mongoose schema:** required fields, enums, `maxlength`, `min`/`max`. This is a second line of defense and covers worker writes.
-3. **Unique indexes:** real constraints, not checks in application code (claims, membership, evaluation attempt, saved candidate).
-4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), last owner, publishing requires a validated reference solution, at most one organization per employer.
+3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, evaluation attempt, saved candidate).
+4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), publishing requires a validated reference solution.
 
 Indexes are created by a migration script (`npm run db:indexes`) in production rather than by `autoIndex`. `autoIndex` is enabled only in development and tests.

@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router';
 import { MailCheck } from 'lucide-react';
+import { pendingInvite } from '../../invites/pendingInvite.js';
 import AuthCard from '../AuthCard.jsx';
 
 /**
@@ -21,10 +22,16 @@ export default function CheckEmailPage() {
         <MailCheck className="size-8 text-accent" aria-hidden="true" />
         <p>
           We've sent next steps to{' '}
-          {email ? <strong className="text-fg">{email}</strong> : 'your email address'}. Open the
-          link in that email to continue. It expires in 24 hours.
+          {email ? <strong className="break-all text-fg">{email}</strong> : 'your email address'}.
+          Open the link in that email to continue. It expires in 24 hours.
         </p>
         <p>Didn't get it? Check your spam folder, or register again in a few minutes to resend.</p>
+        {pendingInvite.get() && (
+          <p className="text-fg">
+            Joining an organization? After verifying and signing in, open your invitation link
+            again.
+          </p>
+        )}
         {import.meta.env.DEV && (
           <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs">
             Development: emails are printed in the worker terminal (<code>npm run dev:worker</code>

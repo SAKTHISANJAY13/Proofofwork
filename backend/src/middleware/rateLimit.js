@@ -85,6 +85,33 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       key: ip,
       failClosed: false,
     }),
+    // Phase 5: creating an organization and resubmitting it for review share one budget.
+    orgSubmitUser: limiter({
+      name: 'org-submit-user',
+      windowMs: HOUR,
+      limit: 5,
+      key: (req) => req.user.id,
+    }),
+    // Invitations send email to addresses the owner chooses: capped per organization.
+    // Runs after the membership check, so the key can't be chosen by the caller.
+    orgInvite: limiter({
+      name: 'org-invite',
+      windowMs: 24 * HOUR,
+      limit: 20,
+      key: (req) => String(req.membership.orgId),
+    }),
+    invitePreviewIp: limiter({
+      name: 'invite-preview-ip',
+      windowMs: 15 * MINUTE,
+      limit: 30,
+      key: ip,
+    }),
+    inviteAcceptUser: limiter({
+      name: 'invite-accept-user',
+      windowMs: 15 * MINUTE,
+      limit: 10,
+      key: (req) => req.user.id,
+    }),
     sensitiveUser: limiter({
       name: 'sensitive-user',
       windowMs: 15 * MINUTE,

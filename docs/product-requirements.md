@@ -46,12 +46,12 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Editor | Monaco editor, C++17 only, submit button, status polling with increasing delay, result view |
 | Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
 | Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history |
-| Organizations | Create (starts `PENDING`), edit, members (Owner/Recruiter), email invites; one organization per employer account (D1) |
+| Organizations | Create (starts `PENDING`, reviewed by an admin), edit, resubmit after rejection; members (Owner/Recruiter), role changes, removal, leaving; single-use email invitations (7 days); one organization per employer account (D1); always at least one owner |
 | Discovery | Server-side filtered and paginated candidate search; available only to members of `ACTIVE` organizations with verified email |
 | Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
 | Compare | Up to 4 candidates side by side (D3) |
 | Shortlist | Save/unsave per organization; private notes per organization |
-| Admin | Admin accounts created by command-line script only (S7); approve or suspend organizations; manage users; manage skills; challenge and test-case CRUD; publish/archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
+| Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; manage users; manage skills; challenge and test-case CRUD; publish/archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
 | Content | 20 original C++ challenges (see the coverage matrix in [evidence-rules.md](evidence-rules.md#9-mvp-skill-taxonomy-and-challenge-coverage)) |
 
 ### Future enhancements
@@ -96,9 +96,11 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 ### 6.2 Employer
 
 1. **Register.** Role `EMPLOYER`; verify email.
-2. **Create organization.** Name, website, description. The organization starts as `PENDING` and the creator becomes `OWNER`. The dashboard shows "Awaiting approval"; discovery is locked (P3).
-3. **Admin approves.** The organization becomes `ACTIVE` and the owner is notified by email.
-4. **Invite recruiters.** The owner sends an email invite with a role. The invitee registers or logs in as an employer, accepts, and becomes a member (D2). An employer already in an organization cannot accept another invite (D1).
+2. **Create organization** (verified email). Name, optional website and description. It starts as `PENDING` and the creator becomes `OWNER`. The page shows that it's waiting for review; discovery is locked (P3).
+3. **Admin reviews.** Approval makes it `ACTIVE`; rejection shows a reason, and the owner edits and sends it again (P5-1). Owners are emailed either way. After approval the name and website are locked (P5-4).
+4. **Invite colleagues** (once approved). The owner sends an email invitation with a role. The invitee registers or signs in as an employer with that address, accepts, and becomes a member (D2). An employer already in an organization cannot accept another invitation (D1). Owners can change roles, remove members and cancel invitations.
+   - An admin can suspend an organization: it becomes read-only, though owners can still remove members and cancel invitations.
+   - The only owner can't leave. Deleting the only member's account deletes the organization (P5-7).
 5. **Discover candidates.**
    - Filters: skills, minimum evidence status, college, degree, graduation-year range, minimum unique challenges passed, difficulty passed, assessed within N days.
    - Sorting: most demonstrated skills, most recently assessed, most unique passes.
@@ -115,7 +117,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 ### 6.3 Admin
 
 1. **Account.** Created by `npm run admin:create` (S7). Logs in like any user and gets admin-only routes.
-2. **Organization queue.** Review `PENDING` organizations, approve or suspend them, with an audit record.
+2. **Organization queue.** Review `PENDING` organizations (oldest first): approve, or reject with a reason. Suspend (with a reason) or reactivate approved ones. Each decision is recorded. Admins never manage an organization's members.
 3. **Skill taxonomy.**
    - Create or edit skills, aliases and categories.
    - Mark skills assessable or claim-only.
@@ -145,7 +147,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 **Public:**
 - Landing, Login, Register, Verify email, Forgot password, Reset password.
 - Public profile (`/p`, opened with a share link).
-- Accept invite.
+- Invitation (`/invite`, opened from the email).
 
 **Student:**
 - Student workspace (completion), Profile (view and edit sections, skills and visibility on one page).
@@ -155,7 +157,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 - Settings.
 
 **Employer:**
-- Dashboard (approval state), Organization setup, Organization settings + members.
+- Overview (creation, or review status), Organization details, Members and invitations.
 - Discovery, Candidate profile, Candidate skill evidence, Compare.
 - Saved candidates, Settings.
 

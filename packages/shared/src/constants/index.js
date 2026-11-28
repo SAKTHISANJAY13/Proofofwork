@@ -24,7 +24,20 @@ export const AUTH_TOKEN_PURPOSE = Object.freeze({
 export const AUDIT_ACTIONS = Object.freeze({
   ACCOUNT_DELETED: 'ACCOUNT_DELETED',
   ADMIN_CREATED: 'ADMIN_CREATED',
+  ORG_CREATED: 'ORG_CREATED',
+  ORG_RESUBMITTED: 'ORG_RESUBMITTED',
+  ORG_APPROVED: 'ORG_APPROVED',
+  ORG_REJECTED: 'ORG_REJECTED',
+  ORG_SUSPENDED: 'ORG_SUSPENDED',
+  ORG_REACTIVATED: 'ORG_REACTIVATED',
+  ORG_MEMBER_JOINED: 'ORG_MEMBER_JOINED',
+  ORG_MEMBER_ROLE_CHANGED: 'ORG_MEMBER_ROLE_CHANGED',
+  ORG_MEMBER_REMOVED: 'ORG_MEMBER_REMOVED',
+  ORG_DELETED: 'ORG_DELETED',
 });
+
+/** What an audit entry is about (auditLogs.targetType). */
+export const AUDIT_TARGET_TYPES = Object.freeze({ ORGANIZATION: 'ORGANIZATION' });
 
 /** Session and token lifetimes (R4, Q2, Q5). */
 export const AUTH_LIFETIMES = Object.freeze({
@@ -75,4 +88,39 @@ export const PROFILE_LIMITS = Object.freeze({
   MAX_CLAIMED_SKILLS: 30, // P4-9
   GRADUATION_YEAR_MIN: 1990,
   GRADUATION_YEAR_AHEAD: 8, // current year + 8
+});
+
+// ---------------------------------------------------------------------------
+// Phase 5: organizations
+// ---------------------------------------------------------------------------
+
+/**
+ * Admin review lifecycle (P5-1, P5-3):
+ *   PENDING → ACTIVE (approve) | REJECTED (reject); REJECTED → PENDING (resubmit);
+ *   ACTIVE ⇄ SUSPENDED. Only ACTIVE organizations may discover candidates.
+ */
+export const ORG_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  ACTIVE: 'ACTIVE',
+  REJECTED: 'REJECTED',
+  SUSPENDED: 'SUSPENDED',
+});
+
+export const ORG_ROLES = Object.freeze({ OWNER: 'OWNER', RECRUITER: 'RECRUITER' });
+
+export const INVITE_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REVOKED: 'REVOKED',
+  EXPIRED: 'EXPIRED',
+});
+
+export const ORG_LIMITS = Object.freeze({
+  NAME_MIN: 2,
+  NAME_MAX: 120,
+  DESCRIPTION_MAX: 2000,
+  REASON_MAX: 500,
+  INVITE_LIFETIME_MS: 7 * 24 * 60 * 60 * 1000,
+  /** How long an invite is kept after it expires, before the database removes it. */
+  INVITE_RETENTION_SECONDS: 30 * 24 * 60 * 60,
 });

@@ -12,29 +12,14 @@
  *   these URLs server-side (no SSRF exposure); they are only displayed as links,
  *   rendered with rel="noopener noreferrer nofollow".
  */
-export const LINK_MAX = 200;
+import { URL_MAX, parseSafeHttpsUrl } from '../../lib/urls.js';
 
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+export const LINK_MAX = URL_MAX;
+
 export const GITHUB_HOSTS = Object.freeze(['github.com', 'www.github.com']);
 export const LINKEDIN_HOSTS = Object.freeze(['linkedin.com', 'www.linkedin.com']);
 const GITHUB_USER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const LINKEDIN_HANDLE = /^[A-Za-z0-9][A-Za-z0-9_%-]{2,99}$/;
-
-function parseSafeHttpsUrl(value) {
-  if (typeof value !== 'string' || value.length > LINK_MAX || /\s/.test(value)) return null;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.toLowerCase();
-  if (url.protocol !== 'https:') return null;
-  if (url.username || url.password) return null;
-  if (IPV4.test(host) || host.startsWith('[') || host === 'localhost' || !host.includes('.'))
-    return null;
-  return url;
-}
 
 const pathSegments = (url) => url.pathname.split('/').filter(Boolean);
 

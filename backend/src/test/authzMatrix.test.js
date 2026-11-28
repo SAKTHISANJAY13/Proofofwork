@@ -23,6 +23,21 @@ import {
  */
 const ACTORS = ['anonymous', 'unverifiedStudent', 'student', 'employer', 'admin', 'suspended'];
 
+const NO_ID = '0123456789abcdef01234567';
+
+/** A route one role may use (answering `status`); everyone else is turned away. */
+const onlyFor = (role) => (status) => ({
+  anonymous: 401,
+  unverifiedStudent: 403,
+  student: 403,
+  employer: 403,
+  admin: 403,
+  suspended: 403,
+  [role]: status,
+});
+const employerOnly = onlyFor('employer');
+const adminOnly = onlyFor('admin');
+
 const MATRIX = [
   // [method, path, body, { actor: expectedStatus }]
   [
@@ -225,6 +240,40 @@ const MATRIX = [
       suspended: 404,
     },
   ],
+  // ---- Phase 5: organizations (EMPLOYER only). `employer` here has no organization;
+  // member roles and cross-organization access are in organizationMatrix tests. ----
+  ['get', '/api/organizations/me', undefined, employerOnly(200)],
+  ['post', '/api/organizations', {}, employerOnly(400)],
+  ['patch', `/api/organizations/${NO_ID}`, {}, employerOnly(404)],
+  ['post', `/api/organizations/${NO_ID}/resubmit`, {}, employerOnly(404)],
+  ['get', `/api/organizations/${NO_ID}/members`, undefined, employerOnly(404)],
+  ['patch', `/api/organizations/${NO_ID}/members/${NO_ID}`, {}, employerOnly(404)],
+  ['delete', `/api/organizations/${NO_ID}/members/${NO_ID}`, undefined, employerOnly(404)],
+  ['get', `/api/organizations/${NO_ID}/invites`, undefined, employerOnly(404)],
+  ['post', `/api/organizations/${NO_ID}/invites`, {}, employerOnly(404)],
+  ['delete', `/api/organizations/${NO_ID}/invites/${NO_ID}`, undefined, employerOnly(404)],
+  // ---- Phase 5: invitations. Preview is public: the same answer for everyone. ----
+  [
+    'post',
+    '/api/invites/preview',
+    {},
+    {
+      anonymous: 400,
+      unverifiedStudent: 400,
+      student: 400,
+      employer: 400,
+      admin: 400,
+      suspended: 400,
+    },
+  ],
+  ['post', '/api/invites/accept', {}, employerOnly(400)],
+  // ---- Phase 5: organization review (ADMIN only) ----
+  ['get', '/api/admin/organizations', undefined, adminOnly(200)],
+  ['get', `/api/admin/organizations/${NO_ID}`, undefined, adminOnly(404)],
+  ['post', `/api/admin/organizations/${NO_ID}/approve`, {}, adminOnly(400)],
+  ['post', `/api/admin/organizations/${NO_ID}/reject`, {}, adminOnly(400)],
+  ['post', `/api/admin/organizations/${NO_ID}/suspend`, {}, adminOnly(400)],
+  ['post', `/api/admin/organizations/${NO_ID}/reactivate`, {}, adminOnly(404)],
   // Test-only routes exercising the role/verification guards later phases will use.
   [
     'get',

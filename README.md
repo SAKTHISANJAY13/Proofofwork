@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–4 are complete: authentication and authorization, and student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles). Challenges and evidence aren't built yet. Next is Phase 5, organizations. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–5 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); and organizations (admin review, owner and recruiter roles, email invitations). Challenges, evidence and candidate discovery aren't built yet. Next is Phase 6. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -69,6 +69,8 @@ The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY
 
 **Already set up before Phase 4?** Run `npm install`, `npm run db:indexes`, `npm run seed:skills` and, if you had student profiles, `npm run db:reconcile-claims`.
 
+**Already set up before Phase 5?** Run `npm install` and `npm run db:indexes`, then restart the worker before the API. No data migration is needed.
+
 ## Running the application
 
 Run each app in its own terminal:
@@ -84,6 +86,12 @@ Then open http://localhost:5173:
 1. Create a student account.
 2. Copy the verification link from the **worker** terminal into the browser.
 3. Sign in, then open **Profile** to fill in your details, claim skills and, if you like, create a public link.
+
+To try organizations:
+
+1. Create an **employer** account, verify it, and create an organization.
+2. Sign in with your administrator account (in a second browser or a private window) and approve it under **Review**.
+3. As the owner, invite a colleague from **Members**, and open the invitation link printed in the worker terminal.
 
 ### Health endpoints
 
@@ -109,6 +117,15 @@ Full contract: [docs/api-contracts.md](docs/api-contracts.md) §4–§6.
 - **Claimed skills are self-reported.** They're always shown as "Claimed"; nothing lets a student mark a skill as demonstrated. Up to 30 per student.
 - **Discoverability** is off by default and needs a verified email to turn on. Employer search doesn't exist yet.
 - **Public links** look like `/p#<token>`. The token is shown once, only its hash is stored, and replacing or revoking it takes effect immediately. The page sends it to the API in the `X-Profile-Token` header.
+
+## Organizations in brief
+
+Full contract: [docs/api-contracts.md](docs/api-contracts.md) §9 and §12.1; permissions in [docs/auth-design.md](docs/auth-design.md) §8.
+
+- An employer belongs to at most one organization, as an **owner** or a **recruiter**. There is always at least one owner.
+- A new organization waits for an administrator to **approve** it (or reject it with a reason, to be edited and sent again). After approval its name and website are locked. An administrator can suspend and reactivate it.
+- **Invitations** are emailed, work once, expire after 7 days and only for the invited address. Only a hash of the token is stored.
+- Deleting the only member's account deletes the organization; the only owner of an organization with other members must hand over or remove them first.
 
 ## Tests and quality checks
 

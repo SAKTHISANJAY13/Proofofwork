@@ -12,7 +12,7 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 | API | `npm run dev -w backend` (`node --watch`) | 4000 |
 | Worker (both roles) | `npm run dev -w worker` with `WORKER_ROLES=execution,jobs` | — (no inbound port) |
 | Frontend | `npm run dev -w frontend` (Vite, proxies `/api` → 4000) | 5173 |
-| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker; database `proofwork_e2e` (dropped, re-indexed and seeded each run), Redis db 1 | 4100, 5174 |
+| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker; database `proofwork_e2e` (dropped, re-indexed and seeded each run; tests create their own administrators), Redis db 1 | 4100, 5174 |
 | Sandbox image (Phase 8) | `npm run sandbox:build` → `proofwork-sandbox:dev` | — |
 
 **Prerequisites (all free):**
@@ -22,7 +22,7 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 
 **Start everything:** `npm run infra:up`, then in three terminals `npm run dev:backend`, `npm run dev:worker` and `npm run dev:frontend`. Each app runs on its own; see the root README.
 
-**First-time order:** `npm install` → `npm run setup:env` → `npm run infra:up` → `npm run db:indexes` → `npm run seed:skills` → `npm run admin:create`.
+**First-time order:** `npm install` → `npm run setup:env` → `npm run infra:up` → `npm run db:indexes` → `npm run seed:skills` → `npm run admin:create -- --email you@example.com`.
 
 **First admin:** `npm run admin:create -- --email you@example.com` (password prompted, hidden).
 
@@ -33,6 +33,14 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 **Claim counters:** `npm run db:reconcile-claims` recomputes `claimedSkillsCount` from the claim records (database-design §2.6a). A fresh database doesn't need it. Run it with the API stopped.
 
 **Updating an existing checkout to Phase 4:** `npm install`, `npm run db:indexes`, `npm run seed:skills`, then `npm run db:reconcile-claims` if the database already held student profiles.
+
+**Updating to Phase 5 (organizations):**
+1. `npm install` (no new dependencies).
+2. `npm run db:indexes`. It adds the indexes of `organizations`, `organizationMembers`, `organizationInvites` and two on `auditLogs`. It drops nothing.
+3. Restart the **worker first, then the API**: an older worker rejects the new email job types, which would fail and be discarded.
+4. To try the review page, create an admin (below).
+
+No data migration is needed: existing users, sessions, tokens, profiles and claims are unchanged, older audit entries simply lack the new optional fields, and jobs queued by the earlier version are still valid. The per-address email counters start from zero once.
 
 **Email:** `EMAIL_TRANSPORT=console`. Emails, including their single-use links, are printed to the **worker terminal**. They go straight to stdout, not through the logger. The jobs worker needs the same `JOB_PAYLOAD_KEY` as the API.
 
@@ -49,7 +57,7 @@ The worker talks to Docker through the local socket (`DOCKER_HOST` or the defaul
 Each app validates its own env with zod at startup. Key variables:
 
 ```text
-# implemented (Phase 2–4; Phase 4 added none)
+# implemented (Phase 2–5; Phases 4 and 5 added none)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
           COOKIE_SECURE, TRUST_PROXY
@@ -58,7 +66,7 @@ worker:   NODE_ENV, LOG_LEVEL, WORKER_ROLES, REDIS_URL, MONGODB_URI,
 frontend: VITE_API_BASE_URL (public!), API_PROXY_TARGET (dev server only)
 
 # later phases
-MONGODB_URI_EXECUTION, CURSOR_HMAC_SECRET, RESEND_API_KEY (EMAIL_TRANSPORT=resend),
+MONGODB_URI_EXECUTION, RESEND_API_KEY (EMAIL_TRANSPORT=resend),
 EXECUTION_ENABLED, EXECUTION_CONCURRENCY, SANDBOX_IMAGE, SANDBOX_RUNTIME=runc|runsc,
 ACTIVE_RULES_VERSION=v1
 ```
@@ -99,8 +107,8 @@ Browser ──────────────► api.<domain>  (API contain
    - Set **`TRUST_PROXY` to the exact number of reverse proxies** in front of the API. Too low and every visitor shares one rate-limit bucket; too high and clients can spoof their IP.
    - Proxies, CDNs and log tools in front of the API **must not record the `X-Profile-Token` header** (or cookies). Don't cache `/api/public/*`.
    - When upgrading a database that already holds profiles, run `npm run db:reconcile-claims` before starting.
-5. Deploy the jobs worker (`WORKER_ROLES=jobs`).
-6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p`), and should not add third-party scripts: the public page holds a secret in memory. If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
+5. Deploy the jobs worker (`WORKER_ROLES=jobs`). On an upgrade, deploy it **before** the API, so it understands every job the API can queue.
+6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p` and `/invite`), should send `Referrer-Policy: no-referrer`, and must not add third-party scripts: those two pages hold a secret in memory. Nothing in front of the API may record request bodies (they carry passwords and invitation tokens). If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
 7. Smoke test with `EXECUTION_ENABLED=false`.
 8. **Only after the execution checklist passes:** provision the VM, install Docker and gVisor, pull the pinned image, start the execution worker, then turn on `EXECUTION_ENABLED=true`.
 
@@ -119,10 +127,12 @@ These follow R5: delete for real, and treat pseudonymized data as personal data.
 |---|---|---|
 | Application records (MongoDB), including profile, claims and the public-link hash | While the account exists | Hard-deleted in one transaction (database-design §4). The public link stops working at once. Only identifier-free aggregate counters remain |
 | Email jobs (Redis) | Until processed (`removeOnComplete` / `removeOnFail`) | Jobs for a deleted user are dropped when they run. Payloads never hold an address or plaintext token |
-| Rate-limit and email-cap counters (Redis) | ≤ 1 hour (window TTL) | Keys are HMACs, never raw emails; they expire on their own |
+| Organizations, memberships | While they exist | Membership removed; the organization is deleted with its only member (database-design §4) |
+| Invitations (hold the invited address) | Removed by the database 30 days after they expire | Invitations to the deleted address are deleted; the person's id is cleared from others |
+| Rate-limit and email-cap counters (Redis) | Their window: at most 24 hours (invitations per organization), otherwise ≤ 1 hour | Keys hold an IP address, a keyed hash of an email, or a user or organization id, never a raw email; they expire on their own |
 | Application logs | **30 days** in production; local logs are the developer's | May contain a user id (never emails, passwords or tokens: redaction tests G-01). They expire with the retention period |
 | Backups (production, Phase 14) | **≤ 30 days** | A **deletion ledger** of HMAC-hashed user ids is kept for the same 30 days. After any restore, the ledger's deletions are re-applied before the restored database serves traffic. The ledger is then purged |
-| Audit log | Indefinite | `ACCOUNT_DELETED` entries hold no user id or email |
+| Audit log | Indefinite | `ACCOUNT_DELETED` entries hold no user id or email. Organization entries lose the person's id, and their free-text review reasons when the organization is deleted (database-design §2.19). Reasons of organizations that still exist are kept |
 
 Atlas M0 (the free tier) has no backups, so the ledger is only needed once a paid tier with backups is used.
 

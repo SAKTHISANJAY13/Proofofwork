@@ -1,37 +1,7 @@
 import { z } from 'zod';
 import { PROFILE_LIMITS } from '@proofwork/shared/constants';
+import { objectIdString, optionalText, singleLine } from '../../lib/schemas.js';
 import { LINK_HINTS, LINK_MAX, normalizeLink } from './links.js';
-
-// Remove control characters (keep \n and \t only where multi-line text is allowed).
-// Zero-width and line/paragraph separator characters, built from code points so the
-// source file contains no invisible characters.
-const INVISIBLE = [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0xfeff]
-  .map((c) => String.fromCodePoint(c))
-  .join('');
-const SINGLE_LINE_CONTROL = new RegExp(`[\\x00-\\x1F\\x7F-\\x9F${INVISIBLE}]`, 'g');
-const MULTI_LINE_CONTROL = new RegExp(`[\\x00-\\x08\\x0B-\\x1F\\x7F-\\x9F${INVISIBLE}]`, 'g');
-
-/** Optional free text: cleaned, trimmed; "" or null clears the field (→ null). */
-function optionalText(max, { multiline = false, pattern, message } = {}) {
-  return z
-    .string()
-    .max(max * 2) // raw input guard before cleaning
-    .nullable()
-    .transform((v) => {
-      if (v === null) return null;
-      const cleaned = (multiline ? v.replace(/\r\n?/g, '\n') : v)
-        .replace(multiline ? MULTI_LINE_CONTROL : SINGLE_LINE_CONTROL, '')
-        .trim();
-      return cleaned === '' ? null : cleaned;
-    })
-    .pipe(
-      z
-        .string()
-        .max(max, `Use at most ${max} characters.`)
-        .refine((v) => !pattern || pattern.test(v), message)
-        .nullable(),
-    );
-}
 
 function link(kind) {
   return z
@@ -87,11 +57,7 @@ const links = z
  */
 export const updateProfileSchema = z
   .object({
-    fullName: z
-      .string()
-      .max(200)
-      .transform((v) => v.replace(SINGLE_LINE_CONTROL, '').replace(/\s+/g, ' ').trim())
-      .pipe(z.string().min(2, 'Enter your full name.').max(100, 'Use at most 100 characters.')),
+    fullName: singleLine({ min: 2, max: 100, message: 'Enter your full name.' }),
     headline: optionalText(120),
     bio: optionalText(2000, { multiline: true }),
     location: optionalText(100, {
@@ -108,7 +74,7 @@ export const updateProfileSchema = z
 /** PATCH /students/me/visibility. The public link has its own endpoints. */
 export const updateVisibilitySchema = z.object({ discoverable: z.boolean() }).strict();
 
-const objectId = z.string().regex(/^[a-f0-9]{24}$/, 'Invalid skill id.');
+const objectId = objectIdString('Invalid skill id.');
 
 /** POST /students/me/skills. Only the skill id: a claim can never carry a status. */
 export const claimSkillSchema = z.object({ skillId: objectId }).strict();

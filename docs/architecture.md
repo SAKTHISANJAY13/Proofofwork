@@ -61,13 +61,13 @@ proofwork/
 │       │   ├── users/           # ✅ account deletion
 │       │   ├── students/        # ✅ own profile, visibility, public link, claims, public profile
 │       │   ├── skills/          # ✅ search, categories, taxonomy seeding
-│       │   ├── organizations/   # Phase 5
+│       │   ├── organizations/   # ✅ organizations, review (/api/admin/organizations), members, invites
 │       │   ├── challenges/      # Phase 6
 │       │   ├── submissions/     # Phase 7
 │       │   ├── evidence/        # Phase 9
 │       │   ├── candidates/      # Phase 11
-│       │   └── admin/           # Phase 13
-│       ├── lib/                 # errors, responses, cookies, tokens, transactions (cursor and policies later)
+│       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
+│       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
 │       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, reconcileClaimCounts, seed/
 │       ├── app.js               # builds the Express app (no listen; testable)
 │       └── server.js            # listen + graceful shutdown
@@ -129,18 +129,23 @@ frontend/src/
 ├── app/            # main entry and the route table
 ├── layouts/        # AppLayout (header per role, notices, verify-email banner)
 ├── components/     # shared primitives: Button, TextField, PasswordField, TextArea, Select,
-│                   # Switch, Section, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge
+│                   # Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner,
+│                   # ErrorState, Avatar, EvidenceStatusBadge, OrgStatusBadge
 ├── features/
 │   ├── auth/          # pages, AuthProvider, guards, auth API
 │   ├── account/       # security settings (password, deletion)
-│   ├── home/          # landing page, placeholder role homes
+│   ├── home/          # landing page
 │   ├── students/      # student home and profile pages, sections, API, validation
 │   ├── skills/        # skill search (combobox), claimed-skill list, skills API
 │   ├── publicProfile/ # /p: token handling and the read-only profile
+│   ├── organizations/ # employer pages: create, status, details, members, invitations
+│   ├── invites/       # /invite: token handling, preview and accept
+│   ├── admin/         # admin home and organization review
 │   ├── system/        # not-found and error pages
-│   └── …              # later: challenges, submissions, evidence, employer, candidates, admin
+│   └── …              # later: challenges, submissions, evidence, candidates
 ├── services/       # http.js (the one axios client), sessionRefresh.js, errors.js
 ├── hooks/          # useSubmit, useResource, useDebouncedValue, useUnsavedChanges
+├── utils/          # formatDate
 ├── styles/         # index.css (Tailwind v4 theme)
 └── test/           # fake backends, render helper
 ```
@@ -149,10 +154,12 @@ frontend/src/
 
 | Path | Access |
 |---|---|
-| `/`, `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password`, `/p` | anyone |
+| `/`, `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password`, `/p`, `/invite` | anyone |
 | `/login`, `/register` | signed out |
-| `/settings/security`, `/employer`, `/admin` | signed in (role pages: that role) |
+| `/settings/security` | signed in |
 | `/student`, `/student/profile` | students |
+| `/employer`, `/employer/organization`, `/employer/organization/members` | employers |
+| `/admin`, `/admin/organizations`, `/admin/organizations/:id` | admins |
 
 Each feature folder keeps its API calls in an `api.js` and its pages and components together. Shared code moves to `components/` or `hooks/` only when a second feature needs it.
 
@@ -174,7 +181,9 @@ Each feature folder keeps its API calls in an `api.js` and its pages and compone
 - **Student writes.** Profile and visibility changes are sent one at a time (`features/students/api.js`), because each returns the whole profile. Student pages are keyed by user id, so switching accounts never shows another person's state.
 - **Unsaved work** (`hooks/useUnsavedChanges.js`): one guard per page asks before in-app navigation, tab close or sign-out. An ended session redirects without asking.
 - **Public profile** (`features/publicProfile/`): the token is read from `/p#<token>`, kept only in memory, removed from the address bar, and sent only as `X-Profile-Token`. The page adds `noindex`.
-- **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` imports the server code and fails if they drift. The server is the authority.
+- **Organizations** (`features/organizations/`): one layout loads `{organization, role}` for all employer pages and re-reads it on navigation and after refusals. `roles.js` decides which controls to offer; the server decides what is allowed.
+- **Invitations** (`features/invites/`): the token is read from `/invite#token=…`, held only in memory (so it survives signing in), removed from the address bar, and sent only in request bodies.
+- **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` (one in `students/`, one in `organizations/`) imports the server code and fails if they drift. The server is the authority.
 - **URL as state** (later phases). Discovery and explorer filters live in query parameters, so results can be shared and the back button works.
 - **Polling** (Phase 7). `useSubmissionPolling(id)` waits 1s, then 1.5×, capped at 5s, with a 2-minute ceiling. It stops on a final state or when the page is hidden (Page Visibility API).
 - **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
@@ -196,7 +205,7 @@ x.serializers.js  # role-specific output shaping (e.g., student vs employer view
 x.test.js         # integration tests (supertest)
 ```
 
-**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `users` owns account deletion, which runs each module's deletion step in one transaction.
+**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `users` owns account deletion, which runs each module's deletion step in one transaction.
 
 **Request pipeline**
 
@@ -233,7 +242,7 @@ worker/src/index.js
 | `evidence` | `recompute-student` | execution worker, API (claims, retag), maintenance | `{studentId, trigger}` | none (safe to repeat; see evidence-rules §6) |
 | `evidence` | `rebuild-candidate` | API (profile change) | `{studentId}` | none |
 | `evidence` | `backfill` | admin | `{rulesVersion \| skillId \| challengeId}` | `backfill:{scope}:{ts}` |
-| `email` | `send` | API | `{template, userId, sealedToken?}`: no address, token AES-GCM encrypted | BullMQ id; `removeOnComplete`/`removeOnFail` |
+| `email` | `send` | API | `{template, userId, sealedToken?, orgId?}` or `{template: ORG_INVITE, inviteId, sealedToken}` (auth-design §6.2): no address, token AES-GCM encrypted | BullMQ id; `removeOnComplete`/`removeOnFail` |
 | `maintenance` | `reap-stuck` (repeat 60s), `sweep-containers` (repeat 5m), `reconcile-evidence` (repeat 5m) | itself | — | fixed repeat keys |
 
 **Job payloads carry only IDs.** The worker re-reads everything from MongoDB, so Redis never holds source code, test data or personal information.
@@ -290,5 +299,7 @@ Share:    /p#token → browser keeps token in memory → GET /api/public/profile
 | ADR-15 | Account deletion as an ordered list of steps in one transaction, after a committed session revocation | Background cleanup jobs; soft delete | A hard delete with no partial states (R5); later modules plug in a step + test | Each module must remember to register its step, which the no-leftovers test enforces |
 | ADR-16 | Public profile link: 256-bit token, only its hash stored, carried in the URL fragment and then the `X-Profile-Token` header | A stored slug; the token in the API path | A database leak yields no usable links; the token stays out of web-server and request-path logs; revocable | The link can be shown only once; the browser's own history may keep it |
 | ADR-17 | `claimedSkillsCount` changed in the same transaction as the claim | Count then insert; unlimited claims | The 30-claim limit holds under concurrency | A denormalized counter, with a reconcile command |
-| ADR-18 | `users.dataVersion` bumped inside every transaction that creates or overwrites student data | Checking the user exists outside the transaction | A write racing account deletion can't leave data behind (R5) | One extra write per student mutation |
+| ADR-18 | `users.dataVersion` bumped inside every transaction that creates or overwrites a user's data, including authentication writes and invitations to their address | Checking the user exists outside the transaction | A write racing account deletion can't leave data behind (R5), and a session can't follow a password change | One extra write per such mutation; sign-ins of one account commit one at a time |
 | ADR-19 | Each claim transaction writes to the skill it claims, only while the skill is `ACTIVE` | Checking the status before or inside the transaction without writing | A claim can't commit after the skill's retirement (P4-3) | Simultaneous claims of one skill are serialized |
+| ADR-20 | Every transaction changing an organization, its members or invitations writes the organization document first (database-design §2.9a) | Counting owners without a shared write; a distributed lock | Two changes can't each count the other's owner (write skew); no new infrastructure | Changes within one organization commit one at a time |
+| ADR-21 | Invitation tokens: hashed, in the URL fragment, then only in request bodies and browser memory (auth-design §6.3) | The token in an API path; storing it in the browser | Stays out of server logs, history and storage | A reload needs the email link again |

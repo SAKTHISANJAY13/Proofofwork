@@ -9,7 +9,7 @@ flowchart TD
   P1[1 Product & architecture docs ✅] --> P2[2 Foundation]
   P2 --> P3[3 Auth]
   P3 --> P4[4 Student profile & skills ✅]
-  P3 --> P5[5 Organizations]
+  P3 --> P5[5 Organizations ✅]
   P4 --> P6[6 Challenges]
   P6 --> P7[7 Submissions + queue<br/>FakeExecutor]
   P7 --> P8[8 Docker execution]
@@ -67,13 +67,17 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Changed from the original outline:** no onboarding wizard (P4-10); the public link is a hashed token rather than a stored slug.
 - **Left for later phases:** evidence-recalculation triggers on claims (Phase 9); search-index removal when discoverability is turned off (Phase 11); skill management UI (Phase 13).
 
-### Phase 5 — Organizations
-- organizations, organizationMembers (one per employer), invites (email), owner/recruiter policies, last-owner invariant, PENDING status.
-- Depends on Phase 3: sessions and roles, `requireVerified`, the email queue and templates, rate limiting.
-- Must extend: account deletion (membership step, last-owner block, no-leftovers test) and the authorization matrix.
-- Frontend: organization setup, "awaiting approval" state, settings, members, invites, accept-invite page.
-- Approval through an admin API endpoint (the UI comes in Phase 13).
-- **Exit:** membership and permission tests.
+### Phase 5 — Organizations ✅
+- **Delivered:**
+  - `organizations`, `organizationMembers` (one per employer), `organizationInvites`; audit entries for every organization event.
+  - Create, edit and resubmit; admin approve, reject, suspend and reactivate; roles, removal and leaving, with an owner always remaining; single-use email invitations.
+  - Account deletion extended (membership, last-owner check, reference and audit cleanup); the authorization matrices.
+  - `requireActiveOrg`, ready for candidate data.
+  - Frontend: employer pages, `/invite`, the admin review page.
+  - Authentication writes hardened against account deletion and password changes (P5-16).
+  - Organization end-to-end journeys.
+- **Changed from the original outline:** a small admin review page and signed-cursor pagination were pulled forward from Phase 13 (P5-2); rejection and suspension were added (P5-1, P5-3).
+- **Left for later phases:** discovery and shortlist access behind `requireActiveOrg` (Phases 11–12); clearing `authorId` on notes when an account is deleted (Phase 12); the rest of the admin UI (Phase 13).
 
 ### Phase 6 — Challenge management
 - challenges, challengeTestCases (separate, hidden fields `select:false`); admin CRUD API; publish/archive; seed of 20 original challenges + reference solutions (written in reviewable batches).
@@ -112,7 +116,8 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Exit:** E2E journey 4.
 
 ### Phase 13 — Admin
-- Admin UI: stats, users, organizations (approve/suspend), skills, challenge editor + test cases, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log.
+- Admin UI: stats, users, skills, challenge editor + test cases, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log. (Organization review was built in Phase 5.)
+- User suspension must handle an organization whose owners are all suspended: nobody else can manage it.
 - **Exit:** admin authorization tests; audit records for every sensitive action.
 
 ### Phase 14 — Quality & deployment

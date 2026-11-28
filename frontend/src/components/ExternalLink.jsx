@@ -1,6 +1,6 @@
 import { ExternalLink as Icon } from 'lucide-react';
 
-/** A student-supplied link: https only, opened without referrer or opener access. */
+/** A user-supplied link: https only, opened without referrer or opener access. */
 export default function ExternalLink({ href }) {
   if (!href || !href.startsWith('https://')) return null;
   return (

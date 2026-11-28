@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
@@ -114,6 +114,17 @@ function ChangePassword() {
   );
 }
 
+/** What deleting removes, for each kind of account. */
+const DELETES = {
+  STUDENT:
+    "Permanently deletes your account, profile, sign-in sessions and all submissions, including your source code. This can't be undone.",
+  EMPLOYER:
+    "Permanently deletes your account and sign-in sessions, and removes you from your organization. If you're its only member, the organization is deleted too. This can't be undone.",
+};
+
+/** The server accepted the password, then it was changed before the deletion finished. */
+const passwordChanged = (error) => error?.details?.reason === 'PASSWORD_CHANGED';
+
 function DeleteAccount() {
   const { deleteAccount, user } = useAuth();
   const navigate = useNavigate();
@@ -140,17 +151,31 @@ function DeleteAccount() {
     setPasswordError(null);
     const res = await submit(password);
     if (res.ok) return navigate('/', { replace: true });
-    if (res.error.code === 'INVALID_CREDENTIALS') setPasswordError('Your password is incorrect.');
+    // What was typed is the old password now: clear it so it is entered again.
+    if (passwordChanged(res.error)) setPassword('');
+    else if (res.error.code === 'INVALID_CREDENTIALS') {
+      setPasswordError('Your password is incorrect.');
+    }
   }
 
   return (
-    <Section
-      title="Delete account"
-      tone="danger"
-      description="Permanently deletes your account, profile, sign-in sessions and all submissions, including your source code. This can't be undone."
-    >
+    <Section title="Delete account" tone="danger" description={DELETES[user.role]}>
       <form onSubmit={onSubmit} noValidate className="max-w-sm space-y-4">
-        {error && error.code !== 'INVALID_CREDENTIALS' && (
+        {error?.code === 'LAST_OWNER' && (
+          <Alert tone="error" title="Your organization needs an owner">
+            {error.message}{' '}
+            <Link to="/employer/organization/members" className="text-accent hover:underline">
+              Go to members
+            </Link>
+          </Alert>
+        )}
+        {passwordChanged(error) && (
+          <Alert tone="error" title="Your account wasn't deleted">
+            Your password changed after you confirmed. Enter your current password to try again. You
+            may be asked to sign in first.
+          </Alert>
+        )}
+        {error && !['INVALID_CREDENTIALS', 'LAST_OWNER'].includes(error.code) && (
           <Alert tone="error">{errorMessage(error)}</Alert>
         )}
         <TextField

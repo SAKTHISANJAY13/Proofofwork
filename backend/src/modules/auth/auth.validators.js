@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { SELF_REGISTRATION_ROLES } from '@proofwork/shared/constants';
+import { emailAddress as email } from '../../lib/schemas.js';
 
 // Shape checks only. The password policy (length after normalization, blocklist,
 // email check) runs in the service and returns WEAK_PASSWORD. The 512 cap here just
 // stops oversized input before it reaches Argon2.
-const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 const password = z.string().min(1).max(512);
 const token = z.string().min(20).max(128);
 

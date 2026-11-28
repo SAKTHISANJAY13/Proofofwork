@@ -16,6 +16,7 @@ import {
   verifyPassword,
 } from '../../lib/passwords.js';
 import { withTransaction } from '../../lib/transaction.js';
+import { guardActiveUser, lockUser } from '../../lib/userGuard.js';
 import { checkPassword } from './passwordPolicy/index.js';
 import { toUserView } from './auth.serializers.js';
 
@@ -25,6 +26,20 @@ const invalidToken = () =>
   new AppError('TOKEN_INVALID', 400, 'This link is invalid or has expired');
 const invalidRefresh = () =>
   new AppError('REFRESH_INVALID', 401, 'Session expired. Please sign in again.');
+const unauthenticated = () => new AppError('UNAUTHENTICATED', 401, 'Authentication required');
+const suspended = () => new AppError('ACCOUNT_SUSPENDED', 403, 'This account is suspended');
+
+/** How many times registration may find its address freed by a deletion and try again. */
+const REGISTER_ATTEMPTS = 3;
+
+/**
+ * The account state that a password check was made against: still active, and the
+ * password not changed since. Writes that depend on that check must still match it.
+ */
+const asVerified = (user) => ({
+  status: USER_STATUS.ACTIVE,
+  passwordChangedAt: user.passwordChangedAt ?? null,
+});
 
 const minDate = (a, b) => (a < b ? a : b);
 
@@ -158,6 +173,52 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
     );
   }
 
+  /** A new account and its verification token, or an E11000 error if the address is taken. */
+  function createAccount({ email, passwordHash, fullName, role }) {
+    return withTransaction(async (s) => {
+      const [user] = await User.create([{ email, passwordHash, fullName, role }], { session: s });
+      const token = await issueAuthToken(
+        user._id,
+        AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
+        AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
+        s,
+      );
+      return { template: EMAIL_TEMPLATES.VERIFY_EMAIL, userId: user._id, token };
+    });
+  }
+
+  /**
+   * The email to send when registration finds the address taken, or null if that
+   * account has just been deleted.
+   */
+  async function noticeForExistingAccount(email) {
+    const existing = await User.findOne({ email }).select('emailVerifiedAt').lean();
+    if (!existing) return null;
+    if (existing.emailVerifiedAt) {
+      return { template: EMAIL_TEMPLATES.ACCOUNT_EXISTS, userId: existing._id };
+    }
+    return withTransaction(async (s) => {
+      if (!(await lockUser(existing._id, s))) return null;
+      const token = await issueAuthToken(
+        existing._id,
+        AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
+        AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
+        s,
+      );
+      return { template: EMAIL_TEMPLATES.VERIFY_EMAIL, userId: existing._id, token };
+    });
+  }
+
+  /**
+   * Why a write that followed a password check no longer applies: the account was
+   * deleted (`gone`), suspended, or its password changed meanwhile.
+   */
+  async function refusalAfterPasswordCheck(userId, gone) {
+    const current = await User.findById(userId).select('status').lean();
+    if (!current) return gone();
+    return current.status === USER_STATUS.ACTIVE ? invalidCredentials() : suspended();
+  }
+
   // ---------- public API ----------
 
   return {
@@ -173,34 +234,18 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
       const passwordHash = await hashPassword(password);
 
       let job;
-      try {
-        job = await withTransaction(async (s) => {
-          const [user] = await User.create([{ email, passwordHash, fullName, role }], {
-            session: s,
-          });
-          const token = await issueAuthToken(
-            user._id,
-            AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
-            AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
-            s,
-          );
-          return { template: EMAIL_TEMPLATES.VERIFY_EMAIL, userId: user._id, token };
-        });
-      } catch (err) {
-        if (err?.code !== 11000) throw err;
-        const existing = await User.findOne({ email }).select('emailVerifiedAt').lean();
-        if (!existing) throw err;
-        if (existing.emailVerifiedAt) {
-          job = { template: EMAIL_TEMPLATES.ACCOUNT_EXISTS, userId: existing._id };
-        } else {
-          const token = await issueAuthToken(
-            existing._id,
-            AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
-            AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
-          );
-          job = { template: EMAIL_TEMPLATES.VERIFY_EMAIL, userId: existing._id, token };
+      let taken;
+      for (let attempt = 0; !job && attempt < REGISTER_ATTEMPTS; attempt += 1) {
+        try {
+          job = await createAccount({ email, passwordHash, fullName, role });
+        } catch (err) {
+          if (err?.code !== 11000) throw err;
+          taken = err;
+          // null: the account holding the address was deleted just now, so try again.
+          job = await noticeForExistingAccount(email);
         }
       }
+      if (!job) throw taken;
       await enqueueEmail(job, { required: true });
     },
 
@@ -217,14 +262,18 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
 
     async resendVerification(userId) {
       const user = await User.findById(userId).select('emailVerifiedAt').lean();
-      if (!user) throw new AppError('UNAUTHENTICATED', 401, 'Authentication required');
+      if (!user) throw unauthenticated();
       if (user.emailVerifiedAt)
         throw new AppError('ALREADY_VERIFIED', 409, 'Email is already verified');
-      const token = await issueAuthToken(
-        user._id,
-        AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
-        AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
-      );
+      const token = await withTransaction(async (s) => {
+        await guardActiveUser(user._id, s);
+        return issueAuthToken(
+          user._id,
+          AUTH_TOKEN_PURPOSE.VERIFY_EMAIL,
+          AUTH_LIFETIMES.VERIFY_EMAIL_TOKEN_MS,
+          s,
+        );
+      });
       await enqueueEmail(
         { template: EMAIL_TEMPLATES.VERIFY_EMAIL, userId, token },
         { required: true },
@@ -238,15 +287,18 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
         throw invalidCredentials();
       }
       if (!(await verifyPassword(user.passwordHash, password))) throw invalidCredentials();
-      if (user.status !== USER_STATUS.ACTIVE) {
-        throw new AppError('ACCOUNT_SUSPENDED', 403, 'This account is suspended');
-      }
+      if (user.status !== USER_STATUS.ACTIVE) throw suspended();
 
       const update = { lastLoginAt: clock.now() };
       if (needsRehash(user.passwordHash)) update.passwordHash = await hashPassword(password);
-      await User.updateOne({ _id: user._id }, { $set: update });
 
-      const issued = await createSession(user, meta);
+      // The session is created only if the account is still as it was when the
+      // password was checked, so none can outlive a deletion or a password change.
+      const issued = await withTransaction(async (s) => {
+        const unchanged = await lockUser(user._id, s, { match: asVerified(user), set: update });
+        return unchanged ? createSession(user, meta, s) : null;
+      });
+      if (!issued) throw await refusalAfterPasswordCheck(user._id, invalidCredentials);
       return { user: toUserView(user), ...issued };
     },
 
@@ -316,6 +368,8 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
 
       // Already rotated: legitimate duplicate (grace) or reuse?
       const current = await RefreshToken.findById(token._id).lean();
+      // Deleted meanwhile (account deletion): gone, not reused.
+      if (!current) throw invalidRefresh();
       const withinGrace =
         current?.rotatedAt &&
         now.getTime() - current.rotatedAt.getTime() <= AUTH_LIFETIMES.REFRESH_GRACE_MS;
@@ -366,7 +420,7 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
 
     async me(userId) {
       const user = await User.findById(userId).lean();
-      if (!user) throw new AppError('UNAUTHENTICATED', 401, 'Authentication required');
+      if (!user) throw unauthenticated();
       return { user: toUserView(user), profile: null, org: null };
     },
 
@@ -374,11 +428,19 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
     async forgotPassword({ email }) {
       const user = await User.findOne({ email }).select('status').lean();
       if (!user || user.status !== USER_STATUS.ACTIVE) return;
-      const token = await issueAuthToken(
-        user._id,
-        AUTH_TOKEN_PURPOSE.RESET_PASSWORD,
-        AUTH_LIFETIMES.RESET_PASSWORD_TOKEN_MS,
-      );
+      const token = await withTransaction(async (s) => {
+        // Deleted or suspended meanwhile: nothing to send, and the same answer.
+        const live = await lockUser(user._id, s, { match: { status: USER_STATUS.ACTIVE } });
+        return live
+          ? issueAuthToken(
+              user._id,
+              AUTH_TOKEN_PURPOSE.RESET_PASSWORD,
+              AUTH_LIFETIMES.RESET_PASSWORD_TOKEN_MS,
+              s,
+            )
+          : null;
+      });
+      if (!token) return;
       // Not `required`: a 503 only for registered emails would reveal they exist.
       await enqueueEmail(
         { template: EMAIL_TEMPLATES.RESET_PASSWORD, userId: user._id, token },
@@ -444,14 +506,15 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
       const now = clock.now();
 
       const issued = await withTransaction(async (s) => {
-        await User.updateOne(
-          { _id: user._id },
-          { $set: { passwordHash, passwordChangedAt: now } },
-          { session: s },
-        );
+        const unchanged = await lockUser(user._id, s, {
+          match: asVerified(user),
+          set: { passwordHash, passwordChangedAt: now },
+        });
+        if (!unchanged) return null;
         await revokeAllSessions(user._id, SESSION_REVOKE_REASONS.PASSWORD_CHANGED, s);
         return createSession(user, meta, s);
       });
+      if (!issued) throw await refusalAfterPasswordCheck(user._id, unauthenticated);
       await enqueueEmail(
         { template: EMAIL_TEMPLATES.PASSWORD_CHANGED, userId: user._id },
         { required: false },

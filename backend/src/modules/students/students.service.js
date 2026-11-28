@@ -10,6 +10,7 @@ import {
 import { toSkillView } from '../skills/skills.serializers.js';
 import { AppError } from '../../lib/AppError.js';
 import { withTransaction } from '../../lib/transaction.js';
+import { guardActiveUser } from '../../lib/userGuard.js';
 import { systemClock } from '../../lib/clock.js';
 import { toOwnProfileView, toPublicProfileView } from './students.serializers.js';
 import { hashPublicToken, issuePublicLinkToken, PUBLIC_TOKEN_PATTERN } from './publicLink.js';
@@ -25,7 +26,6 @@ function toClaimView(claim, skill) {
 // The only profile fields PATCH may write, mapped explicitly (no mass assignment).
 const PROFILE_FIELDS = ['headline', 'bio', 'location', 'education', 'links'];
 
-const unauthenticated = () => new AppError('UNAUTHENTICATED', 401, 'Authentication required');
 const skillInactive = () =>
   new AppError('SKILL_INACTIVE', 409, 'This skill is no longer available to claim.');
 const claimLimit = () =>
@@ -34,23 +34,6 @@ const claimLimit = () =>
     409,
     `You can claim up to ${PROFILE_LIMITS.MAX_CLAIMED_SKILLS} skills. Remove one to add another.`,
   );
-
-/**
- * Concurrency guard, called FIRST inside every transaction that creates or overwrites
- * a student's data (removals don't need it: they can't create anything). It writes to
- * the user's own document, so it write-conflicts with
- * an account deletion running at the same time (which deletes that document):
- * MongoDB makes one of the two transactions retry, and the retry sees the other's
- * committed result. If the account is gone (or suspended), nothing is written.
- */
-async function guardActiveUser(userId, session) {
-  const { matchedCount } = await User.updateOne(
-    { _id: userId, status: USER_STATUS.ACTIVE },
-    { $inc: { dataVersion: 1 } },
-    { session },
-  );
-  if (matchedCount === 0) throw unauthenticated();
-}
 
 /**
  * Concurrency guard against retirement, called inside the claim transaction. Reading

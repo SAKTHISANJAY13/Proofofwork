@@ -132,6 +132,40 @@
 | The client adds `https://` to bare addresses and mirrors server rules, checked by a parity test | Quick feedback without drift |
 | Sign-out, navigation and tab close ask before discarding unsaved edits or an uncopied link; an ended session redirects at once | Prevents accidental loss without keeping private pages on screen |
 
+## Approved for Phase 5 (organizations), implemented
+
+| ID | Decision |
+|---|---|
+| P5-1 | Rejection sets `REJECTED` with a reason; the owner edits and resubmits (→ `PENDING`) |
+| P5-2 | A small admin review page ships in Phase 5 (pulled forward from Phase 13) |
+| P5-3 | Admins can suspend and reactivate |
+| P5-4 | After approval, name and website are locked; only the description is editable |
+| P5-5 | Invitation tokens travel in a request body (`POST /invites/preview`, `/accept`), replacing `GET /invites/:token` |
+| P5-6 | Unknown, expired, revoked, used or unusable invitations all answer `400 TOKEN_INVALID` |
+| P5-7 | If the only member deletes their account, the organization and its invitations are deleted; an only owner with other members is blocked (`409 LAST_OWNER`) |
+| P5-8 | No "delete organization" endpoint; a sole owner can't leave |
+| P5-9 | Removing or demoting a member revokes the pending invitations they sent |
+| P5-10 | Role changes need an `ACTIVE` organization; removal and leaving work in any status; a suspended organization is otherwise read-only. Confirmed after review: owners can remove members in `PENDING`, `REJECTED` and `SUSPENDED` organizations, so account deletion is never deadlocked |
+| P5-11 | Approve and reject send the reviewed `revision`; a changed organization answers `409 STALE_REVIEW` |
+| P5-12 | Emails for invitations, approval and rejection (to all owners), none for suspension; the 5/hour cap is per recipient address |
+| P5-13 | `/auth/me` keeps `org: null`; the UI calls `GET /organizations/me` |
+| P5-14 | Work stopped for review after the backend, and again at the end of the phase |
+| P5-15 | Permanently deleting an organization erases the free-text review reasons in its audit entries; the events stay (database-design §2.19) |
+| P5-16 | Authentication writes are guarded against account deletion and password changes; no list of deleted addresses is kept |
+| R7 | (2026-11-28) A password change or reset that commits before an account deletion cancels it, and the current password must be confirmed again. Once the deletion has committed, neither can happen (auth-design §7.1) |
+| P5-17 | (2026-11-28) Only one of several overlapping deletions of an account succeeds, with one `ACCOUNT_DELETED` entry; the others answer `401 UNAUTHENTICATED`. The security page explains a deletion refused because the password changed (auth-design §7.1–7.2) |
+
+### Implementation decisions made during Phase 5 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| Every membership, invitation and status transaction writes the organization first | Prevents two changes each counting the other's owner (write skew) |
+| Creating an invitation also writes the invited account, if any | Otherwise an invitation sent during a deletion survived it |
+| The admin list shows `PENDING` unless another status is asked for | It is the review queue |
+| Create, edit and resubmit return `{organization, role}` | One shape for every "my organization" response |
+| "Resend" in the UI cancels the invitation, then creates a new one | No new endpoint; one pending invitation per address is kept. If the second step fails, the page says so and refills the form |
+| The rejection email links to the app without the reason | Free text stays out of email |
+
 ## Open — need your approval before the relevant phase
 
 | ID | Decision | Proposal | Needed by |

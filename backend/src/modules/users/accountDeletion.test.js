@@ -177,6 +177,9 @@ describe('account deletion (D-*)', () => {
       'authTokens',
       'studentSkills',
       'studentProfiles',
+      'organizationMembership', // Phase 5 data: organizationDeletion.test.js
+      'organizationReferences',
+      'auditReferences',
       'user',
     ]);
   });

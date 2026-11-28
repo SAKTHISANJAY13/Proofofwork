@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
 import { Redis } from 'ioredis';
+import mongoose from 'mongoose';
 import { E2E } from '../config.js';
 
 export const PASSWORD = 'correct horse battery staple';
@@ -43,6 +45,45 @@ export async function emailLink(email, path, { after = 0 } = {}) {
     )
     .toBeTruthy();
   return link;
+}
+
+/** Wait for an email to `email` whose subject contains `subject`. */
+export async function emailWithSubject(email, subject) {
+  const logPath = fileURLToPath(E2E.workerLog);
+  await expect
+    .poll(
+      async () =>
+        (await readFile(logPath, 'utf8'))
+          .split('─'.repeat(64))
+          .some(
+            (block) =>
+              block.includes(`To:      ${email}`) &&
+              new RegExp(`Subject: .*${subject}`).test(block),
+          ),
+      { timeout: 15_000, message: `email "${subject}" to ${email}` },
+    )
+    .toBe(true);
+}
+
+/** Create an administrator the only supported way: the CLI script, password on stdin. */
+export function createAdmin(email) {
+  execFileSync(process.execPath, ['src/scripts/createAdmin.js', '--email', email], {
+    cwd: fileURLToPath(new URL('../../backend/', import.meta.url)),
+    env: { ...process.env, MONGODB_URI: E2E.mongoUri },
+    input: PASSWORD,
+    stdio: 'pipe',
+  });
+}
+
+/** Look at (or prepare) the E2E database directly, for what no page can show. */
+export async function withDatabase(use) {
+  if (!E2E.mongoUri.includes('/proofwork_e2e')) throw new Error('Not the E2E database');
+  const connection = await mongoose.createConnection(E2E.mongoUri).asPromise();
+  try {
+    return await use(connection.db);
+  } finally {
+    await connection.close();
+  }
 }
 
 /** Register through the UI and verify via the emailed link. */

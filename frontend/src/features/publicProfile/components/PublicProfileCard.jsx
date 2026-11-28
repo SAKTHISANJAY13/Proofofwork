@@ -1,7 +1,7 @@
 import { GraduationCap, Info, MapPin } from 'lucide-react';
 import Avatar from '../../../components/Avatar.jsx';
 import EvidenceStatusBadge from '../../../components/EvidenceStatusBadge.jsx';
-import ExternalLink from '../../students/components/ExternalLink.jsx';
+import ExternalLink from '../../../components/ExternalLink.jsx';
 
 const LINK_LABELS = [
   ['github', 'GitHub'],

@@ -127,7 +127,8 @@ describe('registration (W-01, W-02)', () => {
     type('Password', 'a long enough passphrase');
     click('Create account');
     await waitFor(() => expect(router.state.location.pathname).toBe('/check-email'));
-    expect(screen.getByText('grace@example.com')).toBeInTheDocument();
+    // The address changes before the new page is drawn.
+    expect(await screen.findByText('grace@example.com')).toBeInTheDocument();
     const call = fake.calls.find((c) => c.path === '/auth/register');
     expect(call.body).toEqual({
       fullName: 'Grace Hopper',
@@ -391,6 +392,51 @@ describe('security settings (Q3, Q6, W-08)', () => {
     click('Permanently delete my account');
     expect(await screen.findByText('Your password is incorrect.')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/settings/security');
+  });
+
+  it('explains a deletion refused because the password changed, and asks for it again', async () => {
+    const answers = [
+      fail(
+        401,
+        'INVALID_CREDENTIALS',
+        'Your password changed while your account was being deleted.',
+        {
+          reason: 'PASSWORD_CHANGED',
+        },
+      ),
+      fail(401, 'INVALID_CREDENTIALS', 'Password is incorrect'),
+      noContent(),
+    ];
+    const fake = installFakeBackend(
+      baseRoutes({ ...signedInAs(student), 'DELETE /users/me': () => answers.shift() }),
+    );
+    const { router } = renderApp('/settings/security');
+    await screen.findByLabelText('Your password');
+    type('Type "DELETE" to confirm', 'DELETE');
+    type('Your password', 'correct horse battery staple');
+    click('Permanently delete my account');
+
+    expect(await screen.findByText("Your account wasn't deleted")).toBeInTheDocument();
+    expect(screen.getByText(/Your password changed after you confirmed/)).toHaveTextContent(
+      'Enter your current password to try again.',
+    );
+    expect(screen.queryByText('Your password is incorrect.')).toBeNull();
+    // The old password is cleared, so it has to be typed again.
+    expect(screen.getByLabelText('Your password')).toHaveValue('');
+    expect(screen.getByLabelText('Type "DELETE" to confirm')).toHaveValue('DELETE');
+    expect(screen.getByRole('button', { name: 'Permanently delete my account' })).toBeDisabled();
+    expect(router.state.location.pathname).toBe('/settings/security');
+
+    // A genuinely wrong password still says so, and replaces the explanation.
+    type('Your password', 'still the old one');
+    click('Permanently delete my account');
+    expect(await screen.findByText('Your password is incorrect.')).toBeInTheDocument();
+    expect(screen.queryByText("Your account wasn't deleted")).toBeNull();
+
+    type('Your password', 'violet otters juggle quietly');
+    click('Permanently delete my account');
+    expect(await screen.findByText('Your account has been deleted')).toBeInTheDocument();
+    expect(fake.count('DELETE /users/me')).toBe(3);
   });
 
   it('admins cannot delete their account from the UI', async () => {

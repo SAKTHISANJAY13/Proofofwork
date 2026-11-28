@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import Alert from '../../../components/Alert.jsx';
-import Button from '../../../components/Button.jsx';
-import Section from '../../../components/Section.jsx';
-import { useSubmit } from '../../../hooks/useSubmit.js';
-import { errorMessage, fieldErrors } from '../../../services/errors.js';
+import { useSubmit } from '../hooks/useSubmit.js';
+import { errorMessage, fieldErrors } from '../services/errors.js';
+import Alert from './Alert.jsx';
+import Button from './Button.jsx';
+import Section from './Section.jsx';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * A profile section that shows saved data and edits it inline. Each section saves on
- * its own, so a validation error in one never blocks another.
+ * A section that shows saved data and edits it inline. Each section saves on its own,
+ * so a validation error in one never blocks another.
  *
  * @param {object} props
  * @param {() => object} props.createDraft   form state built from the saved profile

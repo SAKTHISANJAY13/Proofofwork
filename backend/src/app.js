@@ -25,6 +25,19 @@ import { createStudentsService } from './modules/students/students.service.js';
 import { createStudentsController } from './modules/students/students.controller.js';
 import { createPublicRouter, createStudentsRouter } from './modules/students/students.routes.js';
 import { maskSensitiveUrl, PUBLIC_TOKEN_HEADER } from './modules/students/publicLink.js';
+import { createOrganizationsService } from './modules/organizations/organizations.service.js';
+import { createOrganizationsController } from './modules/organizations/organizations.controller.js';
+import { createReviewService } from './modules/organizations/review.service.js';
+import { createReviewController } from './modules/organizations/review.controller.js';
+import { createMembersService } from './modules/organizations/members.service.js';
+import { createMembersController } from './modules/organizations/members.controller.js';
+import { createInvitesService } from './modules/organizations/invites.service.js';
+import { createInvitesController } from './modules/organizations/invites.controller.js';
+import {
+  createInvitesRouter,
+  createOrganizationsRouter,
+  createReviewRouter,
+} from './modules/organizations/organizations.routes.js';
 
 /**
  * Build the Express application. It does not listen on a port and does not connect
@@ -130,6 +143,35 @@ export function createApp({
   });
   app.use('/api/students', createStudentsRouter({ controller: studentsController, authenticate }));
   app.use('/api/public', createPublicRouter({ controller: studentsController, limits }));
+
+  const invitesController = createInvitesController({
+    service: createInvitesService({ env, logger, clock, emailQueue }),
+  });
+  app.use(
+    '/api/organizations',
+    createOrganizationsRouter({
+      organizations: createOrganizationsController({
+        service: createOrganizationsService({ clock }),
+      }),
+      members: createMembersController({ service: createMembersService({ clock }) }),
+      invites: invitesController,
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    '/api/invites',
+    createInvitesRouter({ invites: invitesController, authenticate, limits }),
+  );
+  app.use(
+    '/api/admin/organizations',
+    createReviewRouter({
+      controller: createReviewController({
+        service: createReviewService({ env, logger, clock, emailQueue }),
+      }),
+      authenticate,
+    }),
+  );
 
   app.use(notFound);
   app.use(errorHandler(logger));

@@ -14,8 +14,9 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | End-to-end | **Playwright** (`e2e/`) against the real local stack. From Phase 7 it uses `FakeExecutor` by default, and Docker in the `e2e:docker` profile |
 | Sandbox security | Vitest suite in `worker/test/attacks/`, run against the real `DockerExecutor` |
 | Lint / format | ESLint + Prettier (`npm run lint`, `npm run format:check`). A pre-commit hook (lint-staged) is planned, not yet added |
-| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js` adds a stateful fake of the student and skills API |
-| Client/server parity | `frontend/src/features/students/rules.parity.test.js` imports the server's link rules and shared constants and fails if the client copies drift |
+| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js` and `organizationBackend.js` add stateful fakes of those APIs |
+| Client/server parity | `rules.parity.test.js` in `features/students/` and `features/organizations/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
+| Forced race orders | `backend/src/test/interleave.js` pauses one transaction at a chosen step while another runs, so a dangerous order happens every time instead of by luck |
 
 ## 2. Test levels
 
@@ -77,11 +78,17 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 - unsaved changes are protected; link validation matches the server
 - an unverified student can't share; an employer can't open student pages
 
+**Organizations** (`e2e/tests/organizations.spec.js`, 3 journeys and a coverage check; admins are created with the CLI script):
+- review lifecycle: form validation → pending → rejected with a reason → edit and resubmit → an approval of a changed version is refused → approve → locked fields (page and API) → suspend → reactivate → the queue's second page
+- invitations and membership: replace and cancel (old links die) → another account is refused → the invitee registers, verifies and joins (token never in a request URL or storage) → recruiter limits (page and API) → role changes → the only owner can't leave or delete → removal ends access
+- account deletion: a co-owner deletes and the organization stays → the only member deletes and it goes → the database keeps the audit events without reasons or identities
+- every organization endpoint the app uses answered successfully against the real API
+
 **Planned for later phases:**
 
 1. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
 2. Submit a WA then an AC on the same challenge → unique counts unchanged after the WA.
-3. Register as an employer → create an organization → (admin approves through the API) → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
+3. As an employer with an approved organization → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
 4. Pending-organization employer → discovery is locked.
 
 ## 4a. Guarantees with dedicated tests (implemented)
@@ -95,6 +102,12 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 | Public profile exposes only listed fields; uniform 404; token never logged; proxy trust | `modules/students/publicProfile.test.js` |
 | Public-profile rate limit across instances and with Redis down | `backend/src/test/publicRateLimit.int.test.js` |
 | The page sends the token only in the header and clears the address bar | `features/publicProfile/publicProfile.test.jsx` |
+| Every organization route × every relationship to the organization; refusals change nothing | `backend/src/test/organizationMatrix.test.js` |
+| An organization always keeps an owner; invitations and membership under concurrency | `modules/organizations/membershipConcurrency.test.js`, `modules/organizations/review.test.js` |
+| Account deletion and organization data, including under races | `modules/users/organizationDeletion.test.js`, `invitationDeletionRaces.test.js`, `organizationAuditRetention.test.js` |
+| Authentication writes against account deletion and password changes, both orders; a change or reset committing first cancels the deletion (R7); only one of two overlapping deletions succeeds (P5-17) | `modules/auth/authDeletionRaces.test.js` |
+| Invitation tokens never logged or stored plain | `modules/organizations/invites.test.js`, `backend/src/test/organizationRedis.int.test.js`, `features/invites/invites.flows.test.jsx` |
+| Email jobs for deleted accounts are dropped; the lookup/send window | `worker/src/processors/email.test.js` |
 
 ## 5. Running tests
 

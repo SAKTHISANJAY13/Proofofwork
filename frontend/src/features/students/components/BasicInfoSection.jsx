@@ -1,8 +1,8 @@
+import Detail from '../../../components/Detail.jsx';
+import EditableSection from '../../../components/EditableSection.jsx';
 import TextArea from '../../../components/TextArea.jsx';
 import TextField from '../../../components/TextField.jsx';
 import { LIMITS, basicPayload, validateBasic } from '../validation.js';
-import Detail from './Detail.jsx';
-import EditableSection from './EditableSection.jsx';
 
 export default function BasicInfoSection({ profile, onSave, onDirtyChange }) {
   return (

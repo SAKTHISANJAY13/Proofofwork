@@ -1,8 +1,8 @@
+import Detail from '../../../components/Detail.jsx';
+import EditableSection from '../../../components/EditableSection.jsx';
+import ExternalLink from '../../../components/ExternalLink.jsx';
 import TextField from '../../../components/TextField.jsx';
 import { linksPayload, validateLinks } from '../validation.js';
-import Detail from './Detail.jsx';
-import EditableSection from './EditableSection.jsx';
-import ExternalLink from './ExternalLink.jsx';
 
 const FIELDS = [
   { kind: 'github', label: 'GitHub', placeholder: 'https://github.com/your-username' },

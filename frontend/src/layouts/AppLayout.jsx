@@ -1,5 +1,5 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
-import { LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { Building2, ClipboardCheck, LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import Alert from '../components/Alert.jsx';
 import Button from '../components/Button.jsx';
 import ResendVerificationButton from '../features/auth/ResendVerificationButton.jsx';
@@ -23,6 +23,31 @@ const NOTICES = {
   },
 };
 
+/** The one extra header link each role gets. */
+const ROLE_LINKS = {
+  STUDENT: { to: '/student/profile', label: 'Profile', icon: UserRound },
+  EMPLOYER: { to: '/employer/organization', label: 'Organization', icon: Building2 },
+  ADMIN: { to: '/admin/organizations', label: 'Review', icon: ClipboardCheck },
+};
+
+const UNVERIFIED_TEXT = {
+  EMPLOYER: 'Verify your email address to create or join an organization.',
+  default: 'Verify your email address to submit solutions and search candidates.',
+};
+
+/** Icon-only on small screens: the label stays available to screen readers. */
+function MenuLink({ to, label, icon: Icon }) {
+  return (
+    <NavLink
+      to={to}
+      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"
+    >
+      <Icon className="size-4" aria-hidden="true" />
+      <span className="sr-only sm:not-sr-only">{label}</span>
+    </NavLink>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -39,22 +64,8 @@ function UserMenu() {
       >
         Home
       </NavLink>
-      {user.role === 'STUDENT' && (
-        <NavLink
-          to="/student/profile"
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"
-        >
-          <UserRound className="size-4" aria-hidden="true" />
-          <span className="sr-only sm:not-sr-only">Profile</span>
-        </NavLink>
-      )}
-      <NavLink
-        to="/settings/security"
-        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"
-      >
-        <ShieldCheck className="size-4" aria-hidden="true" />
-        <span className="sr-only sm:not-sr-only">Security</span>
-      </NavLink>
+      {ROLE_LINKS[user.role] && <MenuLink {...ROLE_LINKS[user.role]} />}
+      <MenuLink to="/settings/security" label="Security" icon={ShieldCheck} />
       <span className="mx-1 hidden text-sm text-muted md:inline" data-testid="signed-in-as">
         {user.fullName} · {ROLE_LABEL[user.role]}
       </span>
@@ -112,7 +123,7 @@ export default function AppLayout() {
       {status === 'authenticated' && !user.emailVerified && (
         <div className="border-b border-warning/30 bg-warning/10">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm sm:px-6">
-            <span>Verify your email address to submit solutions and search candidates.</span>
+            <span>{UNVERIFIED_TEXT[user.role] ?? UNVERIFIED_TEXT.default}</span>
             <ResendVerificationButton variant="ghost" className="px-2 py-1" />
           </div>
         </div>
