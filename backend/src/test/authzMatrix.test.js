@@ -35,6 +35,15 @@ const onlyFor = (role) => (status) => ({
   suspended: 403,
   [role]: status,
 });
+/** A route every signed-in, active account may use. */
+const signedIn = (status) => ({
+  anonymous: 401,
+  unverifiedStudent: status,
+  student: status,
+  employer: status,
+  admin: status,
+  suspended: 403,
+});
 const employerOnly = onlyFor('employer');
 const adminOnly = onlyFor('admin');
 
@@ -274,6 +283,25 @@ const MATRIX = [
   ['post', `/api/admin/organizations/${NO_ID}/reject`, {}, adminOnly(400)],
   ['post', `/api/admin/organizations/${NO_ID}/suspend`, {}, adminOnly(400)],
   ['post', `/api/admin/organizations/${NO_ID}/reactivate`, {}, adminOnly(404)],
+  // ---- Phase 6: published challenges (any signed-in user) ----
+  ['get', '/api/challenges', undefined, signedIn(200)],
+  ['get', '/api/challenges/no-such-challenge', undefined, signedIn(404)],
+  // ---- Phase 6: challenge management (ADMIN only; role checked before the body) ----
+  ['get', '/api/admin/challenges', undefined, adminOnly(200)],
+  ['post', '/api/admin/challenges', {}, adminOnly(400)],
+  ['get', `/api/admin/challenges/${NO_ID}`, undefined, adminOnly(404)],
+  ['delete', `/api/admin/challenges/${NO_ID}`, {}, adminOnly(400)],
+  ['get', `/api/admin/challenges/${NO_ID}/versions/1`, undefined, adminOnly(404)],
+  ['get', `/api/admin/challenges/${NO_ID}/versions/1/tests/${NO_ID}`, undefined, adminOnly(404)],
+  ['post', `/api/admin/challenges/${NO_ID}/draft`, {}, adminOnly(400)],
+  ['patch', `/api/admin/challenges/${NO_ID}/draft`, {}, adminOnly(400)],
+  ['delete', `/api/admin/challenges/${NO_ID}/draft`, {}, adminOnly(400)],
+  ['post', `/api/admin/challenges/${NO_ID}/draft/tests`, {}, adminOnly(400)],
+  ['put', `/api/admin/challenges/${NO_ID}/draft/tests/${NO_ID}`, {}, adminOnly(400)],
+  ['delete', `/api/admin/challenges/${NO_ID}/draft/tests/${NO_ID}`, {}, adminOnly(400)],
+  ['put', `/api/admin/challenges/${NO_ID}/draft/test-order`, {}, adminOnly(400)],
+  ['post', `/api/admin/challenges/${NO_ID}/publish`, {}, adminOnly(400)],
+  ['post', `/api/admin/challenges/${NO_ID}/archive`, {}, adminOnly(400)],
   // Test-only routes exercising the role/verification guards later phases will use.
   [
     'get',

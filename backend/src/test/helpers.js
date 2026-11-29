@@ -40,7 +40,8 @@ export async function disconnectTestDb() {
 }
 
 export async function clearDb() {
-  await Promise.all(Object.values(models).map((m) => m.deleteMany({})));
+  // Through the driver: some models refuse deletes that tests need to make.
+  await Promise.all(Object.values(models).map((m) => m.collection.deleteMany({})));
 }
 
 /** A clock tests can move forward. Starts at the real current time. */
@@ -151,6 +152,7 @@ export function createClient(app) {
     get: (path, opts) => send('get', path, undefined, opts),
     post: (path, body, opts) => send('post', path, body, opts),
     patch: (path, body, opts) => send('patch', path, body, opts),
+    put: (path, body, opts) => send('put', path, body, opts),
     del: (path, body, opts) => send('delete', path, body, opts),
     cookie: (name) => jar.get(name)?.value,
     setCookie: (name, value, path = '/') => jar.set(name, { value, path }),

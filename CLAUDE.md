@@ -1,6 +1,6 @@
 # CLAUDE.md — working rules for ProofWork
 
-Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4/P5 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
+Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4/P5/P6 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
 
 ## Status
 
@@ -8,8 +8,9 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                                                 |
 | 5 Organizations                                                                | ✅ done                                                                                 |
-| **6 Challenge management**                                                     | next; needs an approved plan                                                            |
-| 7–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
+| 6 Challenge management                                                         | ✅ done                                                                                 |
+| **7 Submissions and queue**                                                    | next; needs an approved plan                                                            |
+| 8–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
 
 ## How we work
 
@@ -25,21 +26,22 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 
 **Module boundaries** (`backend/src/modules/`):
 
-| Module          | Owns                                                    | Notes                                                                         |
-| --------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `auth`          | users (credentials), sessions, refresh and email tokens |                                                                               |
-| `users`         | account deletion                                        | runs every module's deletion step                                             |
-| `students`      | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public` |
-| `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                            |
-| `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                     |
-| `health`        | —                                                       |                                                                               |
+| Module          | Owns                                                    | Notes                                                                           |
+| --------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `auth`          | users (credentials), sessions, refresh and email tokens |                                                                                 |
+| `users`         | account deletion                                        | runs every module's deletion step                                               |
+| `students`      | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public`   |
+| `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                              |
+| `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                       |
+| `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader |
+| `health`        | —                                                       |                                                                                 |
 
 A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/crypto`, `/text`).
 
 ## Hard rules (from the spec and docs)
 
 1. Student code never runs in the API process. Execution belongs only to the worker's sandbox.
-2. Hidden test inputs and expected outputs never reach the browser.
+2. Hidden test inputs and expected outputs never reach anyone but an administrator.
 3. Submissions never change. Evaluations are only ever added.
 4. Evidence is a deterministic, versioned recalculation from stored evaluations. No running counters, no ML.
 5. `INTERNAL_ERROR` (infrastructure failure) never counts against a student.
@@ -80,13 +82,22 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - The taxonomy is `backend/src/scripts/seed/skills.data.js` (`npm run seed:skills`). Never change a slug. Keep Trees & Graphs as one topic (R1).
 - Profile completion measures completeness only; it never feeds evidence or ranking.
 
+## Challenges (docs/database-design.md §2.10–2.11)
+
+- Published versions are frozen and test records are never updated: change a draft, which inserts new records. Model hooks enforce both.
+- Only `challengeStore.js` writes the three challenge collections. Every admin write on an existing challenge calls `guardChallenge` first with the `revision` the caller sent.
+- Non-admins get test data only through `publicExamples()`, and responses only from `studentSerializers.js`. **Add every new student or employer endpoint to `hiddenData.leak.test.js`.**
+- Publishing writes each tagged skill with `lockActiveSkill` (last), as claiming does.
+- Challenge collections hold no user ids. Audit entries carry ids and numbers, never challenge text or test data.
+- Real content lives in git-ignored `content/`; never commit it. Only demo content (`scripts/seed/challenges-demo/`) is in git. The loader never deletes and never replaces work done in the app.
+
 ## Transaction and data invariants
 
 - Multi-document writes use `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
 - Any transaction that **creates or overwrites a user's data** calls a guard from `lib/userGuard.js` first (they increment `users.dataVersion`), so it can't race account deletion: `guardActiveUser`; `lockUser` for sign-in and password changes (matching the verified `passwordChangedAt`); `guardAccountByEmail` when recording someone's address (invitations).
 - Every transaction that changes an organization, its members or its invitations calls `guardOrg` first, re-checks the caller's role, and keeps at least one owner.
 - `studentProfiles.claimedSkillsCount` changes only together with the claim insert or delete, and the insert only after a conditional increment below 30. Never write it from input. Repair: `npm run db:reconcile-claims` (API stopped).
-- A claim transaction ends with `guardActiveSkill` (bumps `skills.claimVersion` only while `ACTIVE`), so no claim commits after a retirement. Anything that retires a skill must write the skill document.
+- A claim transaction ends with `lockActiveSkill` (`lib/skillGuard.js`: bumps `skills.claimVersion` only while `ACTIVE`), so no claim commits after a retirement. Anything that retires a skill must write the skill document.
 - `users.fullName` is the only copy of a name.
 - Account deletion is a hard delete (R5). **A new collection holding personal data adds a step to `ACCOUNT_DELETION_STEPS`** and extends the no-leftovers test.
 - Account deletion is authorized by the password it verified (R7): it revokes sessions and removes the user only while `passwordChangedAt` is unchanged. Anything that changes a password must set `passwordChangedAt`. Only one overlapping deletion succeeds: the `user` step must stay last and must throw when it removes nothing (P5-17).
@@ -97,18 +108,20 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Feature folders under `frontend/src/features/`; API calls in each feature's `api.js` through `src/services/http.js` (the only axios client). Auth state only from `useAuth()`.
 - Loading with `useResource` (ignores stale responses), forms with `useSubmit` or `EditableSection`, unsaved work guarded by one `useUnsavedChanges` per page (and `confirmDiscard()` before sign-out).
 - Rules copied from the server (links, limits) must stay covered by `rules.parity.test.js`.
+- Challenge text becomes markup only through `components/Markdown.jsx`: add no plugin that parses HTML. Challenge pages load on demand (`app/challengePages.jsx`).
+- Send list parameters as repeated keys (`paramsSerializer` in `features/challenges/api.js`).
 
 ## UI design system
 
 - Tailwind v4 tokens in `src/styles/index.css`: `canvas` #171E26, `surface` #202A35, `elevated` #293642, `line` #3A4753, `fg` #E8EDF0, `muted` #A7B3BC, `accent` #4F9D91, `accent-2` #D6A45D, `success`, `warning`, `danger`. Use the names, never hex values. Font: Inter. Icons: Lucide.
-- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status).
+- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status), ChallengeStatusBadge, DifficultyBadge, Markdown, CodeBlock.
 - Professional and calm: no gradients, neon, glassmorphism, decorative charts, empty cards or pill clutter. Every screen has loading, empty and error states, works at 390 px, and is keyboard-usable with accessible names.
 
 ## Testing requirements
 
 - Tests are part of each change (Vitest beside the code). Cover authorization, validation, privacy and concurrency, not only the happy path.
 - Backend: `buildTestApp()` / `createClient()` / `signUp()` (`backend/src/test/helpers.js`): in-memory replica set, fake email queue, controllable clock. `app.js` takes injected dependencies; `server.js` wires real ones. Integration tests (`*.int.test.js`) use the `redis-test` container.
-- Frontend: `installFakeBackend()` / `installStudentBackend()` / `installOrganizationBackend()` + `renderApp()` (`src/test/`).
+- Frontend: `installFakeBackend()` / `installStudentBackend()` / `installOrganizationBackend()` / `installStudentChallenges()` / `installAdminChallenges()` + `renderApp()` (`src/test/`).
 - Races: force the order with `interleave()` (`backend/src/test/interleave.js`) rather than relying on repeated runs.
 - End-to-end: Playwright in `e2e/` against the real stack.
 
@@ -117,8 +130,9 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ```bash
 npm run setup:env                              # create .env files with generated secrets (never overwrites)
 npm run infra:up | infra:down | infra:status   # local MongoDB + Redis (Colima must be running)
-npm run db:indexes                             # sync indexes from the shared models
+npm run db:indexes                             # sync indexes (required: the API doesn't build them)
 npm run seed:skills                            # load/update the skill taxonomy
+npm run seed:challenges -- --dir <folder>      # load challenge files; real content is in git-ignored content/
 npm run db:reconcile-claims                    # repair claim counters (API stopped)
 npm run admin:create -- --email x@y.z          # the only way to create an admin (S7)
 npm run dev:backend | dev:worker | dev:frontend

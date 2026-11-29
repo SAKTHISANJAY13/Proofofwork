@@ -22,13 +22,15 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 
 **Start everything:** `npm run infra:up`, then in three terminals `npm run dev:backend`, `npm run dev:worker` and `npm run dev:frontend`. Each app runs on its own; see the root README.
 
-**First-time order:** `npm install` → `npm run setup:env` → `npm run infra:up` → `npm run db:indexes` → `npm run seed:skills` → `npm run admin:create -- --email you@example.com`.
+**First-time order:** `npm install` → `npm run setup:env` → `npm run infra:up` → `npm run db:indexes` → `npm run seed:skills` → `npm run admin:create -- --email you@example.com`. Optionally load challenges (§7).
 
 **First admin:** `npm run admin:create -- --email you@example.com` (password prompted, hidden).
 
-**Indexes:** `npm run db:indexes` (development also builds indexes automatically).
+**Indexes:** run `npm run db:indexes` at first setup and after every model change, in every environment. The API does not build them itself (database-design §5); uniqueness guarantees depend on them.
 
-**Skills:** `npm run seed:skills` loads the taxonomy from `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes. Challenge seeding arrives in Phase 6.
+**Skills:** `npm run seed:skills` loads the taxonomy from `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes.
+
+**Challenges:** `npm run seed:challenges -- --dir <folder>` loads challenge files (§7).
 
 **Claim counters:** `npm run db:reconcile-claims` recomputes `claimedSkillsCount` from the claim records (database-design §2.6a). A fresh database doesn't need it. Run it with the API stopped.
 
@@ -41,6 +43,14 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 4. To try the review page, create an admin (below).
 
 No data migration is needed: existing users, sessions, tokens, profiles and claims are unchanged, older audit entries simply lack the new optional fields, and jobs queued by the earlier version are still valid. The per-address email counters start from zero once.
+
+**Updating to Phase 6 (challenges):**
+1. `npm install` (adds `react-markdown` to the frontend).
+2. `npm run db:indexes`. It adds the indexes of `challenges`, `challengeVersions` and `challengeTestCases` (8 in all) and drops nothing.
+3. Restart the API and the worker.
+4. Optionally load content (§7).
+
+No data migration is needed: the collections are new, and existing data is unchanged.
 
 **Email:** `EMAIL_TRANSPORT=console`. Emails, including their single-use links, are printed to the **worker terminal**. They go straight to stdout, not through the logger. The jobs worker needs the same `JOB_PAYLOAD_KEY` as the API.
 
@@ -57,7 +67,7 @@ The worker talks to Docker through the local socket (`DOCKER_HOST` or the defaul
 Each app validates its own env with zod at startup. Key variables:
 
 ```text
-# implemented (Phase 2–5; Phases 4 and 5 added none)
+# implemented (Phase 2–6; Phases 4–6 added none)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
           COOKIE_SECURE, TRUST_PROXY
@@ -105,8 +115,10 @@ Browser ──────────────► api.<domain>  (API contain
 3. Provision managed Redis with TLS and `noeviction`.
 4. Deploy the API: run `npm run db:indexes` and `npm run seed:skills`, then start. Health check: `/api/health/ready`.
    - Set **`TRUST_PROXY` to the exact number of reverse proxies** in front of the API. Too low and every visitor shares one rate-limit bucket; too high and clients can spoof their IP.
-   - Proxies, CDNs and log tools in front of the API **must not record the `X-Profile-Token` header** (or cookies). Don't cache `/api/public/*`.
+   - Proxies, CDNs and log tools in front of the API **must not record the `X-Profile-Token` header** (or cookies). Don't cache `/api/public/*` or `/api/admin/*`.
+   - Proxies must **allow request bodies up to 5 MB on `/api/admin/challenges`** (test cases), and need not allow more than 100 KB elsewhere.
    - When upgrading a database that already holds profiles, run `npm run db:reconcile-claims` before starting.
+   - Load challenge content with the loader from the private content folder (§7); never ship it in an image or repository.
 5. Deploy the jobs worker (`WORKER_ROLES=jobs`). On an upgrade, deploy it **before** the API, so it understands every job the API can queue.
 6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p` and `/invite`), should send `Referrer-Policy: no-referrer`, and must not add third-party scripts: those two pages hold a secret in memory. Nothing in front of the API may record request bodies (they carry passwords and invitation tokens). If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
 7. Smoke test with `EXECUTION_ENABLED=false`.
@@ -135,4 +147,19 @@ These follow R5: delete for real, and treat pseudonymized data as personal data.
 | Audit log | Indefinite | `ACCOUNT_DELETED` entries hold no user id or email. Organization entries lose the person's id, and their free-text review reasons when the organization is deleted (database-design §2.19). Reasons of organizations that still exist are kept |
 
 Atlas M0 (the free tier) has no backups, so the ledger is only needed once a paid tier with backups is used.
+
+## 7. Challenge content
+
+**Files.** `npm run seed:challenges -- --dir <folder> [--new-version]` loads one folder per challenge (format: `backend/src/modules/challenges/contentFiles.js`). Run `npm run seed:skills` first. Everything is checked before anything is written. New addresses are created and published; running again changes nothing. With `--new-version`, changed files become a new version, only for challenges whose current version was loaded from files. Drafts, archived challenges and versions published in the app are never touched, and nothing is deleted.
+
+**Backup.** Real content (hidden tests and reference solutions) lives in `content/`, which Git ignores (P6-3). **Git does not protect it: keep your own private backup**, for example an encrypted copy outside the project folder. The database holds the loaded versions, but not the files. The committed demo content (`backend/src/scripts/seed/challenges-demo/`) is public by design.
+
+**After an interrupted load** (a crash, a closed terminal, a lost connection), the published data is intact, but a draft may be left behind. The loader doesn't remove it later, because it can't tell it from someone's work:
+
+| The next run reports | What was left | To recover, in the admin pages |
+|---|---|---|
+| `skipped  … An unpublished draft already uses this address.` | A new challenge, never published, possibly missing tests | Manage challenges → status *Draft* → open it → check it isn't something being written by hand → **Delete challenge** → run the loader again |
+| `skipped  … Someone is drafting a new version in the app.` (with `--new-version`) | A draft of the next version; students still see the previous one | Open the challenge → check the draft is the half-loaded one → **Discard draft** → run the loader again with `--new-version` |
+
+Only a never-published challenge can be deleted and only a draft discarded, so neither step can remove a published version.
 

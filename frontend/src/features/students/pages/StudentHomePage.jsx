@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { ShieldCheck, UserRound } from 'lucide-react';
+import { Code, ShieldCheck, UserRound } from 'lucide-react';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Spinner from '../../../components/Spinner.jsx';
 import { useResource } from '../../../hooks/useResource.js';
@@ -35,14 +35,23 @@ function Home() {
       )}
 
       <p className="text-sm text-muted">
-        Coding challenges, submissions and your skill evidence will appear here in a later release.
+        You can read the coding challenges now. Submitting solutions and your skill evidence will
+        arrive in a later release.
       </p>
-      <Link
-        to="/settings/security"
-        className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
-      >
-        <ShieldCheck className="size-4" aria-hidden="true" /> Manage account security
-      </Link>
+      <div className="flex flex-wrap gap-x-6 gap-y-3">
+        <Link
+          to="/challenges"
+          className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
+        >
+          <Code className="size-4" aria-hidden="true" /> Browse challenges
+        </Link>
+        <Link
+          to="/settings/security"
+          className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
+        >
+          <ShieldCheck className="size-4" aria-hidden="true" /> Manage account security
+        </Link>
+      </div>
     </div>
   );
 }

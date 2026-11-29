@@ -15,6 +15,7 @@
     "db:indexes": "node src/scripts/ensureIndexes.js",
     "admin:create": "node src/scripts/createAdmin.js",
     "seed:skills": "node src/scripts/seedSkills.js",
+    "seed:challenges": "node src/scripts/seedChallenges.js",
     "db:reconcile-claims": "node src/scripts/reconcileClaimCounts.js"
   },
   "dependencies": {

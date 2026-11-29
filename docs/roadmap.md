@@ -10,7 +10,7 @@ flowchart TD
   P2 --> P3[3 Auth]
   P3 --> P4[4 Student profile & skills ✅]
   P3 --> P5[5 Organizations ✅]
-  P4 --> P6[6 Challenges]
+  P4 --> P6[6 Challenges ✅]
   P6 --> P7[7 Submissions + queue<br/>FakeExecutor]
   P7 --> P8[8 Docker execution]
   P7 --> P9[9 Evidence engine]
@@ -79,10 +79,20 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Changed from the original outline:** a small admin review page and signed-cursor pagination were pulled forward from Phase 13 (P5-2); rejection and suspension were added (P5-1, P5-3).
 - **Left for later phases:** discovery and shortlist access behind `requireActiveOrg` (Phases 11–12); clearing `authorId` on notes when an account is deleted (Phase 12); the rest of the admin UI (Phase 13).
 
-### Phase 6 — Challenge management
-- challenges, challengeTestCases (separate, hidden fields `select:false`); admin CRUD API; publish/archive; seed of 20 original challenges + reference solutions (written in reviewable batches).
-- Student explorer + detail page (Markdown, sanitized).
-- **Exit:** the hidden-test **leak test** is in place and passing; explorer filters tested.
+### Phase 6 — Challenge management ✅
+- **Delivered:**
+  - `challenges`, `challengeVersions`, `challengeTestCases`: frozen published versions, immutable test records shared between versions.
+  - Admin API and pages: drafts, public and hidden test cases, publishing, new versions, discard, archive, delete, search and filters; audit entries.
+  - Student explorer and challenge page (title search, difficulty and skill filters; sanitized Markdown), with a read limit.
+  - The hidden-test leak test; a content loader, two demo challenges and three sample challenges (outside Git).
+  - End-to-end challenge journeys; challenge pages downloaded on demand.
+- **Changed from the original outline:** versions replace the test-set counter (P6-5); publishing doesn't require a validated reference solution yet (P6-1); the challenge admin pages were pulled forward from Phase 13 (P6-10); 3 sample challenges instead of 20 (P6-2).
+- **Left for later:**
+  - **Content:** the other 17 challenges of the coverage plan (evidence-rules §9), before Phase 9.
+  - **Phase 7:** submissions pin a version; solved/attempted filter, attempts and reading rules for archived challenges.
+  - **Phase 8:** validate every published version with GNU `g++` and calibrate limits (execution-security §3).
+  - **Phase 13:** retroactive re-tag and regrade; a coverage warning when evidence exists.
+- **Known issue (since Phase 2):** the API doesn't build indexes in development; `npm run db:indexes` is required (database-design §5).
 
 ### Phase 7 — Submissions & queue
 - submissions (immutability guard), evaluations model, `POST /submissions` (rate limit, kill switch), status and detail endpoints, retry.
@@ -92,7 +102,8 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 
 ### Phase 8 — Docker code execution
 - Sandbox Dockerfile + `runner` (C), DockerExecutor, compile/run/judge, output comparison, container sweeper.
-- Admin validation endpoint (reference solution → `referenceValidatedAt`).
+- Admin validation endpoint (reference solution → the version's `validatedAt`).
+- Validate every published version, including the loaded samples and demos, with the sandbox's GNU `g++`; calibrate time limits (R3).
 - Attack corpus.
 - **Exit:** `npm run test:exec` passes locally with every attack contained; verdict tests for AC/WA/CE/TLE/RE/MLE.
 
@@ -116,7 +127,7 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Exit:** E2E journey 4.
 
 ### Phase 13 — Admin
-- Admin UI: stats, users, skills, challenge editor + test cases, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log. (Organization review was built in Phase 5.)
+- Admin UI: stats, users, skills, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log. (Organization review was built in Phase 5, challenge management in Phase 6.)
 - User suspension must handle an organization whose owners are all suspended: nobody else can manage it.
 - **Exit:** admin authorization tests; audit records for every sensitive action.
 

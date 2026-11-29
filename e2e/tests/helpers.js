@@ -104,3 +104,14 @@ export async function signIn(page, email, password = PASSWORD) {
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
+
+/** Send a request as the signed-in person, bypassing the interface. */
+export async function api(page, method, path, data) {
+  const cookies = await page.context().cookies();
+  const csrf = cookies.find((c) => c.name === 'pw_csrf')?.value;
+  return page.request.fetch(path, {
+    method,
+    data,
+    headers: { 'X-CSRF-Token': csrf ?? '' },
+  });
+}

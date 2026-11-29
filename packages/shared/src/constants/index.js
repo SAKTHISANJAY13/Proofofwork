@@ -34,10 +34,20 @@ export const AUDIT_ACTIONS = Object.freeze({
   ORG_MEMBER_ROLE_CHANGED: 'ORG_MEMBER_ROLE_CHANGED',
   ORG_MEMBER_REMOVED: 'ORG_MEMBER_REMOVED',
   ORG_DELETED: 'ORG_DELETED',
+  CHALLENGE_CREATED: 'CHALLENGE_CREATED',
+  CHALLENGE_VERSION_CREATED: 'CHALLENGE_VERSION_CREATED',
+  CHALLENGE_DRAFT_DISCARDED: 'CHALLENGE_DRAFT_DISCARDED',
+  CHALLENGE_TESTS_CHANGED: 'CHALLENGE_TESTS_CHANGED',
+  CHALLENGE_PUBLISHED: 'CHALLENGE_PUBLISHED',
+  CHALLENGE_ARCHIVED: 'CHALLENGE_ARCHIVED',
+  CHALLENGE_DELETED: 'CHALLENGE_DELETED',
 });
 
 /** What an audit entry is about (auditLogs.targetType). */
-export const AUDIT_TARGET_TYPES = Object.freeze({ ORGANIZATION: 'ORGANIZATION' });
+export const AUDIT_TARGET_TYPES = Object.freeze({
+  ORGANIZATION: 'ORGANIZATION',
+  CHALLENGE: 'CHALLENGE',
+});
 
 /** Session and token lifetimes (R4, Q2, Q5). */
 export const AUTH_LIFETIMES = Object.freeze({
@@ -123,4 +133,58 @@ export const ORG_LIMITS = Object.freeze({
   INVITE_LIFETIME_MS: 7 * 24 * 60 * 60 * 1000,
   /** How long an invite is kept after it expires, before the database removes it. */
   INVITE_RETENTION_SECONDS: 30 * 24 * 60 * 60,
+});
+
+// ---------------------------------------------------------------------------
+// Phase 6: challenges
+// ---------------------------------------------------------------------------
+
+/**
+ * DRAFT (never published) → PUBLISHED → ARCHIVED (one way, P6-9). A published
+ * challenge stays PUBLISHED while a newer version is being drafted.
+ */
+export const CHALLENGE_STATUS = Object.freeze({
+  DRAFT: 'DRAFT',
+  PUBLISHED: 'PUBLISHED',
+  ARCHIVED: 'ARCHIVED',
+});
+
+/** A version is edited while DRAFT and frozen once PUBLISHED (P6-5). */
+export const VERSION_STATE = Object.freeze({ DRAFT: 'DRAFT', PUBLISHED: 'PUBLISHED' });
+
+export const DIFFICULTY = Object.freeze({ EASY: 'EASY', MEDIUM: 'MEDIUM', HARD: 'HARD' });
+
+/** PUBLIC test cases are the examples students see (P6-6). HIDDEN ones never leave the server. */
+export const TEST_VISIBILITY = Object.freeze({ PUBLIC: 'PUBLIC', HIDDEN: 'HIDDEN' });
+
+/** Submission languages. Each maps to a LANGUAGE skill through `skills.languageKey` (E3). */
+export const LANGUAGES = Object.freeze(['cpp17']);
+
+/** The umbrella skill the server tags on every challenge (P6-8). */
+export const UMBRELLA_SKILL_SLUG = 'dsa';
+
+/** Limits (P6-13). The execution limits are confirmed with R3, before Phase 8. */
+export const CHALLENGE_LIMITS = Object.freeze({
+  TITLE_MIN: 3,
+  TITLE_MAX: 120,
+  SLUG_MAX: 80,
+  STATEMENT_MAX: 20_000,
+  SECTION_MAX: 5_000,
+  EXPLANATION_MAX: 2_000,
+  CHANGE_NOTE_MAX: 500,
+  REFERENCE_MAX_BYTES: 64 * 1024,
+  TIME_MS_MIN: 100,
+  TIME_MS_MAX: 5_000,
+  TIME_MS_DEFAULT: 1_000,
+  MEMORY_MB_MIN: 16,
+  MEMORY_MB_MAX: 512,
+  MEMORY_MB_DEFAULT: 256,
+  TOPICS_MAX: 5,
+  TESTS_MAX: 50,
+  PUBLIC_TESTS_MAX: 10,
+  /** Per field (input, expected output), in bytes. */
+  TEST_BYTES_MAX: 1024 * 1024,
+  PUBLIC_TEST_BYTES_MAX: 16 * 1024,
+  TOTAL_INPUT_BYTES_MAX: 20 * 1024 * 1024,
+  PREVIEW_CHARS: 200,
 });

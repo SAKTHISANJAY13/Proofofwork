@@ -9,3 +9,6 @@ export { StudentSkill } from './StudentSkill.js';
 export { Organization } from './Organization.js';
 export { OrganizationMember } from './OrganizationMember.js';
 export { OrganizationInvite } from './OrganizationInvite.js';
+export { Challenge } from './Challenge.js';
+export { ChallengeVersion } from './ChallengeVersion.js';
+export { ChallengeTestCase } from './ChallengeTestCase.js';

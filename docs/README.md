@@ -2,7 +2,7 @@
 
 ProofWork is a skill verification and talent discovery platform built on evidence. Students prove skills by solving coding challenges. The platform turns their evaluated submissions into skill evidence that can be traced back to its source. Employers then find candidates by what those candidates have demonstrated.
 
-> **Status:** Phases 1–5 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, and organizations. Next is Phase 6 (challenge management). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
+> **Status:** Phases 1–6 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, and challenge management. Next is Phase 7 (submissions and the queue). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
 
 ## Reading order
 
@@ -24,7 +24,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 ## Non-negotiable rules (summary)
 
 1. Student code never runs in the API process. It runs only in the sandbox that the separate worker controls.
-2. Hidden test inputs and expected outputs never reach the browser.
+2. Hidden test inputs and expected outputs never reach anyone but an administrator.
 3. Submissions are never changed or deleted, and evaluations are only ever added.
 4. Evidence is a pure, versioned function of stored evaluations. It is always recalculated from them and never built up with running counters.
 5. Infrastructure failures (`INTERNAL_ERROR`) never count against a student.

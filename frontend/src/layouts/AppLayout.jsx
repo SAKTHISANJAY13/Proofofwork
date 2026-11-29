@@ -1,7 +1,9 @@
+import { Suspense } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
-import { Building2, ClipboardCheck, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { Building2, ClipboardCheck, Code, LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import Alert from '../components/Alert.jsx';
 import Button from '../components/Button.jsx';
+import Spinner from '../components/Spinner.jsx';
 import ResendVerificationButton from '../features/auth/ResendVerificationButton.jsx';
 import { homePathFor } from '../features/auth/routing.js';
 import { useAuth } from '../features/auth/useAuth.js';
@@ -23,11 +25,17 @@ const NOTICES = {
   },
 };
 
-/** The one extra header link each role gets. */
+/** The extra header links each role gets. */
 const ROLE_LINKS = {
-  STUDENT: { to: '/student/profile', label: 'Profile', icon: UserRound },
-  EMPLOYER: { to: '/employer/organization', label: 'Organization', icon: Building2 },
-  ADMIN: { to: '/admin/organizations', label: 'Review', icon: ClipboardCheck },
+  STUDENT: [
+    { to: '/challenges', label: 'Challenges', icon: Code },
+    { to: '/student/profile', label: 'Profile', icon: UserRound },
+  ],
+  EMPLOYER: [{ to: '/employer/organization', label: 'Organization', icon: Building2 }],
+  ADMIN: [
+    { to: '/admin/challenges', label: 'Challenges', icon: Code },
+    { to: '/admin/organizations', label: 'Review', icon: ClipboardCheck },
+  ],
 };
 
 const UNVERIFIED_TEXT = {
@@ -64,7 +72,9 @@ function UserMenu() {
       >
         Home
       </NavLink>
-      {ROLE_LINKS[user.role] && <MenuLink {...ROLE_LINKS[user.role]} />}
+      {ROLE_LINKS[user.role]?.map((link) => (
+        <MenuLink key={link.to} {...link} />
+      ))}
       <MenuLink to="/settings/security" label="Security" icon={ShieldCheck} />
       <span className="mx-1 hidden text-sm text-muted md:inline" data-testid="signed-in-as">
         {user.fullName} · {ROLE_LABEL[user.role]}
@@ -152,7 +162,10 @@ export default function AppLayout() {
             </button>
           </Alert>
         )}
-        <Outlet />
+        {/* Some pages are downloaded when first opened (router.jsx). */}
+        <Suspense fallback={<Spinner label="Loading the page…" />}>
+          <Outlet />
+        </Suspense>
       </main>
 
       <footer className="border-t border-line">

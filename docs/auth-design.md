@@ -333,6 +333,13 @@ Covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
 
 Members of other organizations get `404`; students and admins `403`. Admins review organizations (approve, reject, suspend, reactivate) but never manage membership. Creating an organization, inviting and accepting need a verified email.
 
+### Challenge access (Phase 6)
+
+- **`/api/admin/challenges`**: `authenticate` → `requireRole('ADMIN')` on the whole router. Its 5 MB body parser runs only after that check; every other route keeps the 100 KB limit, which also applies to any other spelling of the path. Responses are `no-store`.
+- **`/api/challenges`**: any signed-in, active account; unverified ones too. Published content only: a never-published challenge answers `404`, an archived one `410`.
+- **Hidden data.** Hidden test cases, reference solutions, drafts and earlier versions never leave the admin routes. Non-admin responses are allow-lists, and test data reaches them through one function that filters for public cases twice (database-design §2.11). `hiddenData.leak.test.js` plants markers and calls every endpoint as every kind of caller, checking responses and logs.
+- **Audit.** Challenge events record who did what by id, never challenge text or test data (database-design §2.19).
+
 ### Permission matrix (summary)
 
 | Capability | Student | Employer (org PENDING) | Recruiter (ACTIVE) | Owner (ACTIVE) | Admin |
@@ -346,7 +353,9 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Edit organization, members, invites | — | Owner: edit, view and remove members (below) | — | ✓ | review only |
 | Discover, view, compare candidates | — | ✗ | ✓ | ✓ | ✗ (admins use admin views) |
 | Shortlist & notes | — | ✗ | ✓ | ✓ (+ delete any note) | ✗ |
-| Challenges, tests, regrade | — | — | — | — | ✓ |
+| Read published challenges | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Write, publish and archive challenges; read hidden tests and reference solutions | — | — | — | — | ✓ |
+| Regrade (Phase 13) | — | — | — | — | ✓ |
 | View any source code | own only | ✗ | ✗ | ✗ | ✓ audited |
 
 ## 9. Rate limiting (Redis-backed `express-rate-limit`)
@@ -366,12 +375,15 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Emails delivered | 5 / hour | recipient address, hashed (worker) | job fails and retries | implemented |
 | `GET /public/profile` | 60 / min | IP | **allow** (read-only; the token protects it) | implemented |
 | `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | Phase 7 |
+| `GET /challenges*` | 120 / min | user | **allow** (read-only) | implemented |
 | `GET /candidates*` | 120 / min | user | allow | Phase 11 |
 | `POST /organizations` + resubmit | 5 / hour | user | reject (503) | implemented |
 | Organization invites | 20 / day | organization (from the verified membership) | reject (503) | implemented |
 | `POST /invites/preview` | 30 / 15 min | IP | reject (503) | implemented |
 | `POST /invites/accept` | 10 / 15 min | user | reject (503) | implemented |
 | Everything else | 300 / min | user or IP | allow | not yet built |
+
+Admin routes, including challenge management, have no limit of their own: they are reachable only by administrators (P6-14).
 
 **Why limits reject requests when Redis is down.** The library passes store errors to `next(err)` instead of throwing. The wrapper turns those into `503`, so taking Redis down can't switch brute-force protection off. A limit that's exceeded answers `429 RATE_LIMITED` with `Retry-After`.
 

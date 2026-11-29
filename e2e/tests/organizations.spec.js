@@ -5,6 +5,7 @@
 import { expect, test } from '@playwright/test';
 import {
   PASSWORD,
+  api,
   createAdmin,
   emailLink,
   emailWithSubject,
@@ -60,17 +61,6 @@ async function signedInEmployer(browser, name, tag = 'employer') {
   await signIn(page, email);
   await expect(page).toHaveURL(/\/employer$/);
   return { page, email, name };
-}
-
-/** Send a request as the signed-in person, bypassing the interface. */
-async function api(page, method, path, data) {
-  const cookies = await page.context().cookies();
-  const csrf = cookies.find((c) => c.name === 'pw_csrf')?.value;
-  return page.request.fetch(path, {
-    method,
-    data,
-    headers: { 'X-CSRF-Token': csrf ?? '' },
-  });
 }
 
 const myOrganizationId = async (page) =>

@@ -42,7 +42,7 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Auth | Register (student / employer), login, logout, refresh, email verification, forgot/reset password, change password, delete account |
 | Student profile | Name, headline, bio, one education entry (institution, degree, field of study, graduation year), GitHub/LinkedIn/portfolio links, optional city/country location, initials avatar, completion checklist, discoverability opt-in (off by default), revocable public share link |
 | Skills | Searchable platform taxonomy with category and type filters; claim and remove up to 30 skills; claims are shown as self-reported; claim-only skills are labeled "not yet assessable"; retired skills stay on existing claims |
-| Challenges | Explorer with search, difficulty and skill filters, and solved/attempted state; detail page with statement, constraints, examples |
+| Challenges | Explorer with title search and difficulty and skill filters (solved/attempted state once submissions exist); detail page with statement, input and output formats, constraints, examples, limits and language. Archived challenges are closed |
 | Editor | Monaco editor, C++17 only, submit button, status polling with increasing delay, result view |
 | Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
 | Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history |
@@ -51,7 +51,7 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
 | Compare | Up to 4 candidates side by side (D3) |
 | Shortlist | Save/unsave per organization; private notes per organization |
-| Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; manage users; manage skills; challenge and test-case CRUD; publish/archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
+| Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; manage users; manage skills; challenge authoring with public and hidden test cases, versions, publish and archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
 | Content | 20 original C++ challenges (see the coverage matrix in [evidence-rules.md](evidence-rules.md#9-mvp-skill-taxonomy-and-challenge-coverage)) |
 
 ### Future enhancements
@@ -71,8 +71,8 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - Edit basic info, education and links, each saved on its own. Location is optional and limited to city/country.
    - Search the skill list and claim skills (up to 30). Every claim is labeled **Claimed** and self-reported.
    - Choose whether verified employers may discover the profile. The default is **off** (P1), and turning it on needs a verified email.
-4. **Explore challenges.** Filter by difficulty and skill; see an Attempted/Solved badge on each.
-5. **Open a challenge.** Read the statement, input/output format, constraints and public examples, plus previous attempts.
+4. **Explore challenges.** Search by title; filter by difficulty and by skills (a challenge must have all the chosen ones). An Attempted/Solved badge arrives with submissions.
+5. **Open a challenge.** Read the statement, input/output format, constraints, public examples, time and memory limits and supported language. Previous attempts arrive with submissions.
 6. **Write and submit.** Monaco editor → Submit. The API checks the request, rate limits (5/min, 100/day; S6), stores an unchangeable submission and returns `202` with its ID.
 7. **Track status.** The UI polls with increasing delays: `Queued → Running → result`.
 8. **See the result.**
@@ -123,13 +123,13 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - Mark skills assessable or claim-only.
    - Retire (`INACTIVE`) instead of delete; existing claims and evidence stay.
 4. **Challenge authoring.**
-   1. Create a draft and add public and hidden test cases.
-   2. Validate with the reference solution. Publishing requires it to be ACCEPTED.
-   3. Publish.
+   1. Create a draft: title, difficulty, topics (Data Structures & Algorithms is added automatically), text, limits and an optional reference solution.
+   2. Add public test cases (shown as examples) and hidden ones; order them.
+   3. Publish once the checklist passes. From Phase 8 the reference solution is also checked; until then versions show as *not validated* (P6-1).
 5. **Challenge maintenance.**
-   - **Edit tags.** Default: applies only to future submissions. Optional "apply retroactively" sets a re-tag marker and triggers an evidence recalculation (E6).
-   - **Edit test cases.** Bumps `testSetVersion`; the admin can then trigger a regrade.
-   - **Archive.** Hides the challenge from the explorer; existing evidence is kept (E7).
+   - **Change anything published** by starting a new version, editing it and publishing it. Students keep seeing the current version until then, and earlier versions are kept unchanged. The address and difficulty can't change (P6-7).
+   - **Archive.** One way. Students can no longer open it; existing evidence is kept (E7). Only a never-published challenge can be deleted.
+   - **Retag retroactively and regrade** (Phase 13, E6).
 6. **Evaluation monitor.** Queue depth, running and failed jobs, `INTERNAL_ERROR` list with diagnostics, requeue.
 7. **Users.** Search, suspend or reactivate. Suspension cuts access immediately because the server checks user status on every request.
 8. **Rules backfill.** After a new evidence rules version ships, trigger a recalculation for all students.
@@ -151,7 +151,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 
 **Student:**
 - Student workspace (completion), Profile (view and edit sections, skills and visibility on one page).
-- Challenge explorer, Challenge detail + editor (one page).
+- Challenge explorer, Challenge detail (the code editor joins it with submissions).
 - Submission history, Submission detail.
 - Evidence dashboard, Skill evidence detail.
 - Settings.
@@ -163,5 +163,5 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 
 **Admin:**
 - Dashboard (stats), Users, Organizations, Skills.
-- Challenges, Challenge editor + test cases.
+- Challenges (list, create, overview with publishing and test cases, draft editor, test case editor, versions).
 - Evaluation monitor.

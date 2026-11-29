@@ -1,5 +1,15 @@
 import { createBrowserRouter } from 'react-router';
 import AppLayout from '../layouts/AppLayout.jsx';
+import {
+  ChallengeOverviewPage,
+  ChallengesPage,
+  EditDraftPage,
+  NewChallengePage,
+  TestCasePage,
+  VersionPage,
+  ChallengeListPage,
+  ChallengePage,
+} from './challengePages.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
 import ReviewDetailPage from '../features/admin/pages/ReviewDetailPage.jsx';
@@ -64,6 +74,9 @@ export const routes = [
         element: <RequireAuth />,
         children: [
           { path: 'settings/security', element: <SecuritySettingsPage /> },
+          // Published challenges: any signed-in account.
+          { path: 'challenges', element: <ChallengeListPage /> },
+          { path: 'challenges/:slug', element: <ChallengePage /> },
           {
             element: <RequireRole roles={['STUDENT']} />,
             children: [
@@ -91,6 +104,13 @@ export const routes = [
               { path: 'admin', element: <AdminHomePage /> },
               { path: 'admin/organizations', element: <ReviewListPage /> },
               { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
+              { path: 'admin/challenges', element: <ChallengesPage /> },
+              { path: 'admin/challenges/new', element: <NewChallengePage /> },
+              { path: 'admin/challenges/:id', element: <ChallengeOverviewPage /> },
+              { path: 'admin/challenges/:id/edit', element: <EditDraftPage /> },
+              { path: 'admin/challenges/:id/tests/new', element: <TestCasePage /> },
+              { path: 'admin/challenges/:id/tests/:testId', element: <TestCasePage /> },
+              { path: 'admin/challenges/:id/versions/:number', element: <VersionPage /> },
             ],
           },
         ],

@@ -14,8 +14,8 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | End-to-end | **Playwright** (`e2e/`) against the real local stack. From Phase 7 it uses `FakeExecutor` by default, and Docker in the `e2e:docker` profile |
 | Sandbox security | Vitest suite in `worker/test/attacks/`, run against the real `DockerExecutor` |
 | Lint / format | ESLint + Prettier (`npm run lint`, `npm run format:check`). A pre-commit hook (lint-staged) is planned, not yet added |
-| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js` and `organizationBackend.js` add stateful fakes of those APIs |
-| Client/server parity | `rules.parity.test.js` in `features/students/` and `features/organizations/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
+| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js`, `organizationBackend.js` and `challengeBackend.js` add stateful fakes of those APIs |
+| Client/server parity | `rules.parity.test.js` in `features/students/`, `features/organizations/` and `features/admin/challenges/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
 | Forced race orders | `backend/src/test/interleave.js` pauses one transaction at a chosen step while another runs, so a dangerous order happens every time instead of by luck |
 
 ## 2. Test levels
@@ -46,7 +46,7 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | 11 | Employer inspects evidence | API + E2E |
 | 12 | Unauthorized users blocked | API: a matrix test that runs every route against every role and state (anonymous, unverified, wrong role, pending org, other org, suspended) |
 | 13 | Repeated jobs don't inflate evidence | worker + evidence unit |
-| 14 | Hidden test cases stay private | API: a **leak test** that seeds hidden tests with unique marker strings, then crawls every student and employer endpoint and fails if any marker appears in a response |
+| 14 | Hidden test cases stay private | API: the **leak test** (`hiddenData.leak.test.js`, since Phase 6) plants unique markers in hidden tests, reference solutions, drafts, replaced and archived versions, then calls challenge and account endpoints as every kind of caller and fails if a marker reaches a response or a log. Each later student or employer endpoint is added to it. E2E: no response to a non-admin holds a marker |
 
 Additional must-have tests:
 - Submissions can't be changed (the update guard).
@@ -84,6 +84,15 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 - account deletion: a co-owner deletes and the organization stays → the only member deletes and it goes → the database keeps the audit events without reasons or identities
 - every organization endpoint the app uses answered successfully against the real API
 
+**Challenges** (`e2e/tests/challenges.spec.js`, 6 journeys and 2 checks; run in order):
+- an administrator writes a draft, adds, loads from a file, edits, removes and reorders test cases (keyboard), publishes and reads version 1
+- a student searches, filters by difficulty and topics, and reads a challenge: examples in order, limits, language
+- a new version: a second tab's save keeps both edits; students see version 1 until version 2 is published; both versions stay byte-identical in the database, also after a discarded draft
+- authorization: anonymous, student and employer are refused on admin pages and APIs; drafts are `404`; CSRF and a stale revision are refused
+- archiving closes the challenge to students (page and `410`) and keeps every version; a never-published challenge is deleted
+- the content loader adds the demo challenges once
+- checks: nothing hidden reached anyone but an administrator; every challenge endpoint the app uses answered successfully
+
 **Planned for later phases:**
 
 1. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
@@ -108,6 +117,13 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 | Authentication writes against account deletion and password changes, both orders; a change or reset committing first cancels the deletion (R7); only one of two overlapping deletions succeeds (P5-17) | `modules/auth/authDeletionRaces.test.js` |
 | Invitation tokens never logged or stored plain | `modules/organizations/invites.test.js`, `backend/src/test/organizationRedis.int.test.js`, `features/invites/invites.flows.test.jsx` |
 | Email jobs for deleted accounts are dropped; the lookup/send window | `worker/src/processors/email.test.js` |
+| Published challenge versions and test records can't be changed; later versions leave earlier ones byte for byte | `backend/src/test/challengeModels.test.js`, `modules/challenges/lifecycle.test.js` |
+| Admin challenge writes in forced orders; publishing against skill retirement | `modules/challenges/concurrency.test.js` |
+| Hidden data reaches no one but administrators, in responses or logs | `modules/challenges/hiddenData.leak.test.js`, `e2e/tests/challenges.spec.js` |
+| Content loading is repeatable, all-or-nothing on invalid files, never overwrites work, and can be recovered after an interruption | `modules/challenges/contentLoader.test.js` |
+| Explorer queries use indexes (`explain()`); the read limit, also across instances and with Redis down | `modules/challenges/studentApi.test.js`, `backend/src/test/challengeRateLimit.int.test.js` |
+| Challenge text never runs or fetches anything | `features/challenges/challenges.flows.test.jsx` |
+| A page that fails to download shows the error page, which can reload | `app/lazyPages.test.jsx` |
 
 ## 5. Running tests
 

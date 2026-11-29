@@ -166,12 +166,43 @@
 | "Resend" in the UI cancels the invitation, then creates a new one | No new endpoint; one pending invitation per address is kept. If the second step fails, the page says so and refills the form |
 | The rejection email links to the app without the reason | Free text stays out of email |
 
+## Approved for Phase 6 (challenges), implemented
+
+| ID | Decision |
+|---|---|
+| P6-1 | Publishing needs structural checks only; versions show as **not validated**. Phase 8 adds the reference-solution check and validates existing versions before real submissions are judged |
+| P6-2 | A content loader plus 3 sample challenges; the other 17 are written before Phase 9 |
+| P6-3 | Real challenge content lives outside Git (`content/`); only throwaway demo content is committed |
+| P6-4 | `react-markdown` renders challenge text; no raw HTML, no images |
+| P6-5 | Published versions are frozen; test cases are immutable records shared between versions |
+| P6-6 | Public test cases are the examples; there is no separate examples field |
+| P6-7 | Slug and difficulty are fixed at first publication; text, tags, tests and limits may change in a new version |
+| P6-8 | 1–5 topic skills chosen; Data Structures & Algorithms added by the server; no language tags |
+| P6-9 | Archiving is one way and refused while a draft exists; only never-published challenges can be deleted |
+| P6-10 | Challenge administration pages built in Phase 6; retag and regrade stay in Phase 13, validation in Phase 8 |
+| P6-11 | Submissions and evaluations will store `challengeVersionId`, replacing test-set and tag version counters |
+| P6-12 | Title search is a substring match; several skills mean all of them; a solved/attempted filter waits for submissions |
+| P6-13 | Content and test limits as in api-contracts §12.2; execution limits stay open (R3) |
+| P6-14 | Student reads limited to 120/min per user, allowed if Redis is down; no admin limit |
+| P6-15 | Work stopped for review after the backend, and again at the end of the phase |
+
+### Implementation decisions made during Phase 6 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| Edits to a draft's text, limits and solution aren't audited; every other challenge action is | The audit records what students can be affected by, and test changes; drafts change often |
+| A topic retired after tagging may stay in a draft but blocks publishing; a retired topic can't be newly added | Editing stays possible, and nothing publishes with a retired tag |
+| The loader replaces only versions it published itself, and never deletes | Files can't overwrite work done in the app |
+| Raw HTML in challenge text is shown as text rather than dropped | `std::vector<int>` written outside code stays readable, and nothing is interpreted |
+| After a stale save, the editor keeps the person's edits on the latest draft and names clashes | No one's typing is lost, and nothing is overwritten unnoticed |
+| Challenge pages are downloaded when first opened | Signing in doesn't download the Markdown library |
+
 ## Open — need your approval before the relevant phase
 
 | ID | Decision | Proposal | Needed by |
 |---|---|---|---|
 | **R2** | Breadth rule for UMBRELLA/LANGUAGE skills | DSA and C++ reach DEMONSTRATED only if the passes cover **≥ 3 distinct topics** | Phase 9 |
-| **R3** | Sandbox resource limits | execution-security §3 | Phase 8 |
+| **R3** | Sandbox resource limits | execution-security §3 (challenge limit ranges are already validated, P6-13) | Phase 8 |
 
 ## Deferred (decided at Phase 14, no action now)
 - D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.

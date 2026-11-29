@@ -17,8 +17,8 @@ The engine lives in `packages/shared/src/evidence/`: a pure `computeStudentEvide
 | Countable evaluation | For a submission: its **latest evaluation whose verdict is not `INTERNAL_ERROR`** (by `attempt`). If a regrade fails because of infrastructure, the previous countable evaluation still applies. A submission with no countable evaluation contributes nothing |
 | Attempted challenge (for skill S) | A challenge with ≥ 1 submission that has a countable evaluation and whose effective skills include S |
 | Passed challenge (for skill S) | An attempted challenge where ≥ 1 of those countable evaluations is `ACCEPTED` |
-| Unique | Counted per **challenge**, never per submission. Ten submissions to one challenge = 1 attempted, at most 1 passed |
-| Coverage (of S) | Number of challenges with status `PUBLISHED` or `ARCHIVED` currently tagged with S (for LANGUAGE skills: challenges supporting that language) |
+| Unique | Counted per **challenge**, never per submission or version. Ten submissions to one challenge, even across versions, = 1 attempted, at most 1 passed |
+| Coverage (of S) | Number of challenges with status `PUBLISHED` or `ARCHIVED` whose published version is tagged with S (for LANGUAGE skills: challenges supporting that language) |
 
 `COMPILATION_ERROR`, `WRONG_ANSWER`, `TIME_LIMIT_EXCEEDED`, `RUNTIME_ERROR` and `MEMORY_LIMIT_EXCEEDED` are all countable. They show the student attempted the challenge. Only `ACCEPTED` counts as a pass (E4). `score` is shown but never used for status.
 
@@ -29,7 +29,7 @@ effectiveSkills(sub) =
     tagSkills(sub)  ∪  languageSkill(sub.language)            # E3
 
 tagSkills(sub) =
-    if challenge.retroTag && sub.challengeSnapshot.skillTagsVersion < challenge.retroTag.version
+    if challenge.retroTag && sub.challengeSnapshot.versionNumber < challenge.retroTag.versionNumber
         → challenge.retroTag.skillIds                           # explicit retroactive re-tag (E6)
     else
         → sub.challengeSnapshot.skillIds                        # default: tags at submit time
@@ -37,7 +37,9 @@ tagSkills(sub) =
 languageSkill('cpp17') = skills.findOne({ languageKey: 'cpp17' })   # "C++"
 ```
 
-Difficulty always comes from `sub.challengeSnapshot.difficulty`. Retroactive changes apply to tags only. If a difficulty is wrong, the challenge should be archived and replaced.
+A submission pins one challenge version; its snapshot holds that version's number, tags, difficulty and limits (database-design §2.12). A new version changes nothing for earlier submissions. `retroTag` is added in Phase 13.
+
+Difficulty always comes from `sub.challengeSnapshot.difficulty`, and is the same in every published version of a challenge (P6-7). Retroactive changes apply to tags only. If a difficulty is wrong, the challenge should be archived and replaced.
 
 Inactive (retired) skills keep their claims and evidence and appear with a "retired" label.
 
@@ -232,4 +234,6 @@ To meet E8 (coverage ≥ 4) with about 20 challenges, Stacks/Queues/Linked Lists
 - Coverage: Arrays & Hashing 5, Strings 5, and 4 each for the other five topics.
 - Every topic has ≥ 1 Medium or Hard.
 
-Most topics sit exactly at the coverage threshold, so retagging a challenge away from a topic can cap that topic. The admin UI warns about this before saving.
+Most topics sit exactly at the coverage threshold, so archiving is safe (archived challenges keep counting), but publishing a version without a topic, or retagging, can cap that topic. A warning before such a change is planned with evidence (Phase 9); the admin pages don't warn yet.
+
+**Content so far (Phase 6):** three sample challenges, kept outside Git (P6-2, P6-3): one Easy Arrays & Hashing, one Medium Two Pointers & Sliding Window with Arrays & Hashing, one Medium Sorting & Binary Search. The remaining 17 are written before Phase 9.

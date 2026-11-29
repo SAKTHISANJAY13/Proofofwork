@@ -1,0 +1,2 @@
+- The line has between 1 and 1000 words.
+- Each word has between 1 and 20 letters.

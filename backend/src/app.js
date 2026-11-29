@@ -38,6 +38,19 @@ import {
   createOrganizationsRouter,
   createReviewRouter,
 } from './modules/organizations/organizations.routes.js';
+import { createAdminChallengeQueries } from './modules/challenges/adminQueries.service.js';
+import { createChallengeAuthoring } from './modules/challenges/authoring.service.js';
+import { createChallengeLifecycle } from './modules/challenges/lifecycle.service.js';
+import { createAdminChallengesController } from './modules/challenges/admin.controller.js';
+import { createStudentChallengeQueries } from './modules/challenges/studentQueries.service.js';
+import { createChallengesController } from './modules/challenges/challenges.controller.js';
+import {
+  createAdminChallengesRouter,
+  createChallengesRouter,
+} from './modules/challenges/challenges.routes.js';
+
+/** Routes under this path parse their own, larger bodies, after authorization. */
+const ADMIN_CHALLENGES = '/api/admin/challenges';
 
 /**
  * Build the Express application. It does not listen on a port and does not connect
@@ -98,7 +111,12 @@ export function createApp({
   // Exactly one allowed browser origin, with credentials (cookies).
   app.use(cors({ origin: env.FRONTEND_URL, credentials: true }));
 
-  app.use(express.json({ limit: '100kb' }));
+  const jsonBody = express.json({ limit: '100kb' });
+  app.use((req, res, next) => {
+    // Case-sensitive on purpose: any other spelling gets the small limit here.
+    const ownParser = req.path === ADMIN_CHALLENGES || req.path.startsWith(`${ADMIN_CHALLENGES}/`);
+    return ownParser ? next() : jsonBody(req, res, next);
+  });
   app.use(cookieParser());
   app.use(requireJsonBody);
   app.use(csrfProtection({ env, clock }));
@@ -168,6 +186,28 @@ export function createApp({
     createReviewRouter({
       controller: createReviewController({
         service: createReviewService({ env, logger, clock, emailQueue }),
+      }),
+      authenticate,
+    }),
+  );
+
+  app.use(
+    '/api/challenges',
+    createChallengesRouter({
+      controller: createChallengesController({
+        service: createStudentChallengeQueries({ env }),
+      }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    ADMIN_CHALLENGES,
+    createAdminChallengesRouter({
+      controller: createAdminChallengesController({
+        queries: createAdminChallengeQueries({ env }),
+        authoring: createChallengeAuthoring({ clock }),
+        lifecycle: createChallengeLifecycle({ clock }),
       }),
       authenticate,
     }),

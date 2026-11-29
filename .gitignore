@@ -30,3 +30,7 @@ tmp/
 
 # Playwright output
 e2e/.output/
+
+# Real challenge content: hidden tests and reference solutions never enter Git (P6-3).
+# Back this folder up yourself. Demo content lives in backend/src/scripts/seed/.
+/content/

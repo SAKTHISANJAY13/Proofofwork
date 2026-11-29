@@ -9,7 +9,7 @@
 - **Ownership** says which module writes a collection. Other modules read only.
 - MongoDB runs as a replica set, even a single node in development. That allows multi-document transactions where noted (e.g., creating an organization and its owner membership together).
 
-**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5). The other collections are the approved design for later phases.
+**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5); `challenges`, `challengeVersions`, `challengeTestCases` (Phase 6). The other collections are the approved design for later phases.
 
 ## 1. Entity overview
 
@@ -25,8 +25,9 @@ erDiagram
   skills ||--o{ studentSkills : claimed_in
   users ||--o{ studentSkills : claims
   skills }o--o{ challenges : tags
-  challenges ||--o{ challengeTestCases : has
-  challenges ||--o{ submissions : receives
+  challenges ||--o{ challengeVersions : has
+  challengeVersions }o--o{ challengeTestCases : references
+  challengeVersions ||--o{ submissions : "judged against"
   users ||--o{ submissions : makes
   submissions ||--o{ evaluations : "graded by (append-only)"
   users ||--o{ skillEvidence : has
@@ -134,7 +135,7 @@ The platform taxonomy (R1; list in evidence-rules §9). Loaded from the versione
 | aliases / aliasKeys | [String] | Search helpers, e.g. "DP"; keys derived on save |
 | languageKey | String, optional | For `LANGUAGE` skills: maps a submission language (`cpp17`) to the skill (E3) |
 | status | enum `ACTIVE \| INACTIVE` | P4-3 |
-| claimVersion | Number = 0 | Concurrency guard against retirement (§2.6a). Not a usage statistic (removals don't lower it); never returned by the API |
+| claimVersion | Number = 0 | Concurrency guard against retirement, for claims and challenge publishing (§2.6a). Not a usage statistic (removals don't lower it); never returned by the API |
 
 Indexes: `{slug: 1}` unique · `{nameKey: 1}` unique · `{status: 1, category: 1, nameKey: 1}` · `{aliasKeys: 1}` · `{languageKey: 1}` unique, partial.
 
@@ -173,7 +174,7 @@ Concurrent claims write the same profile document, so MongoDB retries the later 
 - the retirement commits first → the claim's write conflicts, the retry finds no `ACTIVE` skill, and the claim is refused;
 - the claim writes first → the retirement waits until the claim commits, so that claim predates it and stays.
 
-So no claim commits after its skill's retirement. Anything that retires a skill must do so by writing the skill document (the seed script does; so must the Phase 13 admin tool). The write doesn't change `updatedAt`.
+Publishing a challenge uses the same guard (`lib/skillGuard.js`) for each tagged skill. So no claim or publication commits after its skill's retirement. Anything that retires a skill must do so by writing the skill document (the seed script does; so must the Phase 13 admin tool). The write doesn't change `updatedAt`.
 
 **Cost:** simultaneous claims of the *same* skill commit one at a time. Measured locally: 200 at once took about 1.2 s (about 0.07 s without the guard). The guard is the last step, so the document is held briefly.
 
@@ -245,29 +246,64 @@ Indexes: `{tokenHash: 1}` unique · `{orgId: 1, email: 1}` unique **where `statu
 
 Two owners could each remove the other: each transaction would count two owners in its own snapshot, delete a different document, and both would commit, leaving none (write skew). So every transaction that changes an organization's details, status, members or invitations **writes the organization document first** (`guardOrg`). The later transaction conflicts, retries and sees the other's result. It then re-checks the caller's role, makes the change, and confirms an owner remains. Changes within one organization therefore commit one at a time.
 
-### 2.10 `challenges` (owner: challenges; written by admin)
+### 2.10 `challenges` (owner: challenges; written by admins and the content loader)
+
+A challenge's identity, lifecycle and what lists show. The content lives in `challengeVersions`. **No user ids are stored**: who did what is in the audit log.
 
 | Field | Type | Notes |
 |---|---|---|
-| slug | String | **unique** |
-| title | String | |
-| statement | String (Markdown) | Rendered with sanitization |
-| inputFormat, outputFormat, constraints | String (Markdown) | |
-| examples | [`{input, output, explanation}`] | Shown to students; always duplicated as PUBLIC test cases |
-| difficulty | enum `EASY \| MEDIUM \| HARD` | |
-| skillIds | [ObjectId → skills] | Current tags (topic + umbrella). Language skills are not tagged; they come from the submission (E3) |
-| skillTagsVersion | Number | +1 on every tag change |
-| retroTag | `{version, skillIds, appliedAt, appliedBy, reason}` \| null | Set by "apply retroactively" (E6, evidence-rules §4) |
-| limits | `{timeLimitMs, memoryLimitMb}` | defaults 1000 / 256 |
-| languages | [enum] | `['cpp17']` |
-| status | enum `DRAFT \| PUBLISHED \| ARCHIVED` | |
-| testSetVersion | Number | +1 on any test-case change |
-| referenceSolution | `{language, sourceCode}` | Admin-only; `select: false` |
-| referenceValidatedAt | Date \| null | Set when the reference solution is ACCEPTED on the current test-set version; required for publishing |
-| publishedAt, archivedAt | Date | |
-| stats | `{submissionCount, acceptedCount, solverCount}` | Approximate, updated by the jobs worker; for display only, never used for evidence |
+| slug | String ≤ 80 | **unique**; the address students use. Fixed once published (P6-7) |
+| status | enum `DRAFT \| PUBLISHED \| ARCHIVED` | `DRAFT` = never published. A published challenge stays `PUBLISHED` while a newer version is drafted |
+| revision | Number ≥ 1 | Concurrency guard: see below. Returned to admins only |
+| currentVersionId | ObjectId → challengeVersions \| null | The published version students see |
+| draftVersionId | ObjectId → challengeVersions \| null | The version being written, if any |
+| latestVersionNumber | Number ≥ 1 | The highest number that exists (the draft's while there is one). Numbers are contiguous |
+| listing | `{title, titleKey, difficulty, skillIds}` | Mirrors the **published** version, or the draft only while never published. So lists and search read one collection and unpublished changes never appear. `titleKey` is the normalized title |
+| publishedAt | Date \| null | First publication. Orders the student list |
+| archivedAt | Date \| null | |
 
-Indexes: `{slug: 1}` unique · `{status: 1, difficulty: 1, publishedAt: -1}` · `{status: 1, skillIds: 1}` · text index on `title` (explorer search).
+Indexes: `{slug: 1}` unique · `{status: 1, publishedAt: -1, _id: -1}` · `{status: 1, 'listing.difficulty': 1, publishedAt: -1, _id: -1}` · `{status: 1, 'listing.skillIds': 1, publishedAt: -1, _id: -1}` · `{createdAt: -1, _id: -1}` (admin list).
+
+Title search is a substring match on `listing.titleKey`, filtered within the status index (P6-12). Later phases add `retroTag` for retroactive re-tagging (E6, Phase 13) and display-only `stats` (Phase 7).
+
+```text
+create ─> DRAFT (v1 draft) ──publish──> PUBLISHED (current v1)
+                                          │  new draft (copy of v1) ─ edit ─ publish ─> current v2, v1 kept
+                                          └─ archive (no draft) ──> ARCHIVED (all versions kept)
+never published ──delete──> gone
+```
+
+**Challenge guard.** Every admin write sends the `revision` it saw. Its transaction **bumps the revision first, only if it still matches** (`guardChallenge`), otherwise `409 STALE_REVISION`. Writing the challenge document also makes concurrent changes conflict, so edit, test changes, publish, new version, discard, archive and delete never interleave or silently overwrite each other. All writes to these three collections go through one module (`modules/challenges/challengeStore.js`).
+
+### 2.10a `challengeVersions` (owner: challenges)
+
+The content of a challenge at one version. Edited while `DRAFT`; **frozen once `PUBLISHED`**.
+
+| Field | Type | Notes |
+|---|---|---|
+| challengeId | ObjectId → challenges | `immutable` |
+| number | Number ≥ 1 | `immutable` |
+| state | enum `DRAFT \| PUBLISHED` | |
+| title | String 3–120 | |
+| statement | String ≤ 20,000 (Markdown) | |
+| inputFormat, outputFormat, constraints | String ≤ 5,000 (Markdown) | |
+| difficulty | enum `EASY \| MEDIUM \| HARD` | The same in every published version (P6-7) |
+| skillIds | [ObjectId → skills] | The 0–5 chosen topics, then Data Structures & Algorithms, added by the server (P6-8). No language skills (E3) |
+| limits | `{timeLimitMs, memoryLimitMb}` | 100–5000 ms (default 1000), 16–512 MB (default 256). Execution limits are confirmed with R3 |
+| languages | [enum] | `['cpp17']` |
+| tests | [`{testCaseId, visibility, inputHash, inputBytes, outputBytes}`] | **Array order is test order.** `inputHash` refuses a second test with the same input |
+| referenceSolution | `{language, sourceCode ≤ 64 KB}` \| null | Admin-only; `select: false`. Stored, not run before Phase 8 |
+| changeNote | String ≤ 500 \| null | For administrators. The content loader marks its versions here |
+| publishedAt | Date \| null | |
+| validatedAt | Date \| null | Always null until Phase 8 checks the reference solution (P6-1) |
+
+Indexes: `{challengeId: 1, number: 1}` unique · `{challengeId: 1}` unique **where `state = DRAFT`** (one draft per challenge).
+
+**Immutability.** Model hooks reject any update or delete whose filter isn't limited to `state: DRAFT`, and any re-save of a loaded document. Direct database edits are outside this protection. Phase 8 will need one narrow exception to set `validatedAt`.
+
+**Publish checklist:** all four text sections written; at least one topic; every tag `ACTIVE`, including DSA; at least one public and one hidden test; limits in range; a language. Publishing then writes each tagged skill **only while it is `ACTIVE`** (the skill guard, §2.6a), so no version is published after one of its skills was retired. A topic retired after tagging may stay in a draft, but blocks publishing; a retired topic can't be newly added.
+
+A new draft copies the published version, including its test references: **no test data is duplicated**.
 
 ### 2.11 `challengeTestCases` (owner: challenges)
 
@@ -275,18 +311,19 @@ A separate collection, so that **no challenge query can ever project hidden data
 
 | Field | Type | Notes |
 |---|---|---|
-| challengeId | ObjectId | |
-| visibility | enum `PUBLIC \| HIDDEN` | |
-| order | Number | |
-| input | String | ≤ 1 MB per case (MVP) |
-| expectedOutput | String | ≤ 1 MB per case |
-| explanation | String, optional | Public cases only |
+| challengeId | ObjectId → challenges | |
+| visibility | enum `PUBLIC \| HIDDEN` | `PUBLIC` cases are the examples students see (P6-6) |
+| input, expectedOutput | String ≤ 1 MB each | `select: false`: a query must ask for them by name. May be empty |
+| explanation | String ≤ 2,000 \| null | Public cases only |
+| createdAt | Date | no `updatedAt` |
 
-Indexes: `{challengeId: 1, visibility: 1, order: 1}`.
+Index: `{challengeId: 1}`.
 
-Limits enforced in the service: ≤ 50 cases per challenge; ≤ 20 MB total input per challenge.
+**A record is never updated** (model hooks refuse). Editing a test inserts a new record and repoints the draft, so published versions keep exactly what they had; unchanged tests are shared between versions. A record is deleted only when no version refers to it (a draft change, a discarded draft, or a deleted never-published challenge).
 
-Only the admin module and the execution worker read hidden cases. In the shared model the `input` and `expectedOutput` fields are `select: false`, so a query has to request them explicitly.
+Limits enforced in the service: ≤ 50 tests per version, ≤ 10 public; public fields ≤ 16 KB; ≤ 20 MB of input per version. Line endings are stored as `\n`; other control characters are refused; nothing is trimmed.
+
+Only admin routes, the content loader and (from Phase 8) the execution worker read hidden cases. Everyone else gets test data from **one function** (`publicExamples.js`), which filters for public cases twice: by the version's references and in the query.
 
 ### 2.12 `submissions` (owner: submissions; state fields written by the execution worker)
 
@@ -299,7 +336,7 @@ Fields that **never change** are set at creation and never updated:
 | language | enum `cpp17` | |
 | sourceCode | String | ≤ 64 KB; `select: false` by default |
 | sourceHash | String | SHA-256; supports future duplicate and similarity analysis |
-| challengeSnapshot | `{difficulty, skillIds, skillTagsVersion, testSetVersion, limits}` | Taken at submit time (ADR-5) |
+| challengeSnapshot | `{challengeVersionId, versionNumber, difficulty, skillIds, limits}` | Taken at submit time (ADR-5). The submission is judged against that version's tests, whatever is published later (P6-11) |
 
 Fields that **change** reflect only the evaluation state:
 
@@ -340,7 +377,7 @@ Immutability is enforced in three places:
 | compileOutput | String | ≤ 16 KB; paths sanitized |
 | tests | [`{testCaseId, visibility, verdict, cpuTimeMs, memoryKb, stdoutPreview?}`] | `stdoutPreview` (≤ 2 KB) **for PUBLIC cases only** |
 | firstFailure | `{visibility, verdict}` \| null | No index or details for hidden failures (S5) |
-| testSetVersion | Number | Version actually used |
+| challengeVersionId | ObjectId → challengeVersions | The version actually used |
 | infra | `{workerId, sandboxRuntime, imageDigest, errorCode?, errorMessage?}` | `errorMessage` is admin-only |
 | startedAt, finishedAt | Date | |
 
@@ -429,12 +466,12 @@ Notes are editable by their author and deletable by the author or an OWNER.
 
 | Field | Type | Notes |
 |---|---|---|
-| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5) |
+| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5); `CHALLENGE_CREATED`, `CHALLENGE_VERSION_CREATED`, `CHALLENGE_DRAFT_DISCARDED`, `CHALLENGE_TESTS_CHANGED`, `CHALLENGE_PUBLISHED`, `CHALLENGE_ARCHIVED`, `CHALLENGE_DELETED` (Phase 6) |
 | role | String | The actor's platform role |
-| actorId | ObjectId → users | Who did it (organization events) |
-| targetType, targetId | `ORGANIZATION`, ObjectId | What it was done to |
+| actorId | ObjectId → users | Who did it (organization and challenge events). Absent for the content loader, whose `role` is `SYSTEM` |
+| targetType, targetId | `ORGANIZATION` \| `CHALLENGE`, ObjectId | What it was done to |
 | subjectId | ObjectId → users | The member affected (join, role change, removal) |
-| details | Object | Review events `{revision, reason?}` (`reasonRedacted` after redaction); role change `{from, to}`; join `{role}`; removal `{left}` |
+| details | Object | Review events `{revision, reason?}` (`reasonRedacted` after redaction); role change `{from, to}`; join `{role}`; removal `{left}`; challenge events `{version, change?, testCaseId?, replacedId?, visibility?}`, never challenge text or test data |
 | at | Date | There are no `createdAt` / `updatedAt` fields |
 
 Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{actorId: 1, at: -1}`. There is no index on `subjectId` (§3). Entries never contain an email address.
@@ -449,9 +486,11 @@ Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{ac
 | A person deletes their account | Their `actorId` and `subjectId` are removed. The event, time, role and other details stay. Reasons are **not** edited if the organization remains, so a reason that names them still does |
 | The organization is permanently deleted (its only member deletes their account) | Every `details.reason` for it is erased and `details.reasonRedacted: true` is set, in the same transaction. Action, time, role, `targetId`, `details.revision` and the `actorId` of people who still have accounts (including the reviewing admin) stay. If the deletion rolls back, nothing is redacted |
 
+**Challenge entries** are kept after a challenge is archived or deleted. **Edits to a draft's text, limits or reference solution leave no entry**: creation, test changes, publication, new versions, discards, archiving and deletion do.
+
 Audit entries have no expiry.
 
-Phase 13 will add further admin actions (suspend a user, publish, retag, regrade, backfill, view source code). Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
+Phase 13 will add further admin actions (suspend a user, retag, regrade, backfill, view source code). Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
 
 ## 3. Query patterns → index map
 
@@ -467,8 +506,12 @@ Phase 13 will add further admin actions (suspend a user, publish, retag, regrade
 | Student's submission history | submissions | `studentId, createdAt` |
 | Attempts on one challenge | submissions | `studentId, challengeId, createdAt` |
 | Evidence recalculation input | evaluations + submissions | `studentId, challengeId` |
-| Challenge explorer | challenges | `status, difficulty, publishedAt` / `status, skillIds` |
-| Load tests for execution | challengeTestCases | `challengeId, visibility, order` |
+| Challenge explorer and its filters (cursor on `publishedAt, _id`) | challenges | `status, publishedAt` / `status, listing.difficulty` / `status, listing.skillIds`; a title search filters within the status index |
+| Challenge page | challenges, then challengeVersions and challengeTestCases | `slug`, then `_id` |
+| Admin challenge list (cursor on `createdAt, _id`) | challenges | `createdAt` |
+| Versions of a challenge; is a test record still used | challengeVersions | `challengeId, number` |
+| Delete a never-published challenge's tests | challengeTestCases | `challengeId` |
+| Load tests for execution (Phase 8) | challengeVersions, challengeTestCases | `_id` |
 | My organization; is the caller a member | organizationMembers | `userId` / `orgId, userId` |
 | Member list; owners of an organization | organizationMembers | `orgId, userId` / `orgId, role` |
 | Admin review queue (cursor on `submittedAt, _id`) | organizations | `status, submittedAt, _id` |
@@ -492,15 +535,16 @@ Phase 13 will add further admin actions (suspend a user, publish, retag, regrade
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
 | Organization delete | Only when its only member deletes their account: the organization (including the current review note) and its invitations are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
 | Skill | Set `INACTIVE`, never deleted. Inactive skills can't be newly claimed or tagged; existing claims and evidence stay intact and readable |
-| Challenge | DRAFT can be deleted (along with its test cases) if it has no submissions; PUBLISHED → ARCHIVED only; archived challenges keep counting toward evidence (E7) |
-| Test case | Can be edited or deleted freely (it bumps `testSetVersion`); old evaluations keep their own `testSetVersion` |
+| Challenge | Only a never-published challenge can be deleted, with its draft and test cases; its audit entries stay. A published one can only be archived, one way, with no draft pending (P6-9). Archived challenges keep every version and keep counting toward evidence (E7) |
+| Challenge version | A draft can be discarded (never the only version). Published versions are never changed or deleted |
+| Test case | Never updated. Deleted only when no version refers to it (§2.11) |
 | Submission / Evaluation | Never changed or deleted, **except** that account deletion hard-deletes all of the owner's submissions and evaluations (R5) |
 
 ## 5. Validation layers
 
 1. **zod at the API boundary:** shape, lengths, formats, enums. Unknown keys are rejected (`.strict()`).
 2. **Mongoose schema:** required fields, enums, `maxlength`, `min`/`max`. This is a second line of defense and covers worker writes.
-3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, evaluation attempt, saved candidate).
-4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), publishing requires a validated reference solution.
+3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, challenge address, version number, one draft per challenge, evaluation attempt, saved candidate).
+4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), the publish checklist and frozen published versions (§2.10a). Phase 8 adds: a reference solution must pass before a version counts as validated.
 
-Indexes are created by a migration script (`npm run db:indexes`) in production rather than by `autoIndex`. `autoIndex` is enabled only in development and tests.
+**Create indexes with `npm run db:indexes`, in every environment, after any model change.** It also drops indexes the models no longer declare. The API asks for `autoIndex` outside production, but this has no effect: models are compiled before the connection opens while command buffering is off. Tests build indexes explicitly. Several guarantees above depend on the unique indexes.

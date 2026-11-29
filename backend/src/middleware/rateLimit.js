@@ -112,6 +112,14 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       limit: 10,
       key: (req) => req.user.id,
     }),
+    // Phase 6: reading challenges. Read-only, so it fails OPEN if Redis is down.
+    challengeReadUser: limiter({
+      name: 'challenge-read-user',
+      windowMs: MINUTE,
+      limit: 120,
+      key: (req) => req.user.id,
+      failClosed: false,
+    }),
     sensitiveUser: limiter({
       name: 'sensitive-user',
       windowMs: 15 * MINUTE,

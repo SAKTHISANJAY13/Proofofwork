@@ -18,6 +18,7 @@ export function installFakeBackend(routes = {}) {
     const call = {
       method,
       path: config.url,
+      uri: http.getUri(config), // the address actually requested, with its query
       body,
       params: config.params,
       headers: config.headers.toJSON(),

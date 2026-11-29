@@ -42,6 +42,7 @@ proofwork/
 ├── README.md
 ├── docs/
 ├── e2e/                         # Playwright E2E against the real stack (Phase 3)
+├── content/                     # git-ignored: real challenge files (hidden tests, solutions)
 ├── packages/
 │   └── shared/                  # used by backend + worker
 │       └── src/
@@ -62,13 +63,13 @@ proofwork/
 │       │   ├── students/        # ✅ own profile, visibility, public link, claims, public profile
 │       │   ├── skills/          # ✅ search, categories, taxonomy seeding
 │       │   ├── organizations/   # ✅ organizations, review (/api/admin/organizations), members, invites
-│       │   ├── challenges/      # Phase 6
+│       │   ├── challenges/      # ✅ explorer, authoring, versions, content loader
 │       │   ├── submissions/     # Phase 7
 │       │   ├── evidence/        # Phase 9
 │       │   ├── candidates/      # Phase 11
 │       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
 │       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
-│       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, reconcileClaimCounts, seed/
+│       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, seedChallenges, reconcileClaimCounts, seed/
 │       ├── app.js               # builds the Express app (no listen; testable)
 │       └── server.js            # listen + graceful shutdown
 ├── worker/
@@ -126,23 +127,25 @@ proofwork/
 
 ```text
 frontend/src/
-├── app/            # main entry and the route table
+├── app/            # main entry, the route table, pages loaded on demand
 ├── layouts/        # AppLayout (header per role, notices, verify-email banner)
 ├── components/     # shared primitives: Button, TextField, PasswordField, TextArea, Select,
 │                   # Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner,
-│                   # ErrorState, Avatar, EvidenceStatusBadge, OrgStatusBadge
+│                   # ErrorState, Avatar, EvidenceStatusBadge, OrgStatusBadge,
+│                   # Markdown, CodeBlock, DifficultyBadge, ChallengeStatusBadge
 ├── features/
 │   ├── auth/          # pages, AuthProvider, guards, auth API
 │   ├── account/       # security settings (password, deletion)
 │   ├── home/          # landing page
 │   ├── students/      # student home and profile pages, sections, API, validation
-│   ├── skills/        # skill search (combobox), claimed-skill list, skills API
+│   ├── skills/        # skill search (combobox), claimed-skill list, topic picker, skills API
 │   ├── publicProfile/ # /p: token handling and the read-only profile
 │   ├── organizations/ # employer pages: create, status, details, members, invitations
 │   ├── invites/       # /invite: token handling, preview and accept
-│   ├── admin/         # admin home and organization review
+│   ├── challenges/    # /challenges: explorer and challenge page
+│   ├── admin/         # admin home, organization review, challenges/ (authoring)
 │   ├── system/        # not-found and error pages
-│   └── …              # later: challenges, submissions, evidence, candidates
+│   └── …              # later: submissions, evidence, candidates
 ├── services/       # http.js (the one axios client), sessionRefresh.js, errors.js
 ├── hooks/          # useSubmit, useResource, useDebouncedValue, useUnsavedChanges
 ├── utils/          # formatDate
@@ -156,10 +159,11 @@ frontend/src/
 |---|---|
 | `/`, `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password`, `/p`, `/invite` | anyone |
 | `/login`, `/register` | signed out |
-| `/settings/security` | signed in |
+| `/settings/security`, `/challenges`, `/challenges/:slug` | signed in |
 | `/student`, `/student/profile` | students |
 | `/employer`, `/employer/organization`, `/employer/organization/members` | employers |
 | `/admin`, `/admin/organizations`, `/admin/organizations/:id` | admins |
+| `/admin/challenges`, `…/new`, `…/:id`, `…/:id/edit`, `…/:id/tests/new`, `…/:id/tests/:testId`, `…/:id/versions/:number` | admins |
 
 Each feature folder keeps its API calls in an `api.js` and its pages and components together. Shared code moves to `components/` or `hooks/` only when a second feature needs it.
 
@@ -183,8 +187,11 @@ Each feature folder keeps its API calls in an `api.js` and its pages and compone
 - **Public profile** (`features/publicProfile/`): the token is read from `/p#<token>`, kept only in memory, removed from the address bar, and sent only as `X-Profile-Token`. The page adds `noindex`.
 - **Organizations** (`features/organizations/`): one layout loads `{organization, role}` for all employer pages and re-reads it on navigation and after refusals. `roles.js` decides which controls to offer; the server decides what is allowed.
 - **Invitations** (`features/invites/`): the token is read from `/invite#token=…`, held only in memory (so it survives signing in), removed from the address bar, and sent only in request bodies.
-- **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` (one in `students/`, one in `organizations/`) imports the server code and fails if they drift. The server is the authority.
-- **URL as state** (later phases). Discovery and explorer filters live in query parameters, so results can be shared and the back button works.
+- **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` (in `students/`, `organizations/` and `admin/challenges/`) imports the server code and fails if they drift. The server is the authority.
+- **URL as state.** Challenge filters (and, later, discovery filters) live in query parameters, so results can be shared and the back button works. Lists are sent as repeated parameters (`skill=a&skill=b`).
+- **Challenge text** is turned into markup in one place, `components/Markdown.jsx` (`react-markdown`): raw HTML shows as text, images are left out, and only http(s) links work.
+- **Challenge editing** sends the revision on screen. After `STALE_REVISION` the editor keeps this person's edits on top of the latest draft, names fields both changed, and saves only when asked again.
+- **Pages on demand.** Challenge pages (`app/challengePages.jsx`) load when first opened, with the Markdown library; a failed download shows the error page, which can reload.
 - **Polling** (Phase 7). `useSubmissionPolling(id)` waits 1s, then 1.5×, capped at 5s, with a 2-minute ceiling. It stops on a final state or when the page is hidden (Page Visibility API).
 - **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
 - **Design tokens.** Tailwind v4 is configured in CSS: the palette from the spec is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `fg`, `muted`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter.
@@ -205,15 +212,16 @@ x.serializers.js  # role-specific output shaping (e.g., student vs employer view
 x.test.js         # integration tests (supertest)
 ```
 
-**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `users` owns account deletion, which runs each module's deletion step in one transaction.
+**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `challenges` owns `challenges`, `challengeVersions`, `challengeTestCases` and its audit entries; it serves `/api/challenges` and `/api/admin/challenges`, reads skills, writes only `skills.claimVersion` (the skill guard), and includes the content loader (`npm run seed:challenges`). It stores no user ids, so it has no account-deletion step. `users` owns account deletion, which runs each module's deletion step in one transaction.
 
 **Request pipeline**
 
 ```text
-requestId → pino-http → helmet → cors (allow-list) → json(limit 100kb) → cookieParser
+requestId → pino-http → helmet → cors (allow-list) → json(limit 100kb)¹ → cookieParser
 → csrf (unsafe methods) → rateLimit (route-specific) → authenticate → requireRole
 → validate(zod) → controller → service → serializer → respond
                                          ↘ errors → errorHandler (single format)
+¹ not for /api/admin/challenges: that router parses up to 5 MB after requireRole(ADMIN)
 ```
 
 - **Errors.** Services throw `AppError(code, httpStatus, message, details)`. The error handler maps zod errors, Mongoose duplicate-key errors (`11000` → `409 CONFLICT`) and unknown errors (→ `500 INTERNAL`, logged with requestId, without exposing internals).
@@ -276,6 +284,9 @@ Profile:  Browser → API (session, role STUDENT, validate) → transaction (use
 Claim:    … → transaction: guard → profile → counter < 30 → insert claim
 Share:    /p#token → browser keeps token in memory → GET /api/public/profile (X-Profile-Token)
           → lookup by SHA-256 → allow-listed fields
+Author:   Admin → transaction: challenge guard (revision) → draft version and test records
+Publish:  … → checklist → freeze the version → point the challenge at it → skill guard
+Solve:    GET /api/challenges/:slug → current published version → public tests only
 ```
 
 ## 8. Architecture decision records
@@ -286,7 +297,7 @@ Share:    /p#token → browser keeps token in memory → GET /api/public/profile
 | ADR-2 | Worker split into execution and jobs roles | One undifferentiated worker | The execution host is high risk and should hold the fewest secrets | Two process configurations |
 | ADR-3 | npm workspaces with `packages/shared` | Duplicate models; publish a package | One schema definition, no publishing | Workspace setup |
 | ADR-4 | Evidence = full recalculation per student from the source data | Incrementing counters | Idempotent; handles regrades, retags, rule changes and duplicate jobs naturally | Recalculation reads all of a student's evaluations (small: bounded by number of challenges × attempts) |
-| ADR-5 | Snapshot challenge tags and difficulty on each submission | Always use current tags | Evidence doesn't silently change when content is edited (E6); retroactive re-tag is an explicit admin action | Slightly more logic in effective-skill resolution |
+| ADR-5 | Each submission pins a challenge version and snapshots its tags and difficulty | Always use current content | Evidence doesn't silently change when content is edited (E6), and a submission is judged against what it was sent for; retroactive re-tag is an explicit admin action | Slightly more logic in effective-skill resolution |
 | ADR-6 | `candidateSearchIndex` read model | Joining collections at query time; `$lookup` | Multi-skill + profile filters in one indexed query with real pagination | An extra rebuild path; eventual consistency of a few seconds (hiding a profile is immediate) |
 | ADR-7 | Expected outputs never enter the sandbox | Compare inside the container | Program can't read answers | Output streamed back to worker (capped) |
 | ADR-8 | Evidence rules in code, versioned | Admin-editable thresholds in the database | Reviewable, testable, reproducible (E10) | Threshold change requires a deploy + backfill |
@@ -303,3 +314,6 @@ Share:    /p#token → browser keeps token in memory → GET /api/public/profile
 | ADR-19 | Each claim transaction writes to the skill it claims, only while the skill is `ACTIVE` | Checking the status before or inside the transaction without writing | A claim can't commit after the skill's retirement (P4-3) | Simultaneous claims of one skill are serialized |
 | ADR-20 | Every transaction changing an organization, its members or invitations writes the organization document first (database-design §2.9a) | Counting owners without a shared write; a distributed lock | Two changes can't each count the other's owner (write skew); no new infrastructure | Changes within one organization commit one at a time |
 | ADR-21 | Invitation tokens: hashed, in the URL fragment, then only in request bodies and browser memory (auth-design §6.3) | The token in an API path; storing it in the browser | Stays out of server logs, history and storage | A reload needs the email link again |
+| ADR-22 | Published challenge versions are frozen; test cases are immutable records that versions refer to (database-design §2.10a–2.11) | Editing in place with a version counter; copying test data into each version | History stays exact, nothing is duplicated, and later edits can't change what a submission was judged against | A changed test is a new record; unused ones must be cleaned up |
+| ADR-23 | Every admin write on a challenge sends its revision, bumped first inside the transaction | Last write wins; locks | No interleaved or silently overwritten changes between admins, with no new infrastructure | A stale page must reload before writing |
+| ADR-24 | A larger body limit only on the admin challenge routes, applied after authorization | Raising the global limit; uploading files separately | Test cases up to 1 MB fit, while no one else can send large bodies | One path is excluded from the global parser |

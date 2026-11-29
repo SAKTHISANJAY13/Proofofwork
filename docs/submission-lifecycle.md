@@ -22,9 +22,9 @@ stateDiagram-v2
 
 1. Middleware: `authenticate → requireRole(STUDENT) → requireVerified → csrf → rateLimit(5/min, 100/day per student) → validate`.
 2. Check `EXECUTION_ENABLED`. If false → `503`.
-3. Load the challenge: it must be `PUBLISHED` and support `cpp17`.
+3. Load the challenge: it must be `PUBLISHED`, and its current version must support `cpp17`.
 4. Insert the submission:
-   - code, `sourceHash`, `challengeSnapshot` (difficulty, skillIds, skillTagsVersion, testSetVersion, limits)
+   - code, `sourceHash`, `challengeSnapshot` (challengeVersionId, versionNumber, difficulty, skillIds, limits): the version is **pinned**, so publishing or archiving afterwards changes nothing for this submission (P6-11)
    - `state=QUEUED`, `currentAttempt=1`, `enqueuedAt=now`
 5. `evaluationQueue.add('evaluate', {submissionId, attempt: 1}, {jobId: 'eval:<id>:1', attempts: 3, backoff: {type: 'exponential', delay: 5000}, removeOnComplete: 1000, removeOnFail: 5000})`.
 6. If step 5 throws (Redis down), still return `202`. The submission is already stored, and the **reaper** will enqueue it. The failure is logged at warn level.
@@ -43,7 +43,7 @@ stateDiagram-v2
    If nothing matches:
    - `state=COMPLETED` or `INTERNAL_ERROR` for this attempt, or a higher attempt exists → the job is a duplicate or stale; **ack and exit**.
    - RUNNING with a live lease → another worker has it; ack and exit.
-2. **Load:** source code and the test cases (PUBLIC then HIDDEN, by `order`). Only the `input` field is sent into the sandbox.
+2. **Load:** source code and the test cases of the pinned version: PUBLIC first, then HIDDEN, each in the version's order. Only the `input` field is sent into the sandbox.
 3. **Execute** through the `Executor` (see execution-security.md). While running, the lease is extended every 30 s.
 4. **Judge** (in the worker, outside the sandbox):
    - **Compile failure** → `COMPILATION_ERROR`, with tests `0/total`.
@@ -94,7 +94,7 @@ The student sees: *"We couldn't grade this submission due to a platform issue. I
 |---|---|---|---|
 | Retry | student | `INTERNAL_ERROR` | `currentAttempt += 1` (conditional update on the old attempt), `state=QUEUED`, enqueue `eval:<id>:<n>` with reason RETRY. Counts toward the rate limit |
 | Requeue | admin | `INTERNAL_ERROR`, or RUNNING with an expired lease | Same as retry, with an audit record |
-| Regrade | admin | Challenge test cases changed | For each target submission: `currentAttempt += 1`, `state=QUEUED`, low-priority job with reason REGRADE. The new evaluation replaces the old one *for evidence*, because evidence uses the latest countable evaluation per submission. The old evaluation stays in history |
+| Regrade | admin | A new version corrects the tests (which version a regrade judges against is decided in Phase 13) | For each target submission: `currentAttempt += 1`, `state=QUEUED`, low-priority job with reason REGRADE. The new evaluation replaces the old one *for evidence*, because evidence uses the latest countable evaluation per submission. The old evaluation stays in history |
 
 During a regrade the submission shows "Re-evaluating". Its last completed verdict stays visible.
 

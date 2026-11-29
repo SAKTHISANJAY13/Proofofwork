@@ -2,7 +2,7 @@
 
 Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
 
-**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5) describe the running API. The other sections are the approved plan for later phases.
+**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6) describe the running API. The other sections are the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -25,7 +25,9 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 | 400 | `WEAK_PASSWORD`, `TOKEN_INVALID`, `INVALID_JSON` | password policy; email links; malformed body |
 | 401 | `INVALID_CREDENTIALS`, `REFRESH_INVALID` | wrong email or password; refresh failed |
 | 409 | `ALREADY_VERIFIED` | resend after verification |
-| 409 | `ALREADY_CLAIMED`, `CLAIM_LIMIT`, `SKILL_INACTIVE` | skill claims (§4) |
+| 409 | `ALREADY_CLAIMED`, `CLAIM_LIMIT`, `SKILL_INACTIVE` | skill claims (§4); `SKILL_INACTIVE` also when a retired topic is newly added to a challenge (§12.2) |
+| 409 | `STALE_REVISION`, `NOT_PUBLISHABLE`, `TEST_LIMIT` | challenge management (§12.2) |
+| 410 | `GONE` | an archived challenge (§7.1) |
 | 404 | `NOT_CLAIMED` | removing a skill that isn't claimed |
 | 409 | `ALREADY_MEMBER`, `INVITE_EXISTS`, `LAST_OWNER`, `ORG_FIELDS_LOCKED`, `STALE_REVIEW` | organizations (§9, §12.1); `LAST_OWNER` also from account deletion |
 | 403 | `INVITE_EMAIL_MISMATCH` | accepting an invitation sent to another address |
@@ -33,7 +35,7 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | state-changing request with a non-JSON body |
 | 404 | `NOT_FOUND` | Also returned in place of 403 when merely confirming that something exists would leak information (e.g., a candidate who isn't discoverable) |
 | 409 | `CONFLICT` | unique violation, invalid state transition |
-| 413 | `PAYLOAD_TOO_LARGE` | body > limit (source > 64 KB) |
+| 413 | `PAYLOAD_TOO_LARGE` | body > limit: 100 KB, or 5 MB on `/api/admin/challenges` (read only after the administrator check) |
 | 429 | `RATE_LIMITED` | includes a `Retry-After` header |
 | 503 | `EXECUTION_UNAVAILABLE` | `EXECUTION_ENABLED=false` |
 | 500 | `INTERNAL` | no internals in the message |
@@ -188,19 +190,33 @@ Any signed-in user, any role. Only **active** skills are returned.
 
 ## 7. Challenges & submissions (student)
 
-### `/api/challenges`
+### 7.1 `/api/challenges` — any signed-in user (implemented in Phase 6)
 
-| Method | Path | Auth | Query / Body | Response |
+Published challenges only. Read-only. Unverified accounts may read. Limit: 120 requests per minute per user (§9 of auth-design).
+
+| # | Method & path | Input | Success | Errors (besides `400`/`401`/`403`/`429`) |
 |---|---|---|---|---|
-| GET | `/` | auth | `q, difficulty, skill (slug, repeatable), progress: solved\|attempted\|unattempted, cursor, limit` | `[{slug, title, difficulty, skills, myProgress: {attempted, solved}}]`, PUBLISHED only |
-| GET | `/:slug` | auth | — | `{slug, title, statement, inputFormat, outputFormat, constraints, examples, difficulty, skills, limits, languages, myAttempts: n}`. **Never includes test cases beyond `examples`.** Archived challenges return `410 GONE` to students unless they have submissions on it (then read-only) |
-| GET | `/:slug/submissions` | student | `cursor, limit` | my attempts on this challenge |
+| CH1 | `GET /` | `q` (≤ 80, substring of the title), `difficulty`, `skill` (slug; repeat for up to 5: a challenge must have **all** of them), `cursor`, `limit` (1–50, default 20). Unknown parameters → `400` | `200 [{slug, title, difficulty, skills: [{slug, name}], publishedAt}]`, newest first; `meta: {nextCursor, limit}`. An unknown skill matches nothing | — |
+| CH2 | `GET /:slug` | — | `200` challenge page (below), always the **current published version** | `404` unknown or never published · `410 GONE` archived |
+
+```json
+{ "slug": "sum-two", "title": "Sum Two Numbers", "version": 2,
+  "statement": "…Markdown…", "inputFormat": "…", "outputFormat": "…", "constraints": "…",
+  "examples": [{ "input": "1 2\n", "output": "3\n", "explanation": "…or null" }],
+  "difficulty": "EASY", "skills": [{ "slug": "strings", "name": "Strings" }],
+  "limits": { "timeLimitMs": 1000, "memoryLimitMb": 256 }, "languages": ["cpp17"],
+  "publishedAt": "…" }
+```
+
+`examples` are the version's public test cases, in test order. Nothing else about test cases is returned: no hidden data, ids or counts; no reference solution, change note, draft or earlier version. `publishedAt` is the first publication.
+
+Solved/attempted filters (`progress`), `myProgress`, `myAttempts` and `GET /:slug/submissions` arrive with submissions (Phase 7). Whether a student with submissions may still read an archived challenge is decided then.
 
 ### `/api/submissions`
 
 | Method | Path | Auth | Body / Query | Response |
 |---|---|---|---|---|
-| POST | `/` | student, verified | `{challengeId, language: "cpp17", sourceCode}` | `202 {id, state: "QUEUED", attempt: 1}`. Rate limited at 5/min and 100/day (S6). `409` if the challenge isn't PUBLISHED. `503` if execution is disabled |
+| POST | `/` | student, verified | `{challengeId, language: "cpp17", sourceCode}` | `202 {id, state: "QUEUED", attempt: 1}`. The submission pins the current published version (P6-11). Rate limited at 5/min and 100/day (S6). `409` if the challenge isn't PUBLISHED. `503` if execution is disabled |
 | GET | `/` | student | `challengeId?, verdict?, cursor, limit` | `[{id, challenge:{slug,title,difficulty}, language, createdAt, state, verdict, testsPassed, testsTotal, score, maxCpuTimeMs, maxMemoryKb}]` |
 | GET | `/:id` | student (owner) | — | as above + `sourceCode` + `evaluation: {verdict, testsPassed, testsTotal, score, compileOutput, publicTests: [...], hidden: {passed, total}, firstFailure: {visibility, verdict}}` |
 | GET | `/:id/status` | student (owner) | — | `{state, verdict?, attempt}`: lightweight, for polling |
@@ -328,7 +344,51 @@ All `employer+org`, and `:orgId` must be the caller's organization.
 
 AD3–AD6 return the AD2 detail. Errors: `404`; `409 CONFLICT` from any other status; `409 STALE_REVIEW` when `revision` no longer matches (the name or website changed, or it was resubmitted, since the admin loaded it); `400` (`reason` is 1–500 characters). Admins never manage membership.
 
-### 12.2 Other admin endpoints (planned)
+### 12.2 Challenge management — `/api/admin/challenges` (implemented in Phase 6)
+
+Responses carry hidden test data and reference solutions, so they are sent with `Cache-Control: no-store`. Every write except C2 sends `revision`, the number last read; if the challenge changed since, the answer is `409 STALE_REVISION` and nothing changes.
+
+| # | Method & path | Input | Success |
+|---|---|---|---|
+| C1 | `GET /` | `q, difficulty, skill` (as CH1), `status`, `cursor, limit` | `200 [summary]`, every status, newest first |
+| C2 | `POST /` | `title`, `difficulty`; optional `slug`, `statement`, `inputFormat`, `outputFormat`, `constraints`, `topicIds`, `limits`, `languages`, `referenceSolution` | `201` detail: a new challenge with draft version 1 |
+| C3 | `GET /:id` | — | `200` detail |
+| C4 | `GET /:id/versions/:number` | — | `200` version |
+| C5 | `GET /:id/versions/:number/tests/:testId` | — | `200 {id, visibility, input, expectedOutput, explanation}`, only for a test that version uses |
+| C6 | `PATCH /:id/draft` | `revision` and any of C2's fields | `200` detail |
+| C7 | `POST /:id/draft` | `{revision}` | `200` detail: a new draft copying the published version |
+| C8 | `DELETE /:id/draft` | `{revision}` | `200` detail: the draft is discarded (not the only version) |
+| C9 | `POST /:id/draft/tests` | `{revision, visibility, input, expectedOutput, explanation?}` | `201` detail plus `testCaseId` |
+| C10 | `PUT /:id/draft/tests/:testId` | as C9 (the whole test) | `200` detail plus the **new** `testCaseId`; it keeps its position |
+| C11 | `DELETE /:id/draft/tests/:testId` | `{revision}` | `200` detail |
+| C12 | `PUT /:id/draft/test-order` | `{revision, testIds}`: exactly the draft's tests, in the new order | `200` detail |
+| C13 | `POST /:id/publish` | `{revision, changeNote?}` | `200` detail |
+| C14 | `POST /:id/archive` | `{revision}` | `200` detail |
+| C15 | `DELETE /:id` | `{revision}` | `204`; only a never-published challenge |
+
+**Errors** (besides `400`/`401`/`403`): `404 NOT_FOUND` · `409 CONFLICT` (not allowed in this state; a taken address; changing the address or difficulty after publication) · `409 STALE_REVISION` · `409 NOT_PUBLISHABLE` with `details: [{path, message}]` · `409 SKILL_INACTIVE` · `409 TEST_LIMIT` · `413`.
+
+**Summary:** `{id, slug, status, title, difficulty, skills, currentVersion, draftVersion, publishedAt, createdAt, updatedAt}`; title, difficulty and skills are those of the published version (of the draft while never published).
+
+**Detail:** the summary plus `{revision, archivedAt, draft, current, versions: [{number, state, publishedAt, validatedAt, changeNote}], publishIssues, history: [{action, at, version, change}]}`. `draft` and `current` are versions or `null`; `publishIssues` is what blocks publishing the draft (`null` without one).
+
+**Version:** `{number, state, title, statement, inputFormat, outputFormat, constraints, difficulty, skills, limits, languages, referenceSolution, tests, changeNote, publishedAt, validatedAt}`, with `tests: [{id, order, visibility, inputBytes, outputBytes, inputPreview, outputPreview, explanation}]` (previews are the first 200 characters).
+
+**Validation** (strict zod; unknown fields such as `status` or `skillIds` are rejected):
+
+| Field | Rule |
+|---|---|
+| title | 3–120 characters, one line |
+| slug | lowercase letters, digits, single hyphens, ≤ 80; made from the title if omitted |
+| statement / other text sections | ≤ 20,000 / ≤ 5,000 characters; may be empty in a draft |
+| topicIds | ≤ 5 distinct `TOPIC` skills; DSA is added by the server |
+| limits | 100–5000 ms, 16–512 MB |
+| referenceSolution | `{language: "cpp17", sourceCode ≤ 64 KB}` or `null` |
+| input, expectedOutput | ≤ 1 MB each (≤ 16 KB if public); CRLF becomes LF; other control characters refused; not trimmed |
+| explanation / changeNote | ≤ 2,000 (public tests only) / ≤ 500 characters |
+| per version | ≤ 50 tests, ≤ 10 public, ≤ 20 MB of input, no two with the same input |
+
+### 12.3 Other admin endpoints (planned)
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -336,16 +396,9 @@ AD3–AD6 return the AD2 detail. Errors: `404`; `409 CONFLICT` from any other st
 | GET | `/users` | `q, role, status, cursor` |
 | PATCH | `/users/:id/status` | `{status: ACTIVE\|SUSPENDED, reason}` (audited) |
 | GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: INACTIVE` instead of DELETE) |
-| GET / POST | `/challenges` | list (all statuses) / create DRAFT |
-| GET / PATCH | `/challenges/:id` | full detail incl. reference solution / edit fields |
-| PATCH | `/challenges/:id/tags` | `{skillIds, retroactive: boolean, reason}` (E6) |
-| POST | `/challenges/:id/validate` | runs the reference solution against the current tests → sets `referenceValidatedAt` |
-| POST | `/challenges/:id/publish` | requires validation on the current `testSetVersion` |
-| POST | `/challenges/:id/archive` | |
-| DELETE | `/challenges/:id` | DRAFT with no submissions only |
-| GET / POST | `/challenges/:id/test-cases` | list (incl. hidden) / add |
-| PATCH / DELETE | `/challenges/:id/test-cases/:tcId` | edit / remove (bumps `testSetVersion`, resets validation) |
-| POST | `/challenges/:id/regrade` | `{scope: all\|latestPerStudent}`; queues low-priority evaluation jobs |
+| POST | `/challenges/:id/validate` | Phase 8: runs the reference solution against a version's tests and sets `validatedAt` |
+| PATCH | `/challenges/:id/tags` | Phase 13: `{skillIds, retroactive: boolean, reason}` (E6) |
+| POST | `/challenges/:id/regrade` | Phase 13: `{scope: all\|latestPerStudent}`; queues low-priority evaluation jobs. Which version to judge against is decided then |
 | GET | `/evaluations` | `state, verdict, challengeId, since, cursor`: monitor |
 | GET | `/submissions/:id` | full detail including source code and infrastructure diagnostics (**audited**) |
 | POST | `/submissions/:id/requeue` | new attempt; for INTERNAL_ERROR or stuck submissions |

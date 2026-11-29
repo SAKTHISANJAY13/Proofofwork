@@ -60,7 +60,7 @@ The API server never compiles or runs student code. It never talks to Docker, an
 3. `exec runner compile`, which runs `g++ -std=c++17 -O2 -pipe -o /sandbox/work/main /sandbox/work/main.cpp`.
    - Limits: 10 s wall, 512 MB (container cap), compile output capped at 16 KB.
    - Paths are removed from the output before it is stored.
-4. For each test, **PUBLIC first, then HIDDEN**: `exec runner run --cpu-ms <TL> --wall-ms <2·TL+1000> --mem-mb <ML> --out-max <cap>`, with the test input on stdin.
+4. For each test of the submission's pinned version, **PUBLIC first, then HIDDEN** (each in the version's order): `exec runner run --cpu-ms <TL> --wall-ms <2·TL+1000> --mem-mb <ML> --out-max <cap>`, with the test input on stdin.
    - The runner forks the child and, **before `exec` of `./main`**, applies:
      - `RLIMIT_CPU`, `RLIMIT_AS = ML + 64 MB`, `RLIMIT_STACK = ML`
      - `RLIMIT_FSIZE = 16 MB`, `RLIMIT_CORE = 0`
@@ -85,7 +85,7 @@ The API server never compiles or runs student code. It never talks to Docker, an
 
 ## 3. Default limits
 
-**Proposed, pending approval R3.**
+**Proposed, pending approval R3.** Phase 6 already stores and validates each version's `timeLimitMs` (100–5000 ms) and `memoryLimitMb` (16–512 MB); R3 confirms them before they are enforced.
 
 | Limit | Default | Scope |
 |---|---|---|
@@ -100,11 +100,13 @@ The API server never compiles or runs student code. It never talks to Docker, an
 | stderr | 64 KB, discarded | per test |
 | Writable disk | 64 MB + 16 MB tmpfs | per container |
 | Total wall time | 60 s | per submission |
-| Tests per challenge | ≤ 50; inputs ≤ 1 MB each, ≤ 20 MB total | per challenge |
+| Tests per version | ≤ 50 (≤ 10 public, ≤ 16 KB per public field); input and output ≤ 1 MB each; ≤ 20 MB of input | per challenge version (enforced since Phase 6) |
 | Concurrency | `EXECUTION_CONCURRENCY` (dev 1; prod = cores − 1, pinned with cpuset) | per host |
 | Submission rate | 5/min, 100/day per student (S6) | API |
 
-Time limits must be **recalibrated under gVisor**, which is slower for syscall-heavy code and for compilation. The challenge validation step (`POST /admin/challenges/:id/validate`) records the reference solution's time on the target runtime. Publishing warns if that time exceeds 50 % of the limit.
+Time limits must be **recalibrated under gVisor**, which is slower for syscall-heavy code and for compilation. The challenge validation step (`POST /admin/challenges/:id/validate`, Phase 8) records the reference solution's time on the target runtime and sets the version's `validatedAt`. Publishing warns if that time exceeds 50 % of the limit.
+
+**Phase 8 must validate what Phase 6 published (P6-1).** No reference solution has been run by the platform. The sample and demo solutions were compiled and checked by hand with **Apple clang** on macOS, not GNU `g++`, and their time limits aren't calibrated. Before real submissions are judged, compile every published version's reference solution with the sandbox's `g++`, run it against that version's tests, and calibrate the limits.
 
 ## 4. Threat model
 
@@ -158,7 +160,7 @@ All of these must be true before `EXECUTION_ENABLED=true` in any environment rea
 - [ ] No inbound ports except SSH (key-only, IP-restricted); egress firewall allows only MongoDB and Redis endpoints
 - [ ] Scoped MongoDB user for the execution worker; TLS to MongoDB and Redis
 - [ ] Sandbox image pinned by digest, scanned, no high or critical CVEs
-- [ ] Time limits recalibrated under `runsc` for every published challenge
+- [ ] Every published challenge version validated with the sandbox's GNU `g++`, and time limits recalibrated under `runsc`
 - [ ] Monitoring: queue depth, INTERNAL_ERROR rate, container count, host CPU/memory, plus alerts
 - [ ] Logs contain no source code or test data
 - [ ] Runbook: how to drain the queue, set `EXECUTION_ENABLED=false`, rotate credentials and rebuild the VM

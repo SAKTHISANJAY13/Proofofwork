@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–5 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); and organizations (admin review, owner and recruiter roles, email invitations). Challenges, evidence and candidate discovery aren't built yet. Next is Phase 6. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–6 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); and challenge management (versioned challenges, hidden tests, a student explorer). Submitting code, evidence and candidate discovery aren't built yet. Next is Phase 7. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -17,6 +17,7 @@ Students solve coding challenges. Their evaluated submissions become skill evide
 | [e2e/](e2e/)                             | Playwright end-to-end tests against the real stack                                                              |
 | [docs/](docs/)                           | Product, architecture, database, API, security and roadmap documents. Start at [docs/README.md](docs/README.md) |
 | [docker-compose.yml](docker-compose.yml) | Local MongoDB 7 (single-node replica set) + Redis 7. **Development only**                                       |
+| `content/`                               | Your real challenge files (hidden tests, reference solutions). Git ignores it: back it up yourself              |
 
 This is an npm workspaces monorepo. Each app declares its own dependencies in its own `package.json`, and there is one `package-lock.json` at the root.
 
@@ -52,6 +53,8 @@ npm run setup:env
 npm run infra:up
 npm run db:indexes
 npm run seed:skills
+# Optional: two demo challenges to look at
+npm run seed:challenges -- --dir backend/src/scripts/seed/challenges-demo
 
 # 5. Create your administrator account (password is prompted, hidden)
 npm run admin:create -- --email you@example.com --name "Your Name"
@@ -61,15 +64,31 @@ The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY
 
 ### Database commands
 
-| Command                       | When to run it                                                                                                                                                 |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run db:indexes`          | First setup, and after pulling changes to the models                                                                                                           |
-| `npm run seed:skills`         | First setup, and after editing `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes (retire a skill with `status: 'INACTIVE'`)             |
-| `npm run db:reconcile-claims` | Only if claim counters could be wrong: a database holding student profiles from before the counter existed, or after manual edits. Run it with the API stopped |
+| Command                                     | When to run it                                                                                                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run db:indexes`                        | First setup, and after pulling changes to the models. The API doesn't create indexes itself                                                                    |
+| `npm run seed:skills`                       | First setup, and after editing `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes (retire a skill with `status: 'INACTIVE'`)             |
+| `npm run seed:challenges -- --dir <folder>` | To load challenge files (see below). Safe to repeat; never deletes                                                                                             |
+| `npm run db:reconcile-claims`               | Only if claim counters could be wrong: a database holding student profiles from before the counter existed, or after manual edits. Run it with the API stopped |
 
 **Already set up before Phase 4?** Run `npm install`, `npm run db:indexes`, `npm run seed:skills` and, if you had student profiles, `npm run db:reconcile-claims`.
 
 **Already set up before Phase 5?** Run `npm install` and `npm run db:indexes`, then restart the worker before the API. No data migration is needed.
+
+**Already set up before Phase 6?** Run `npm install` and `npm run db:indexes`, then restart the API and the worker. No data migration is needed. **The API doesn't create indexes itself**, so don't skip `db:indexes`.
+
+### Challenge content
+
+```bash
+npm run seed:challenges -- --dir backend/src/scripts/seed/challenges-demo   # two demo challenges
+npm run seed:challenges -- --dir content/challenges                         # your own content
+```
+
+- Run `npm run seed:skills` first. Everything is checked before anything is written; each new challenge is created and published.
+- Running it again changes nothing. To publish edited files as a new version, add `--new-version`. Drafts, archived challenges and versions published in the app are never overwritten.
+- **Real content lives in `content/`, which Git ignores**, because it holds hidden tests and reference solutions. **Back that folder up yourself.** The committed demo challenges are for trying things out: their hidden tests are public.
+- One folder per challenge. The format is described in [contentFiles.js](backend/src/modules/challenges/contentFiles.js).
+- **If a load is interrupted**, a draft may be left behind and later runs skip it. In the admin pages, delete the unpublished challenge (or discard the new draft), then load again: see [deployment.md §7](docs/deployment.md#7-challenge-content).
 
 ## Running the application
 
@@ -92,6 +111,12 @@ To try organizations:
 1. Create an **employer** account, verify it, and create an organization.
 2. Sign in with your administrator account (in a second browser or a private window) and approve it under **Review**.
 3. As the owner, invite a colleague from **Members**, and open the invitation link printed in the worker terminal.
+
+To try challenges:
+
+1. Sign in with your administrator account and open **Challenges** → **New challenge** (or load the demo challenges above).
+2. Write the text, add at least one public and one hidden test case, and publish.
+3. As a student, open **Challenges**, filter, and read it. Start a new version as the administrator and see that students keep the current one until you publish.
 
 ### Health endpoints
 
@@ -126,6 +151,15 @@ Full contract: [docs/api-contracts.md](docs/api-contracts.md) §9 and §12.1; pe
 - A new organization waits for an administrator to **approve** it (or reject it with a reason, to be edited and sent again). After approval its name and website are locked. An administrator can suspend and reactivate it.
 - **Invitations** are emailed, work once, expire after 7 days and only for the invited address. Only a hash of the token is stored.
 - Deleting the only member's account deletes the organization; the only owner of an organization with other members must hand over or remove them first.
+
+## Challenges in brief
+
+Full contract: [docs/api-contracts.md](docs/api-contracts.md) §7.1 and §12.2; data model in [docs/database-design.md](docs/database-design.md) §2.10–2.11.
+
+- Only administrators write challenges. **Published versions never change**: to change anything, start a new version and publish it. Archiving is one way.
+- **Public test cases** are the examples students see. **Hidden ones**, reference solutions and drafts reach administrators only.
+- Challenge text is Markdown; raw HTML shows as text and images aren't loaded.
+- Versions show as **not validated**: reference solutions aren't run until code execution exists (Phase 8). There is no submitting yet.
 
 ## Tests and quality checks
 

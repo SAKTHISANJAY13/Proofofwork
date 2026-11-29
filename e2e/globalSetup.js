@@ -17,8 +17,8 @@ export default async function globalSetup() {
   await mongoose.connect(E2E.mongoUri, { serverSelectionTimeoutMS: 5000 });
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
-  // Dropping the database also drops the indexes the API built at startup (including
-  // the unique ones), so rebuild them, then load the skill taxonomy.
+  // Dropping the database drops every index (including the unique ones), and the API
+  // doesn't build them, so create them here, then load the skill taxonomy.
   const backend = fileURLToPath(new URL('../backend/', import.meta.url));
   for (const script of ['src/scripts/ensureIndexes.js', 'src/scripts/seedSkills.js']) {
     execFileSync(process.execPath, [script], {

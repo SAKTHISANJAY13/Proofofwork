@@ -9,6 +9,7 @@ import {
 } from '@proofwork/shared/constants';
 import { toSkillView } from '../skills/skills.serializers.js';
 import { AppError } from '../../lib/AppError.js';
+import { lockActiveSkill } from '../../lib/skillGuard.js';
 import { withTransaction } from '../../lib/transaction.js';
 import { guardActiveUser } from '../../lib/userGuard.js';
 import { systemClock } from '../../lib/clock.js';
@@ -34,25 +35,6 @@ const claimLimit = () =>
     409,
     `You can claim up to ${PROFILE_LIMITS.MAX_CLAIMED_SKILLS} skills. Remove one to add another.`,
   );
-
-/**
- * Concurrency guard against retirement, called inside the claim transaction. Reading
- * the skill isn't enough: a transaction reads a snapshot, so a retirement committing
- * meanwhile would go unnoticed. Writing to the skill document forces an order:
- * - retirement commits first → this write conflicts, the transaction is retried, the
- *   retry no longer matches an ACTIVE skill, and the claim is refused;
- * - this write happens first → the retirement waits until the claim has committed.
- * Call it LAST, so a skill that many students are claiming is held as briefly as
- * possible.
- */
-async function guardActiveSkill(skillId, session) {
-  const { matchedCount } = await Skill.updateOne(
-    { _id: skillId, status: SKILL_STATUS.ACTIVE },
-    { $inc: { claimVersion: 1 } },
-    { session, timestamps: false }, // claiming a skill doesn't edit it
-  );
-  if (matchedCount === 0) throw skillInactive();
-}
 
 /** Make sure the profile document exists (claims and links hang off it). */
 function ensureProfile(userId, session) {
@@ -186,7 +168,7 @@ export function createStudentsService({ clock = systemClock } = {}) {
       const skill = await Skill.findById(skillId).lean();
       if (!skill) throw new AppError('NOT_FOUND', 404, 'Skill not found.');
       // A quick refusal. It can be out of date a moment later, so the transaction
-      // checks again with guardActiveSkill.
+      // checks again with lockActiveSkill.
       if (skill.status !== SKILL_STATUS.ACTIVE) throw skillInactive();
       try {
         // One transaction: the counter increment and the claim insert commit together
@@ -208,7 +190,8 @@ export function createStudentsService({ clock = systemClock } = {}) {
             session,
           });
           // Refused here (skill retired meanwhile) → the counter and insert roll back.
-          await guardActiveSkill(skill._id, session);
+          // Last, so a skill that many students are claiming is held briefly.
+          if (!(await lockActiveSkill(skill._id, session))) throw skillInactive();
           return doc;
         });
         return toClaimView(claim, skill);

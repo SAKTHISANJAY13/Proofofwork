@@ -22,9 +22,10 @@ const skillSchema = new mongoose.Schema(
     // Maps a submission language (e.g. "cpp17") to its LANGUAGE skill (E3).
     languageKey: { type: String, default: undefined },
     status: { type: String, enum: Object.values(SKILL_STATUS), default: SKILL_STATUS.ACTIVE },
-    // Concurrency guard: every claim transaction bumps this on the skill it claims, so
-    // it write-conflicts with a concurrent retirement (a write to this same document).
-    // Not a usage statistic (removals don't lower it) and never returned by the API.
+    // Concurrency guard: claiming a skill, and publishing a challenge tagged with it,
+    // bump this in the same transaction, so it write-conflicts with a concurrent
+    // retirement (a write to this same document). Not a usage statistic (removals
+    // don't lower it) and never returned by the API.
     claimVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
