@@ -11,11 +11,11 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | MongoDB in tests | **mongodb-memory-server** `MongoMemoryReplSet` (transactions work) |
 | Redis / BullMQ in tests | Real Redis from `docker compose` (`redis-test` on port 6380). BullMQ is not mocked |
 | Frontend components | **React Testing Library** + jsdom |
-| End-to-end | **Playwright** (`e2e/`) against the real local stack. From Phase 7 it uses `FakeExecutor` by default, and Docker in the `e2e:docker` profile |
+| End-to-end | **Playwright** (`e2e/`) against the real local stack. No stand-in executor: submissions stay queued, and failed ones are prepared in the E2E database. Phase 8 adds an `e2e:docker` profile |
 | Sandbox security | Vitest suite in `worker/test/attacks/`, run against the real `DockerExecutor` |
 | Lint / format | ESLint + Prettier (`npm run lint`, `npm run format:check`). A pre-commit hook (lint-staged) is planned, not yet added |
-| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js`, `organizationBackend.js` and `challengeBackend.js` add stateful fakes of those APIs |
-| Client/server parity | `rules.parity.test.js` in `features/students/`, `features/organizations/` and `features/admin/challenges/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
+| Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js`, `organizationBackend.js` and `challengeBackend.js` and `submissionBackend.js` add stateful fakes of those APIs |
+| Client/server parity | `rules.parity.test.js` in `features/students/`, `features/organizations/`, `features/admin/challenges/` and `features/submissions/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
 | Forced race orders | `backend/src/test/interleave.js` pauses one transaction at a chosen step while another runs, so a dangerous order happens every time instead of by luck |
 
 ## 2. Test levels
@@ -25,7 +25,7 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | Unit: pure logic | `shared/evidence`, verdict mapping, output comparison, cursor encoding, effective-skill resolution, serializers | every worked example in evidence-rules §7; comparison edge cases (CRLF, trailing spaces, empty output) |
 | Unit: services | services with an in-memory replica set | last-owner invariant, claim uniqueness, evidence seq guard under simulated races |
 | API integration | routes → database | auth flows, role/resource authorization, validation errors, response format, pagination |
-| Queue / worker | API enqueue → worker processor → database, with `FakeExecutor` | duplicate jobs, crash between insert and finalize, lease expiry, retries → INTERNAL_ERROR, reaper |
+| Queue / worker | API delivery → real BullMQ → coordinator → database, with scripted handlers that exist only in `worker/src/test/` | duplicate and dead jobs, Redis outage and data loss, lease expiry, shutdown, claim exhaustion, concurrent sweeps |
 | Execution | `DockerExecutor` with real g++ | AC / WA / CE / TLE / RE / MLE programs; attack corpus |
 | E2E | browser | important journeys (§4) |
 
@@ -50,6 +50,7 @@ Tests are written together with each module. Each phase's exit criteria in [road
 
 Additional must-have tests:
 - Submissions can't be changed (the update guard).
+- The worker can't execute or grade code in Phase 7 (`worker/src/noExecution.test.js`; the real worker process in `evaluation.int.test.js`).
 - Turning discoverability off removes the candidate from search immediately.
 - Employer responses never contain an `email` or `sourceCode` key (serializer snapshot tests).
 - CSRF: unsafe requests without the header fail.
@@ -93,6 +94,23 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 - the content loader adds the demo challenges once
 - checks: nothing hidden reached anyone but an administrator; every challenge endpoint the app uses answered successfully
 
+**Submissions** (`e2e/tests/submissions.spec.js`, 12 journeys and 1 check; run in order):
+- an unverified student is refused, verifies and gets the editor
+- submit → stored, queued, honestly reported; the job holds only the id; nothing in browser storage
+- a second submission stays separate; history and its filter
+- unsent code survives signing in again and is lost on reload
+- a version published meanwhile gives `CHALLENGE_UPDATED` and is never submitted against silently; the old version stays readable
+- an open page follows a status change; retry creates a new submission and leaves the original
+- archiving keeps history and the pinned version and allows a retry
+- jobs deleted from Redis are delivered again from the database
+- the five-a-minute limit
+- 390 px and 360 px, and keyboard use
+- other students, employers, administrators and anonymous callers can't reach submissions or code
+- account deletion removes them, and sweeps bring nothing back
+- check: nothing hidden or private reached anyone else, Redis or the worker log
+
+A Redis outage isn't part of E2E, because the Redis there is the developer's: it is covered by integration tests.
+
 **Planned for later phases:**
 
 1. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
@@ -122,6 +140,16 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 | Hidden data reaches no one but administrators, in responses or logs | `modules/challenges/hiddenData.leak.test.js`, `e2e/tests/challenges.spec.js` |
 | Content loading is repeatable, all-or-nothing on invalid files, never overwrites work, and can be recovered after an interruption | `modules/challenges/contentLoader.test.js` |
 | Explorer queries use indexes (`explain()`); the read limit, also across instances and with Redis down | `modules/challenges/studentApi.test.js`, `backend/src/test/challengeRateLimit.int.test.js` |
+| Submission transitions, immutability, claim limits and unique indexes | `backend/src/test/submissionTransitions.test.js`, `submissionModels.test.js` |
+| Submitting and retrying against archive, publish, account deletion and each other, in forced orders | `modules/submissions/submissions.races.test.js`, `modules/users/submissionDeletionRaces.test.js` |
+| Source code only to its owner; never in logs or errors | `modules/submissions/submissions.test.js`, `modules/challenges/hiddenData.leak.test.js` |
+| An archive overlapping a submission: accepted, pinned, committed after the archive, with no challenge write | `modules/submissions/submissions.races.test.js` |
+| The email queue recovers from Redis dropping, without a restart or a duplicate | `backend/src/lib/emailQueue.int.test.js` |
+| Submission limits across instances, per day, and with Redis down | `backend/src/test/submissionRateLimit.int.test.js` |
+| Delivery and recovery through real Redis: outage (also during queue set-up), data loss, dead jobs, concurrent sweeps, restart | `backend/src/lib/submissionQueue.int.test.js`, `worker/src/submissions/sweeper.int.test.js` |
+| Claims, leases, late workers, shutdown | `worker/src/processors/evaluation.test.js`, `evaluation.int.test.js` |
+| Development indexes are built, never dropped | `backend/src/config/db.test.js` |
+| Unsubmitted code stays in memory; polling behaviour | `features/submissions/submissions.flows.test.jsx`, `useSubmissionPolling.test.jsx` |
 | Challenge text never runs or fetches anything | `features/challenges/challenges.flows.test.jsx` |
 | A page that fails to download shows the error page, which can reload | `app/lazyPages.test.jsx` |
 

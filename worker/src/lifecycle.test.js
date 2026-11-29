@@ -61,7 +61,7 @@ describe('createShutdown', () => {
 });
 
 describe('createQueueConsumers', () => {
-  it('the execution role (no queues until Phase 7) starts and stops cleanly', async () => {
+  it('the execution role without an evaluator starts and stops cleanly', async () => {
     const consumers = createQueueConsumers({ roles: ['execution'], env: {}, logger });
     await consumers.start();
     await expect(consumers.stop()).resolves.toBeUndefined();

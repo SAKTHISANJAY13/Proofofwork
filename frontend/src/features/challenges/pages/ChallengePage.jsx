@@ -2,16 +2,15 @@ import { useCallback } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
-import Detail from '../../../components/Detail.jsx';
-import DifficultyBadge from '../../../components/DifficultyBadge.jsx';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Spinner from '../../../components/Spinner.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { errorMessage } from '../../../services/errors.js';
 import { useAuth } from '../../auth/useAuth.js';
+import SubmitPanel from '../../submissions/components/SubmitPanel.jsx';
 import { challengesApi } from '../api.js';
 import ChallengeContent from '../components/ChallengeContent.jsx';
-import { LANGUAGE_LABELS } from '../constants.js';
+import ChallengeHeader from '../components/ChallengeHeader.jsx';
 
 /** Why there is nothing to show, when that isn't a failure to retry. */
 const MISSING = {
@@ -43,30 +42,14 @@ function Challenge({ slug }) {
 
   return (
     <article className="space-y-6">
-      <header className="space-y-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight break-words">{challenge.title}</h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <DifficultyBadge difficulty={challenge.difficulty} />
-            <span className="text-xs text-muted">
-              {challenge.skills.map((s) => s.name).join(' · ')}
-            </span>
-          </p>
-        </div>
-        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <Detail label="Time limit">{challenge.limits.timeLimitMs} ms per test</Detail>
-          <Detail label="Memory limit">{challenge.limits.memoryLimitMb} MB</Detail>
-          <Detail label="Languages">
-            {challenge.languages.map((l) => LANGUAGE_LABELS[l] ?? l).join(', ')}
-          </Detail>
-        </dl>
-      </header>
+      <ChallengeHeader challenge={challenge} />
       {error && (
         <Alert tone="warning" title="Showing the last loaded version">
           {errorMessage(error)}
         </Alert>
       )}
       <ChallengeContent challenge={challenge} examples={challenge.examples} />
+      <SubmitPanel challenge={challenge} onReload={reload} />
     </article>
   );
 }

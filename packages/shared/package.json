@@ -12,7 +12,8 @@
     "./models": "./src/models/index.js",
     "./queues": "./src/queues/index.js",
     "./crypto": "./src/crypto/index.js",
-    "./text": "./src/text/index.js"
+    "./text": "./src/text/index.js",
+    "./submissions": "./src/submissions/index.js"
   },
   "scripts": {
     "test": "vitest run"

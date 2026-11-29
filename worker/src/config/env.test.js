@@ -17,6 +17,14 @@ describe('worker parseEnv', () => {
     expect(parseEnv({ ...jobsEnv, WORKER_ROLES: ' jobs, jobs ' }).WORKER_ROLES).toEqual(['jobs']);
   });
 
+  it('sweeps every 15 s unless told otherwise, within bounds', () => {
+    expect(parseEnv(jobsEnv).SWEEP_INTERVAL_MS).toBe(15_000);
+    expect(parseEnv({ ...jobsEnv, SWEEP_INTERVAL_MS: '1000' }).SWEEP_INTERVAL_MS).toBe(1000);
+    for (const bad of ['0', '999', '600001', '1.5', 'often', '']) {
+      expect(() => parseEnv({ ...jobsEnv, SWEEP_INTERVAL_MS: bad })).toThrow(/SWEEP_INTERVAL_MS/);
+    }
+  });
+
   it('rejects unknown roles', () => {
     expect(() => parseEnv({ ...jobsEnv, WORKER_ROLES: 'execution,api' })).toThrow(/WORKER_ROLES/);
   });

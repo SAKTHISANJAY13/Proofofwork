@@ -32,7 +32,7 @@
 | S1 | No domain for now. Local = localhost + env config (Vite proxy). Production = `app.` / `api.` on a purchased domain |
 | S2 | Argon2id |
 | S3 | Transactional email (Resend) in prod, console in dev; verified email required to submit or search |
-| S4 | ₹0 budget. Local Docker execution with production-grade hardening; worker separate from the API; no free-tier VM for execution; execution not exposed publicly until an isolated gVisor VM exists (`EXECUTION_ENABLED` kill switch) |
+| S4 | ₹0 budget. Local Docker execution with production-grade hardening; worker separate from the API; no free-tier VM for execution; execution not exposed publicly until an isolated gVisor VM exists (the `EXECUTION_ENABLED` switch first planned for this was withdrawn, P7-12) |
 | S5 | Hidden tests: passed/total + overall verdict only |
 | S6 | 5 submissions/min, 100/day per student |
 | S7 | Admins created by command-line script only |
@@ -196,6 +196,40 @@
 | Raw HTML in challenge text is shown as text rather than dropped | `std::vector<int>` written outside code stays readable, and nothing is interpreted |
 | After a stale save, the editor keeps the person's edits on the latest draft and names clashes | No one's typing is lost, and nothing is overwritten unnoticed |
 | Challenge pages are downloaded when first opened | Signing in doesn't download the Markdown library |
+
+## Approved for Phase 7 (submissions and queue), implemented
+
+| ID | Decision |
+|---|---|
+| P7-1 | Submissions are accepted and stored only. The product ships no evaluation handler, so they stay queued; scripted handlers exist only in tests |
+| P7-2 | A plain code editor now; Monaco may replace it later |
+| P7-3 | The submission document is the queue's outbox |
+| P7-4 | MongoDB owns the limits: at most 3 coordination claims per record, never reset. Job id `submission-<id>`, `attempts: 1`, finished jobs removed. Delivery never uses a claim |
+| P7-5 | A recovery sweep on a timer in the jobs worker, every 15 s (configurable) |
+| P7-6 | A submission names the version read; a stale one gets `409 CHALLENGE_UPDATED` and is never moved to another version |
+| P7-7 | A submission is accepted when its transaction snapshot shows the requested version published and current, and stays pinned to it. An overlapping archive doesn't invalidate it, so it may commit after the archive. No challenge write guard: submissions don't contend, and the result is serializable. Confirmed after the post-implementation audit (2026-11-29) |
+| P7-8 | States `QUEUED`, `PROCESSING`, `INTERNAL_ERROR`; no `RETRY_PENDING`; processing state is separate from verdict, which stays null |
+| P7-9 | One history endpoint, filtered by `?challenge=`; no source code in it |
+| P7-10 | A student can read the public parts of the version they submitted against, even after replacement or archiving |
+| P7-11 | A retry is a new submission of the same code and version; allowed after archiving; needs a verified email and counts towards the limits |
+| P7-12 | No `EXECUTION_ENABLED` setting |
+| P7-13 | Fix the development index bug: create missing indexes after connecting, never drop; production only reports |
+| P7-14 | Solved/attempted filters are deferred |
+| P7-15 | Unsubmitted code is kept in memory only |
+| P7-16 | Milestones run in sequence with one checkpoint report after the backend |
+
+### Implementation decisions made during Phase 7 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| The API's email queue uses the same recovering producer as submissions, still set up at start-up (found in the audit) | A Redis drop during set-up stopped every email until a restart |
+| P7-17: a client `requestId`, unique per student, makes submitting repeatable | A lost response can't create a duplicate, and two clicks can't either |
+| One retry per submission | Repeating a retry is harmless; a failed retry can itself be retried |
+| Every claim counts, including one ended by a worker restart or shutdown | One simple rule; the count can only go up. Revisit with real run times in Phase 8 |
+| No `evaluations` collection yet | It would have no writer; its design is in database-design §2.13 |
+| Submit and retry count refused and repeated requests towards the limits | The limit protects the endpoint, whatever the outcome |
+| Reading submissions is limited to 240/min per student, allowed if Redis is down | Status polling stays well below it |
+| Another account signing in, signing out or deleting the account discards unsubmitted code; an expired session keeps it | Nobody sees another person's code, and a timeout loses nothing |
 
 ## Open — need your approval before the relevant phase
 

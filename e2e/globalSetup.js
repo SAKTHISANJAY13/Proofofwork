@@ -18,7 +18,7 @@ export default async function globalSetup() {
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
   // Dropping the database drops every index (including the unique ones), and the API
-  // doesn't build them, so create them here, then load the skill taxonomy.
+  // has already started by now, so create them here, then load the skill taxonomy.
   const backend = fileURLToPath(new URL('../backend/', import.meta.url));
   for (const script of ['src/scripts/ensureIndexes.js', 'src/scripts/seedSkills.js']) {
     execFileSync(process.execPath, [script], {
@@ -41,7 +41,9 @@ export default async function globalSetup() {
       ...process.env,
       NODE_ENV: 'development',
       LOG_LEVEL: 'warn',
-      WORKER_ROLES: 'jobs',
+      // As in development. The execution role has no evaluator, so consumes nothing.
+      WORKER_ROLES: 'execution,jobs',
+      SWEEP_INTERVAL_MS: '1000',
       MONGODB_URI: E2E.mongoUri,
       REDIS_URL: E2E.redisUrl,
       APP_BASE_URL: E2E.frontendUrl,

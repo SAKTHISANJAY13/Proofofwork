@@ -48,9 +48,14 @@ import {
   createAdminChallengesRouter,
   createChallengesRouter,
 } from './modules/challenges/challenges.routes.js';
+import { createSubmissionsService } from './modules/submissions/submissions.service.js';
+import { createSubmissionsController } from './modules/submissions/submissions.controller.js';
+import { createSubmissionsRouter } from './modules/submissions/submissions.routes.js';
 
 /** Routes under this path parse their own, larger bodies, after authorization. */
 const ADMIN_CHALLENGES = '/api/admin/challenges';
+/** Submitting parses its own body too, after authorization and rate limits. */
+const SUBMISSIONS = '/api/submissions';
 
 /**
  * Build the Express application. It does not listen on a port and does not connect
@@ -63,6 +68,7 @@ const ADMIN_CHALLENGES = '/api/admin/challenges';
  * @param {import('pino').Logger} deps.logger
  * @param {object} deps.health health check functions
  * @param {{ enqueue: Function }} deps.emailQueue
+ * @param {{ deliver: (submissionId: string) => Promise<void> }} deps.submissionQueue
  * @param {import('ioredis').Redis | null} [deps.rateLimitRedis] null → in-memory store
  * @param {{ now: () => Date }} [deps.clock]
  * @param {object} [deps.deletionSteps] override (tests only)
@@ -72,6 +78,7 @@ export function createApp({
   logger,
   health,
   emailQueue,
+  submissionQueue,
   rateLimitRedis = null,
   clock = systemClock,
   deletionSteps,
@@ -114,7 +121,10 @@ export function createApp({
   const jsonBody = express.json({ limit: '100kb' });
   app.use((req, res, next) => {
     // Case-sensitive on purpose: any other spelling gets the small limit here.
-    const ownParser = req.path === ADMIN_CHALLENGES || req.path.startsWith(`${ADMIN_CHALLENGES}/`);
+    const ownParser =
+      req.path === ADMIN_CHALLENGES ||
+      req.path.startsWith(`${ADMIN_CHALLENGES}/`) ||
+      (req.method === 'POST' && (req.path === SUBMISSIONS || req.path === `${SUBMISSIONS}/`));
     return ownParser ? next() : jsonBody(req, res, next);
   });
   app.use(cookieParser());
@@ -196,6 +206,16 @@ export function createApp({
     createChallengesRouter({
       controller: createChallengesController({
         service: createStudentChallengeQueries({ env }),
+      }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    SUBMISSIONS,
+    createSubmissionsRouter({
+      controller: createSubmissionsController({
+        service: createSubmissionsService({ env, logger, clock, submissionQueue }),
       }),
       authenticate,
       limits,

@@ -169,12 +169,11 @@ describe('challenge page', () => {
     expect(screen.getByText('sum').tagName).toBe('STRONG');
     expect(screen.getByText('1500 ms per test')).toBeInTheDocument();
     expect(screen.getByText('128 MB')).toBeInTheDocument();
-    expect(screen.getByText('C++17')).toBeInTheDocument();
+    expect(screen.getByText('Languages').nextSibling).toHaveTextContent('C++17');
+    expect(screen.getByText('Version').nextSibling).toHaveTextContent('1');
     expect(screen.getByLabelText('Input 1').textContent).toBe('1 2\n');
     expect(screen.getByLabelText('Output 1').textContent).toBe('3\n');
     expect(screen.getByText('One plus two.')).toBeInTheDocument();
-    // No editor and no submitting yet.
-    expect(screen.queryByRole('button', { name: /submit/i })).toBeNull();
   });
 
   it('marks an empty example input', async () => {

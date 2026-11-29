@@ -2,7 +2,7 @@
 
 ProofWork is a skill verification and talent discovery platform built on evidence. Students prove skills by solving coding challenges. The platform turns their evaluated submissions into skill evidence that can be traced back to its source. Employers then find candidates by what those candidates have demonstrated.
 
-> **Status:** Phases 1–6 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, and challenge management. Next is Phase 7 (submissions and the queue). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
+> **Status:** Phases 1–7 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, challenge management, and submissions with a recoverable queue. Nothing runs or grades code yet: next is Phase 8 (sandboxed execution). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
 
 ## Reading order
 
@@ -12,7 +12,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 | 2 | [architecture.md](architecture.md) | System shape, frontend, backend, worker, local vs production infrastructure, architecture decision records (ADRs) |
 | 3 | [database-design.md](database-design.md) | Collections, fields, relationships, indexes, constraints, deletion |
 | 4 | [api-contracts.md](api-contracts.md) | Every endpoint, request/response format, errors, authorization |
-| 5 | [submission-lifecycle.md](submission-lifecycle.md) | Submit → queue → execute → evaluate → evidence, including failures |
+| 5 | [submission-lifecycle.md](submission-lifecycle.md) | Submit → store → queue → claim, recovery and retries; the approved design for execution and evidence |
 | 6 | [evidence-rules.md](evidence-rules.md) | The deterministic evidence engine, rules v1, idempotency, traceability |
 | 7 | [execution-security.md](execution-security.md) | Threat model and sandbox design for untrusted C++ code |
 | 8 | [auth-design.md](auth-design.md) | Authentication, sessions, CSRF, role and resource authorization |
@@ -25,7 +25,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 1. Student code never runs in the API process. It runs only in the sandbox that the separate worker controls.
 2. Hidden test inputs and expected outputs never reach anyone but an administrator.
-3. Submissions are never changed or deleted, and evaluations are only ever added.
+3. What was submitted is never changed or deleted (except with the account), and evaluations are only ever added.
 4. Evidence is a pure, versioned function of stored evaluations. It is always recalculated from them and never built up with running counters.
 5. Infrastructure failures (`INTERNAL_ERROR`) never count against a student.
 6. Every protected operation is authorized on the backend, both by role and by resource.

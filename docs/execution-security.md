@@ -146,13 +146,13 @@ Time limits must be **recalibrated under gVisor**, which is slower for syscall-h
 | Runtime | `runc` + every other control in §2.2 | **`runsc` required** |
 | Seccomp | Docker default | custom profile (§2.2) |
 | Who submits | you, locally | the public, only after the checklist below |
-| `EXECUTION_ENABLED` | true | false until the checklist passes |
+| Evaluator installed (Phase 8) | yes | not until the checklist passes |
 
 Running untrusted code locally carries a risk to your own machine. Docker Desktop/Colima runs containers inside a Linux VM, which adds a layer of separation from macOS. In development, only you (and the attack test suite) submit code.
 
 ## 7. Production launch checklist for code execution
 
-All of these must be true before `EXECUTION_ENABLED=true` in any environment reachable from the internet:
+All of these must be true before an execution worker runs in any environment reachable from the internet:
 
 - [ ] Dedicated Linux VM (cgroup v2, automatic security updates) that runs **only** the execution worker
 - [ ] gVisor installed and `SANDBOX_RUNTIME=runsc`; the attack suite passes under `runsc`
@@ -163,7 +163,7 @@ All of these must be true before `EXECUTION_ENABLED=true` in any environment rea
 - [ ] Every published challenge version validated with the sandbox's GNU `g++`, and time limits recalibrated under `runsc`
 - [ ] Monitoring: queue depth, INTERNAL_ERROR rate, container count, host CPU/memory, plus alerts
 - [ ] Logs contain no source code or test data
-- [ ] Runbook: how to drain the queue, set `EXECUTION_ENABLED=false`, rotate credentials and rebuild the VM
+- [ ] Runbook: how to drain the queue, stop the execution worker (submissions then wait), rotate credentials and rebuild the VM
 - [ ] Verified-email gating and rate limits confirmed in production config
 
 ## 8. Security tests (see testing-strategy.md)

@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { Code, ShieldCheck, UserRound } from 'lucide-react';
+import { Code, History, ShieldCheck, UserRound } from 'lucide-react';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Spinner from '../../../components/Spinner.jsx';
 import { useResource } from '../../../hooks/useResource.js';
@@ -35,8 +35,8 @@ function Home() {
       )}
 
       <p className="text-sm text-muted">
-        You can read the coding challenges now. Submitting solutions and your skill evidence will
-        arrive in a later release.
+        You can submit solutions to the coding challenges now. Evaluation and your skill evidence
+        will arrive in a later release.
       </p>
       <div className="flex flex-wrap gap-x-6 gap-y-3">
         <Link
@@ -44,6 +44,12 @@ function Home() {
           className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
         >
           <Code className="size-4" aria-hidden="true" /> Browse challenges
+        </Link>
+        <Link
+          to="/submissions"
+          className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
+        >
+          <History className="size-4" aria-hidden="true" /> Your submissions
         </Link>
         <Link
           to="/settings/security"

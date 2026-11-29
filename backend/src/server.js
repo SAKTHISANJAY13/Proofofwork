@@ -3,6 +3,7 @@ import { createLogger } from './config/logger.js';
 import { connectDb, disconnectDb, getDbState, pingDb } from './config/db.js';
 import { createRedis, getRedisState, pingRedis, waitForRedis } from './config/redis.js';
 import { createEmailQueue } from './lib/emailQueue.js';
+import { createSubmissionQueue } from './lib/submissionQueue.js';
 import { createApp } from './app.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -31,6 +32,7 @@ const redis = createRedis(env.REDIS_URL, logger, { name: 'api' });
 // fail-closed endpoints return 503 and the scripts load once Redis is back.
 await waitForRedis(redis, 5000);
 const emailQueue = createEmailQueue(redis);
+const submissionQueue = createSubmissionQueue(redis);
 
 const app = createApp({
   env,
@@ -42,6 +44,7 @@ const app = createApp({
     pingRedis: () => pingRedis(redis),
   },
   emailQueue,
+  submissionQueue,
   rateLimitRedis: redis,
 });
 
@@ -71,6 +74,7 @@ async function shutdown(signal) {
     // Stop accepting new connections and wait for in-flight requests to finish.
     await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     await emailQueue.close();
+    await submissionQueue.close();
     redis.disconnect();
     await disconnectDb();
     logger.info('API stopped cleanly');

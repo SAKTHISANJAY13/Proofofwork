@@ -72,11 +72,26 @@ export function createFakeEmailQueue() {
   };
 }
 
+/** Records deliveries instead of using Redis; `fail` makes the next ones fail. */
+export function createFakeSubmissionQueue() {
+  const delivered = [];
+  return {
+    delivered,
+    fail: false,
+    async deliver(submissionId) {
+      if (this.fail) throw new Error('queue down');
+      delivered.push(submissionId);
+    },
+    async close() {},
+  };
+}
+
 /** Build an app wired for tests. Returns the app plus the knobs tests need. */
 export function buildTestApp(options = {}) {
   const env = options.env ?? testEnv();
   const clock = options.clock ?? createTestClock();
   const emailQueue = options.emailQueue ?? createFakeEmailQueue();
+  const submissionQueue = options.submissionQueue ?? createFakeSubmissionQueue();
   const app = createApp({
     env,
     logger: options.logger ?? silentLogger,
@@ -87,6 +102,7 @@ export function buildTestApp(options = {}) {
       pingRedis: async () => true,
     },
     emailQueue,
+    submissionQueue,
     rateLimitRedis: options.rateLimitRedis ?? null,
     clock,
     deletionSteps: options.deletionSteps,
@@ -98,7 +114,7 @@ export function buildTestApp(options = {}) {
     return job?.sealedToken ? openSealed(decodeKey32(env.JOB_PAYLOAD_KEY), job.sealedToken) : null;
   };
 
-  return { app, env, clock, emailQueue, lastEmailToken };
+  return { app, env, clock, emailQueue, submissionQueue, lastEmailToken };
 }
 
 /**

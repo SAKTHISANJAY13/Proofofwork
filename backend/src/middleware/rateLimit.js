@@ -1,10 +1,12 @@
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { hmac } from '@proofwork/shared/crypto';
+import { SUBMISSION_LIMITS } from '@proofwork/shared/constants';
 import { AppError } from '../lib/AppError.js';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 /**
  * Builds the auth rate limiters (docs/auth-design.md §7).
@@ -117,6 +119,27 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       name: 'challenge-read-user',
       windowMs: MINUTE,
       limit: 120,
+      key: (req) => req.user.id,
+      failClosed: false,
+    }),
+    // Phase 7: submitting and retrying share these two; both fail closed (S6).
+    submitMinute: limiter({
+      name: 'submit-minute',
+      windowMs: MINUTE,
+      limit: SUBMISSION_LIMITS.PER_MINUTE,
+      key: (req) => req.user.id,
+    }),
+    submitDay: limiter({
+      name: 'submit-day',
+      windowMs: DAY,
+      limit: SUBMISSION_LIMITS.PER_DAY,
+      key: (req) => req.user.id,
+    }),
+    // Reading submissions, including status polling. Fails OPEN if Redis is down.
+    submissionReadUser: limiter({
+      name: 'submission-read-user',
+      windowMs: MINUTE,
+      limit: 240,
       key: (req) => req.user.id,
       failClosed: false,
     }),

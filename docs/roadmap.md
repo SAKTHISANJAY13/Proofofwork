@@ -11,7 +11,7 @@ flowchart TD
   P3 --> P4[4 Student profile & skills ✅]
   P3 --> P5[5 Organizations ✅]
   P4 --> P6[6 Challenges ✅]
-  P6 --> P7[7 Submissions + queue<br/>FakeExecutor]
+  P6 --> P7[7 Submissions + queue ✅]
   P7 --> P8[8 Docker execution]
   P7 --> P9[9 Evidence engine]
   P8 --> P10
@@ -25,7 +25,7 @@ flowchart TD
   P13 --> P14
 ```
 
-Phases 8 and 9 can be done in either order, because Phase 7 provides `FakeExecutor`. Phase 5 can run alongside Phases 4 and 6.
+Phases 8 and 9 can be done in either order: Phase 9 can be built and tested on stored evaluations, which tests can create. Phase 5 can run alongside Phases 4 and 6.
 
 ## Phases
 
@@ -92,16 +92,19 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
   - **Phase 7:** submissions pin a version; solved/attempted filter, attempts and reading rules for archived challenges.
   - **Phase 8:** validate every published version with GNU `g++` and calibrate limits (execution-security §3).
   - **Phase 13:** retroactive re-tag and regrade; a coverage warning when evidence exists.
-- **Known issue (since Phase 2):** the API doesn't build indexes in development; `npm run db:indexes` is required (database-design §5).
+- **Fixed in Phase 7:** the API now builds missing indexes in development (database-design §5).
 
-### Phase 7 — Submissions & queue
-- submissions (immutability guard), evaluations model, `POST /submissions` (rate limit, kill switch), status and detail endpoints, retry.
-- Evaluation queue, claim/lease, idempotent persistence, retries → INTERNAL_ERROR, reaper sweeps, **FakeExecutor**.
-- Frontend: Monaco editor (C++), submit, polling hook, result panel, submission history and detail.
-- **Exit:** queue/worker tests covering duplicates, crashes, lease expiry and infrastructure-failure paths.
+### Phase 7 — Submissions & queue ✅
+- **Delivered:** the submission model with frozen contents and conditional transitions; submit, history, detail, status, pinned version and retry; delivery with the submission as its own outbox; a recovery sweep; claim and lease coordination; student pages with a plain code editor; account deletion; the development index fix.
+- **Changed from the earlier plan:** no `FakeExecutor` in the product (P7-1), a plain editor instead of Monaco (P7-2), no `EXECUTION_ENABLED` (P7-12), no `evaluations` collection yet, no verdicts or result panel.
+- **Left for later:**
+  - **Phase 8:** the evaluation handler and its list in submission-lifecycle §8.1; grade the backlog.
+  - **Phase 9:** solved/attempted filters and the evidence trigger.
+  - **Phase 13:** admin view of source code (audited), requeue, regrade, queue monitor.
 
 ### Phase 8 — Docker code execution
 - Sandbox Dockerfile + `runner` (C), DockerExecutor, compile/run/judge, output comparison, container sweeper.
+- The coordinator's evaluation handler, the `evaluations` collection, the `COMPLETED` state and verdicts, result views (submission-lifecycle §8).
 - Admin validation endpoint (reference solution → the version's `validatedAt`).
 - Validate every published version, including the loaded samples and demos, with the sandbox's GNU `g++`; calibrate time limits (R3).
 - Attack corpus.
@@ -133,6 +136,6 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 
 ### Phase 14 — Quality & deployment
 - Security review (`/security-review`), dependency audit, performance pass (10k seeded candidates), accessibility pass.
-- Production config; deploy frontend + API + jobs worker with `EXECUTION_ENABLED=false`.
+- Production config; deploy frontend + API + jobs worker. Decide whether submissions are accepted before execution is public.
 - Execution VM only when budget allows and the execution-security §7 checklist passes.
 - **Exit:** the deployment runbook is verified.

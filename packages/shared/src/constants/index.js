@@ -188,3 +188,50 @@ export const CHALLENGE_LIMITS = Object.freeze({
   TOTAL_INPUT_BYTES_MAX: 20 * 1024 * 1024,
   PREVIEW_CHARS: 200,
 });
+
+// ---------------------------------------------------------------------------
+// Phase 7: submissions (docs/submission-lifecycle.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a submission is in processing. Not a verdict: nothing is evaluated before
+ * Phase 8, which adds COMPLETED.
+ *   QUEUED          waiting for a worker (also between claims)
+ *   PROCESSING      a worker holds a valid lease on it; says nothing about execution
+ *   INTERNAL_ERROR  the platform gave up on this record; never the student's fault
+ */
+export const SUBMISSION_STATE = Object.freeze({
+  QUEUED: 'QUEUED',
+  PROCESSING: 'PROCESSING',
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+});
+
+/** Why a submission is INTERNAL_ERROR. */
+export const SUBMISSION_FAILURE = Object.freeze({ CLAIMS_EXHAUSTED: 'CLAIMS_EXHAUSTED' });
+
+export const SUBMISSION_LIMITS = Object.freeze({
+  /** Encoded as UTF-8. */
+  SOURCE_BYTES_MAX: 64 * 1024,
+  /** Submitting and retrying share both limits (S6). */
+  PER_MINUTE: 5,
+  PER_DAY: 100,
+  PAGE_DEFAULT: 20,
+  PAGE_MAX: 50,
+  /** Worker claims per record (P7-4). Counted when claimed, never reset. */
+  CLAIMS_MAX: 3,
+});
+
+export const SUBMISSION_TIMING = Object.freeze({
+  /** How long a claim lasts without being renewed, and how often it is renewed. */
+  LEASE_MS: 120_000,
+  HEARTBEAT_MS: 30_000,
+  /** Wait before a released submission is offered again; doubles per claim used. */
+  RELEASE_BACKOFF_MS: 15_000,
+  /** After a delivery, when to check the job still exists; doubles up to the maximum. */
+  REDELIVERY_MS: 60_000,
+  REDELIVERY_MAX_MS: 5 * 60_000,
+  /** Wait after a delivery that failed. */
+  DELIVERY_RETRY_MS: 15_000,
+  /** How long the API waits for the queue before answering anyway. */
+  DELIVERY_TIMEOUT_MS: 2_000,
+});

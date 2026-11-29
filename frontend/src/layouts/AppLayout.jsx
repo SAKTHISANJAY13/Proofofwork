@@ -1,12 +1,21 @@
 import { Suspense } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
-import { Building2, ClipboardCheck, Code, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import {
+  Building2,
+  ClipboardCheck,
+  Code,
+  History,
+  LogOut,
+  ShieldCheck,
+  UserRound,
+} from 'lucide-react';
 import Alert from '../components/Alert.jsx';
 import Button from '../components/Button.jsx';
 import Spinner from '../components/Spinner.jsx';
 import ResendVerificationButton from '../features/auth/ResendVerificationButton.jsx';
 import { homePathFor } from '../features/auth/routing.js';
 import { useAuth } from '../features/auth/useAuth.js';
+import { draftStore } from '../features/submissions/draftStore.js';
 import { confirmDiscard } from '../hooks/useUnsavedChanges.js';
 import { errorMessage } from '../services/errors.js';
 
@@ -29,6 +38,7 @@ const NOTICES = {
 const ROLE_LINKS = {
   STUDENT: [
     { to: '/challenges', label: 'Challenges', icon: Code },
+    { to: '/submissions', label: 'Submissions', icon: History },
     { to: '/student/profile', label: 'Profile', icon: UserRound },
   ],
   EMPLOYER: [{ to: '/employer/organization', label: 'Organization', icon: Building2 }],
@@ -60,12 +70,12 @@ function UserMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const onLogout = async () => {
-    if (!confirmDiscard()) return;
+    if (!confirmDiscard() || !draftStore.confirmDiscard()) return;
     await logout().catch(() => {});
     navigate('/login', { replace: true });
   };
   return (
-    <nav aria-label="Account" className="flex items-center gap-1 sm:gap-2">
+    <nav aria-label="Account" className="flex items-center gap-0 sm:gap-2">
       <NavLink
         to={homePathFor(user)}
         className="rounded-md px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-fg"
@@ -79,7 +89,7 @@ function UserMenu() {
       <span className="mx-1 hidden text-sm text-muted md:inline" data-testid="signed-in-as">
         {user.fullName} · {ROLE_LABEL[user.role]}
       </span>
-      <Button variant="ghost" onClick={onLogout} className="px-2 py-1.5">
+      <Button variant="ghost" onClick={onLogout} className="px-2 py-1.5 max-sm:px-2">
         <LogOut className="size-4" aria-hidden="true" />
         <span className="sr-only sm:not-sr-only">Sign out</span>
       </Button>
@@ -114,7 +124,7 @@ export default function AppLayout() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-line">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
           <Link
             to={user ? homePathFor(user) : '/'}
             className="flex items-center gap-2 font-semibold tracking-tight"

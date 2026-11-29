@@ -2,7 +2,7 @@
 
 Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
 
-**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6) describe the running API. The other sections are the approved plan for later phases.
+**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6), §7.2 (Phase 7) describe the running API. The other sections are the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -35,9 +35,9 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | state-changing request with a non-JSON body |
 | 404 | `NOT_FOUND` | Also returned in place of 403 when merely confirming that something exists would leak information (e.g., a candidate who isn't discoverable) |
 | 409 | `CONFLICT` | unique violation, invalid state transition |
-| 413 | `PAYLOAD_TOO_LARGE` | body > limit: 100 KB, or 5 MB on `/api/admin/challenges` (read only after the administrator check) |
+| 409 | `CHALLENGE_UPDATED` | submitting a version that isn't the current one; `details: {currentVersion}` (§7.2) |
+| 413 | `PAYLOAD_TOO_LARGE` | body > limit: 100 KB; 5 MB on `/api/admin/challenges`; 400 KB on `POST /api/submissions` (the larger ones are read only after authorization) |
 | 429 | `RATE_LIMITED` | includes a `Retry-After` header |
-| 503 | `EXECUTION_UNAVAILABLE` | `EXECUTION_ENABLED=false` |
 | 500 | `INTERNAL` | no internals in the message |
 
 ### Pagination
@@ -210,19 +210,58 @@ Published challenges only. Read-only. Unverified accounts may read. Limit: 120 r
 
 `examples` are the version's public test cases, in test order. Nothing else about test cases is returned: no hidden data, ids or counts; no reference solution, change note, draft or earlier version. `publishedAt` is the first publication.
 
-Solved/attempted filters (`progress`), `myProgress`, `myAttempts` and `GET /:slug/submissions` arrive with submissions (Phase 7). Whether a student with submissions may still read an archived challenge is decided then.
+Solved/attempted filters (`progress`), `myProgress` and `myAttempts` wait for evaluation (P7-14). A student's attempts at one challenge are `GET /api/submissions?challenge=<slug>`. A student who submitted against a version can still read it after the challenge changed or was archived, through §7.2 (P7-10); this page stays `404`/`410`.
 
-### `/api/submissions`
+### 7.2 `/api/submissions` — students, own submissions only (implemented in Phase 7)
 
-| Method | Path | Auth | Body / Query | Response |
-|---|---|---|---|---|
-| POST | `/` | student, verified | `{challengeId, language: "cpp17", sourceCode}` | `202 {id, state: "QUEUED", attempt: 1}`. The submission pins the current published version (P6-11). Rate limited at 5/min and 100/day (S6). `409` if the challenge isn't PUBLISHED. `503` if execution is disabled |
-| GET | `/` | student | `challengeId?, verdict?, cursor, limit` | `[{id, challenge:{slug,title,difficulty}, language, createdAt, state, verdict, testsPassed, testsTotal, score, maxCpuTimeMs, maxMemoryKb}]` |
-| GET | `/:id` | student (owner) | — | as above + `sourceCode` + `evaluation: {verdict, testsPassed, testsTotal, score, compileOutput, publicTests: [...], hidden: {passed, total}, firstFailure: {visibility, verdict}}` |
-| GET | `/:id/status` | student (owner) | — | `{state, verdict?, attempt}`: lightweight, for polling |
-| POST | `/:id/retry` | student (owner), verified | — | `202`; allowed only when `state=INTERNAL_ERROR`; counts toward the rate limit |
+**Nothing is compiled, run or graded.** A `202` means the submission is stored. `verdict` is always `null`, and with no evaluator installed submissions stay `QUEUED`.
 
-Another student's submission returns `404`.
+Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-store`. A submission of another student answers exactly like one that doesn't exist: `404`. Employers and administrators have no access to submissions.
+
+| # | Method & path | Also needs | Input | Success | Errors (besides `400`/`401`/`403`/`429`) |
+|---|---|---|---|---|---|
+| SU1 | `POST /` | *verified* | `{challenge, version, language, sourceCode, requestId}` | `202` summary | `404` no such published challenge · `410 GONE` archived · `409 CHALLENGE_UPDATED` · `409 CONFLICT` request id reused differently · `413` · `503` limits unavailable |
+| SU2 | `GET /` | — | `challenge` (slug), `cursor`, `limit` (1–50, default 20). Unknown or repeated parameters → `400` | `200 [summary]`, newest first; `meta: {nextCursor, limit}` | — |
+| SU3 | `GET /:id` | — | — | `200` summary + `sourceCode`, `sourceBytes` | `404` |
+| SU4 | `GET /:id/status` | — | — | `200 {id, state, verdict, attempt, retryId, canRetry, stateChangedAt}` | `404` |
+| SU5 | `GET /:id/challenge` | — | — | `200` the challenge page (§7.1) **of the version submitted against**, plus `status` (`PUBLISHED`\|`ARCHIVED`) and `isCurrent` | `404` |
+| SU6 | `POST /:id/retry` | *verified* | `{}` or no body | `202` summary of the **new** submission, or of the existing retry | `404` · `409 CONFLICT` unless `INTERNAL_ERROR` · `503` |
+
+**Input (SU1), strict:**
+
+| Field | Rule |
+|---|---|
+| `challenge` | challenge slug. No internal ids are accepted |
+| `version` | the version number the student read (integer ≥ 1) |
+| `language` | `cpp17`, and accepted by that version |
+| `sourceCode` | text, not blank, ≤ **65,536 bytes of UTF-8**, well-formed Unicode, no control characters except tab, LF and CR. Stored exactly as sent |
+| `requestId` | UUID (any case). Repeat it only to resend the same request |
+
+```json
+// POST /api/submissions
+{ "challenge": "sum-two", "version": 2, "language": "cpp17",
+  "sourceCode": "int main() {}\n", "requestId": "0b9e6a52-5a1e-4a8e-9c3e-2f3c1c0a9d11" }
+```
+```json
+// 202, and one row of the history
+{ "data": { "id": "665f…", "state": "QUEUED", "verdict": null,
+  "attempt": 1, "retryOf": null, "retryId": null, "canRetry": false,
+  "challenge": { "slug": "sum-two", "title": "Sum Two Numbers", "status": "PUBLISHED" },
+  "version": 2, "language": "cpp17",
+  "createdAt": "2026-11-29T10:00:00.000Z", "stateChangedAt": "2026-11-29T10:00:00.000Z" } }
+```
+```json
+// 409
+{ "error": { "code": "CHALLENGE_UPDATED", "message": "This challenge has been updated. Read the new version before submitting.",
+  "details": { "currentVersion": 3 }, "requestId": "…" } }
+```
+
+- `challenge.title` is the title of the pinned version.
+- `state`: `QUEUED`, `PROCESSING` or `INTERNAL_ERROR` (submission-lifecycle §1).
+- Never returned: internal challenge, version or skill ids; claims, leases, delivery data or failure reason; anything about hidden tests. Source code appears in SU3 only.
+- `410` and `409 CHALLENGE_UPDATED` are decided by the transaction's snapshot: a submission that overlaps an archive or a publish can still answer `202`, pinned to the version it named (submission-lifecycle §2).
+- A request repeated with the same `requestId` and content answers `202` with the same submission, even if the challenge has changed since. Nothing is stored or delivered twice.
+- **Limits:** SU1 and SU6 share **5 per minute and 100 per 24 hours** per student, counting refused and repeated requests; if Redis is down they answer `503`. Reads: 240 per minute per student, allowed if Redis is down.
 
 ## 8. Evidence (student) — `/api/evidence/me`
 

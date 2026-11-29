@@ -7,8 +7,11 @@ import {
   Skill,
   StudentProfile,
   StudentSkill,
+  Submission,
   User,
 } from '@proofwork/shared/models';
+import { claimSubmission } from '@proofwork/shared/submissions';
+import { createSubmission } from '../../test/submissions.js';
 import { hashPassword } from '../../lib/passwords.js';
 import {
   STRONG_PASSWORD,
@@ -106,6 +109,22 @@ describe('account deletion (D-*)', () => {
 
     const keeper = await signUp(ctx, { email: 'd4-keeper@example.com' });
     await keeper.post('/api/students/me/skills', { skillId: String(cpp._id) });
+    // Phase 7 data: a queued submission and one a worker is holding.
+    const ids = await User.find({ email: /^d4-/ }, { email: 1 }).lean();
+    const idOf = (name) => ids.find((u) => u.email === `d4-${name}@example.com`)._id;
+    const queued = await createSubmission({
+      studentId: idOf('victim'),
+      sourceCode: 'int main() { /* VICTIM_QUEUED_SOURCE */ }',
+    });
+    const held = await createSubmission({
+      studentId: idOf('victim'),
+      sourceCode: 'int main() { /* VICTIM_HELD_SOURCE */ }',
+    });
+    const claim = await claimSubmission(held._id, { workerId: 'w', now: new Date() });
+    await createSubmission({
+      studentId: idOf('keeper'),
+      sourceCode: 'int main() { /* KEEPER_SOURCE */ }',
+    });
 
     const victimUser = await User.findOne({ email: 'd4-victim@example.com' }).lean();
     const victimId = String(victimUser._id);
@@ -139,9 +158,18 @@ describe('account deletion (D-*)', () => {
       'Victim headline',
       'Victim University',
       ...victimClaimIds,
+      String(queued._id),
+      String(held._id),
+      queued.sourceHash,
+      queued.requestId,
+      claim.token,
+      'VICTIM_QUEUED_SOURCE',
+      'VICTIM_HELD_SOURCE',
     ]) {
       expect(dump).not.toContain(needle);
     }
+    expect(dump).toContain('KEEPER_SOURCE');
+    expect(await Submission.countDocuments()).toBe(1);
     // The public link is dead.
     const anon = await createClient(ctx.app).init();
     expect(
@@ -175,6 +203,7 @@ describe('account deletion (D-*)', () => {
       'refreshTokens',
       'sessions',
       'authTokens',
+      'submissions',
       'studentSkills',
       'studentProfiles',
       'organizationMembership', // Phase 5 data: organizationDeletion.test.js
@@ -229,6 +258,8 @@ describe('account deletion (D-*)', () => {
     const token = (await client.post('/api/students/me/public-link')).body.data.urlPath.split(
       '#',
     )[1];
+    const me = await User.findOne({ email: 'd5b@example.com' }).lean();
+    await createSubmission({ studentId: me._id });
 
     expect((await del(client)).status).toBe(500);
 
@@ -238,6 +269,7 @@ describe('account deletion (D-*)', () => {
     expect(profile).toMatchObject({ headline: 'Still here', claimedSkillsCount: 1 });
     expect(profile.publicLink).toBeTruthy();
     expect(await StudentSkill.countDocuments({ studentId: user._id })).toBe(1);
+    expect(await Submission.countDocuments({ studentId: user._id })).toBe(1);
     // Sessions were still revoked first (committed before the transaction).
     expect((await client.get('/api/auth/me')).status).toBe(401);
     // The account still exists, so its public link still resolves.

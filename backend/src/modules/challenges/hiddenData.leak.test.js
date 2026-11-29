@@ -30,6 +30,7 @@ import {
   url,
 } from '../../test/challenges.js';
 import { makeOrg } from '../../test/organizations.js';
+import { SUBMISSIONS, createSubmission, submitBody } from '../../test/submissions.js';
 
 /**
  * THE LEAK TEST (testing-strategy, scenario 14). Everything a non-admin must never
@@ -37,6 +38,9 @@ import { makeOrg } from '../../test/organizations.js';
  * and no response or log line may contain a marker or the id of a hidden record.
  *
  * LATER PHASES: add each new student or employer endpoint to `requestsFor`.
+ *
+ * One exception, by design (P7-10): whoever submitted against a version may still read
+ * its PUBLIC content after it was replaced or archived, through their own submission.
  */
 const NEVER = {
   hidden: 'zqHIDDENzq', // hidden test inputs and outputs
@@ -46,6 +50,9 @@ const NEVER = {
   old: 'zqOLDzq', // content of a version that has been replaced
 };
 const VISIBLE = 'zqVISIBLEzq'; // the current published content: the positive control
+const SOURCE = 'zqSOURCEzq'; // a student's code: theirs alone, and never logged
+/** What only the owner of the submissions may see, and only under their own. */
+const PINNED = [NEVER.old, NEVER.archived];
 
 const logLines = [];
 const logger = createLogger({
@@ -182,8 +189,35 @@ beforeAll(async () => {
   const { owner } = await makeOrg(ctx);
   people.member = owner.client;
   expect(await OrganizationMember.countDocuments()).toBe(1);
+
+  ids.submissions = {
+    old: await submissionFor('live', 1),
+    current: await submissionFor('live', 2),
+    archived: await submissionFor('withdrawn', 1),
+  };
 }, 120_000);
 afterAll(disconnectTestDb);
+
+/** The student's submission against one published version. */
+async function submissionFor(slug, number) {
+  const challenge = await Challenge.findOne({ slug }).lean();
+  const version = await ChallengeVersion.findOne({ challengeId: challenge._id, number }).lean();
+  const student = await User.findOne({ email: 'student@example.com' }).lean();
+  const created = await createSubmission({
+    studentId: student._id,
+    challengeId: challenge._id,
+    challengeSlug: slug,
+    sourceCode: `// ${SOURCE} ${slug} ${number}`,
+    challengeSnapshot: {
+      challengeVersionId: version._id,
+      versionNumber: number,
+      difficulty: version.difficulty,
+      skillIds: version.skillIds,
+      limits: version.limits,
+    },
+  });
+  return String(created._id);
+}
 
 async function publicIdsOfCurrentVersions() {
   const published = await Challenge.find({ status: 'PUBLISHED' }).distinct('currentVersionId');
@@ -237,6 +271,25 @@ function requestsFor(client, testId) {
     () => client.post(`${challenge}/publish`, revision),
     () => client.post(`${challenge}/archive`, revision),
     () => client.del(challenge, revision),
+    // Submissions: the lists, someone's records by id, and refused attempts to submit.
+    ...['', '?challenge=live', '?challenge=withdrawn', '?challenge=unpublished'].map((query) =>
+      get(`${SUBMISSIONS}${query}`),
+    ),
+    ...Object.values(ids.submissions).flatMap((id) => [
+      get(`${SUBMISSIONS}/${id}`),
+      get(`${SUBMISSIONS}/${id}/status`),
+      get(`${SUBMISSIONS}/${id}/challenge`),
+      () => client.post(`${SUBMISSIONS}/${id}/retry`),
+    ]),
+    ...[
+      { challenge: 'live', version: 1 },
+      { challenge: 'live', version: 3 },
+      { challenge: 'unpublished' },
+      { challenge: 'withdrawn' },
+    ].map(
+      (over) => () =>
+        client.post(SUBMISSIONS, submitBody({ ...over, sourceCode: `// ${SOURCE} refused` })),
+    ),
     // Everything else a signed-in person can read.
     ...[
       '/api/auth/me',
@@ -277,7 +330,17 @@ describe('hidden challenge data', () => {
         const text = `${res.text}${JSON.stringify(res.headers)}`;
         const where = `${name} ${res.req.method} ${res.req.path} → ${res.status}`;
         expect(res.status, where).toBeLessThan(500);
-        expect(found(text), where).toEqual([]);
+        const own = name === 'student' && res.req.path.startsWith(SUBMISSIONS);
+        const allowed = own ? PINNED : [];
+        expect(
+          found(text).filter((marker) => !allowed.includes(marker)),
+          where,
+        ).toEqual([]);
+        // Source code appears in exactly one place: its owner's detail view.
+        const detail = new RegExp(`^${SUBMISSIONS}/[a-f0-9]{24}$`);
+        expect(text.includes(SOURCE), where).toBe(
+          name === 'student' && res.req.method === 'GET' && detail.test(res.req.path),
+        );
         for (const id of [...ids.forbidden, ...ids.versions]) {
           // An id the caller put in the address may be echoed by nothing.
           expect(res.text.includes(id), `${where} has record ${id}`).toBe(false);
@@ -304,5 +367,26 @@ describe('hidden challenge data', () => {
     expect(logs).toContain('/api/admin/challenges'); // the requests were logged
     expect(found(logs)).toEqual([]);
     expect(logs).not.toContain(VISIBLE); // no response or request body at all
+    expect(logs).not.toContain(SOURCE);
+  });
+
+  it('gives the owner of a submission that version’s public content, and nothing more', async () => {
+    for (const [which, marker] of [
+      ['old', NEVER.old],
+      ['current', VISIBLE],
+      ['archived', NEVER.archived],
+    ]) {
+      const res = await people.student.get(`${SUBMISSIONS}/${ids.submissions[which]}/challenge`);
+      expect(res.status, which).toBe(200);
+      expect(res.text).toContain(`Statement ${marker}`);
+      expect(res.text).toContain(`public out ${marker}`);
+      for (const never of [NEVER.hidden, NEVER.secret, NEVER.draft]) {
+        expect(res.text, which).not.toContain(never);
+      }
+      for (const id of [...ids.forbidden, ...ids.versions]) {
+        expect(res.text.includes(id), which).toBe(false);
+      }
+      expect(res.text).not.toMatch(/referenceSolution|testCaseId|inputHash|testCount|hiddenCount/);
+    }
   });
 });

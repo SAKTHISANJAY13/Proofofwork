@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sessionEvents } from '../../services/http.js';
+import { draftStore } from '../submissions/draftStore.js';
 import { authApi } from './api.js';
 import { AuthContext } from './authContext.js';
 
 const CHANNEL = 'proofwork-auth';
+/** Sent when someone deliberately left, so other tabs discard what they hold too. */
+const SIGNED_OUT = 'signed-out';
 
 /**
  * The single owner of authentication state. Pages call these actions; none of them
@@ -26,6 +29,8 @@ export function AuthProvider({ children }) {
 
   const setUser = useCallback((user) => {
     userRef.current = user;
+    // Unsubmitted code outlives an expired session, but never passes to someone else.
+    if (user) draftStore.retainOnly(user.id);
     setState({ status: user ? 'authenticated' : 'anonymous', user, bootError: null });
   }, []);
 
@@ -49,7 +54,10 @@ export function AuthProvider({ children }) {
     }
   }, [setUser]);
 
-  const broadcast = useCallback(() => channelRef.current?.postMessage('changed'), []);
+  const broadcast = useCallback(
+    (message = 'changed') => channelRef.current?.postMessage(message),
+    [],
+  );
 
   useEffect(() => {
     loadUser();
@@ -62,7 +70,10 @@ export function AuthProvider({ children }) {
 
     if (typeof BroadcastChannel !== 'undefined') {
       channelRef.current = new BroadcastChannel(CHANNEL);
-      channelRef.current.onmessage = () => loadUser();
+      channelRef.current.onmessage = ({ data }) => {
+        if (data === SIGNED_OUT) draftStore.clear();
+        loadUser();
+      };
     }
     return () => {
       sessionEvents.removeEventListener('expired', onExpired);
@@ -85,9 +96,10 @@ export function AuthProvider({ children }) {
           await authApi.logout();
         } finally {
           // Even if the request failed, this tab treats the user as signed out.
+          draftStore.clear();
           setUser(null);
           setNotice('signed-out');
-          broadcast();
+          broadcast(SIGNED_OUT);
         }
       },
       async changePassword(body) {
@@ -98,9 +110,10 @@ export function AuthProvider({ children }) {
       },
       async deleteAccount(password) {
         await authApi.deleteAccount(password);
+        draftStore.clear();
         setUser(null);
         setNotice('deleted');
-        broadcast();
+        broadcast(SIGNED_OUT);
       },
       refreshUser: loadUser,
       clearNotice: () => setNotice(null),

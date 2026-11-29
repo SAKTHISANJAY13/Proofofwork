@@ -295,7 +295,7 @@ test('students browse, search, filter and read published challenges', async ({ b
   await expect(student.locator('main strong').filter({ hasText: 'sum' })).toBeVisible();
   await expect(student.getByText('1500 ms per test')).toBeVisible();
   await expect(student.getByText('256 MB')).toBeVisible();
-  await expect(student.getByText('C++17')).toBeVisible();
+  await expect(student.getByRole('definition').filter({ hasText: 'C++17' })).toBeVisible();
   await expect(student.getByRole('region', { name: 'Constraints' })).toContainText(
     'Both are small',
   );

@@ -3,6 +3,7 @@ import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createShutdown } from './lifecycle.js';
 import { createQueueConsumers } from './queues/index.js';
+import { createSubmissionRecovery } from './submissions/index.js';
 
 let env;
 try {
@@ -20,10 +21,17 @@ const logger = createLogger({
 
 const usesDb = env.WORKER_ROLES.includes('jobs');
 const consumers = createQueueConsumers({ roles: env.WORKER_ROLES, env, logger });
+const recovery = env.WORKER_ROLES.includes('jobs')
+  ? createSubmissionRecovery({ env, logger })
+  : null;
 
 const shutdown = createShutdown({
   logger,
-  tasks: [() => consumers.stop(), () => (usesDb ? mongoose.disconnect() : undefined)],
+  tasks: [
+    () => recovery?.stop(),
+    () => consumers.stop(),
+    () => (usesDb ? mongoose.disconnect() : undefined),
+  ],
 });
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
@@ -40,4 +48,5 @@ if (usesDb) {
   logger.info('MongoDB connected');
 }
 await consumers.start();
+recovery?.start();
 logger.info('Worker started');

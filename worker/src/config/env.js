@@ -38,6 +38,9 @@ const envSchema = z
     APP_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
     EMAIL_TRANSPORT: z.enum(['console']).default('console'),
     EMAIL_FROM: z.string().min(3).default('ProofWork <no-reply@proofwork.local>'),
+
+    // jobs role: how often to recover submissions (expired leases, undelivered jobs)
+    SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
   })
   .superRefine((env, ctx) => {
     if (env.WORKER_ROLES.includes('jobs')) {

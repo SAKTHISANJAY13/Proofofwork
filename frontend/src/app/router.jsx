@@ -10,6 +10,11 @@ import {
   ChallengeListPage,
   ChallengePage,
 } from './challengePages.jsx';
+import {
+  PinnedChallengePage,
+  SubmissionDetailPage,
+  SubmissionListPage,
+} from './submissionPages.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
 import ReviewDetailPage from '../features/admin/pages/ReviewDetailPage.jsx';
@@ -82,6 +87,9 @@ export const routes = [
             children: [
               { path: 'student', element: <StudentHomePage /> },
               { path: 'student/profile', element: <StudentProfilePage /> },
+              { path: 'submissions', element: <SubmissionListPage /> },
+              { path: 'submissions/:id', element: <SubmissionDetailPage /> },
+              { path: 'submissions/:id/challenge', element: <PinnedChallengePage /> },
             ],
           },
           {

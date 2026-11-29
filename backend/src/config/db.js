@@ -34,10 +34,48 @@ export async function pingDb(timeoutMs = 1000) {
 }
 
 /**
+ * Build missing indexes (`create`), or only report them. This can't be left to
+ * Mongoose's automatic attempt: models are compiled before the connection opens and
+ * queries aren't buffered, so that attempt always fails.
+ *
+ * Nothing is ever dropped or changed. An index that exists with different options is
+ * reported; `npm run db:indexes` is the deliberate way to replace it.
+ */
+export async function prepareIndexes(logger, { create }) {
+  for (const model of Object.values(mongoose.models)) {
+    // Marks the automatic attempt's failure as handled, so that errors from here on
+    // are only returned, not also thrown as events.
+    await model.init().catch(() => {});
+    try {
+      if (create) {
+        await model.createIndexes();
+      } else {
+        const { toCreate } = await model.diffIndexes();
+        if (toCreate.length) {
+          logger.warn(
+            { model: model.modelName, missing: toCreate },
+            'Database indexes are missing; run npm run db:indexes',
+          );
+        }
+      }
+    } catch (err) {
+      // Not err.message: a duplicate-key message quotes stored values.
+      logger.error(
+        { model: model.modelName, code: err.codeName ?? err.name },
+        'Database indexes could not be prepared; run npm run db:indexes',
+      );
+    }
+  }
+}
+
+/**
  * Connect to MongoDB. If the server is unreachable the API keeps running and retries
  * with exponential backoff (readiness reports 503 meanwhile). A malformed URI is a
  * configuration error and is rethrown so startup fails.
  * Once connected, the MongoDB driver handles reconnection by itself.
+ *
+ * After connecting, missing indexes are built when `autoIndex` is set (development),
+ * and only reported otherwise (production runs `npm run db:indexes` per deploy).
  */
 export async function connectDb(uri, logger, { autoIndex = true } = {}) {
   const conn = mongoose.connection;
@@ -49,7 +87,7 @@ export async function connectDb(uri, logger, { autoIndex = true } = {}) {
   let attempt = 0;
   const tryConnect = async () => {
     try {
-      await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, autoIndex });
+      await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, autoIndex: false });
     } catch (err) {
       if (FATAL_ERRORS.has(err.name)) throw err;
       if (stopped) return;
@@ -60,7 +98,9 @@ export async function connectDb(uri, logger, { autoIndex = true } = {}) {
         'MongoDB unreachable; retrying in background',
       );
       retryTimer = setTimeout(() => void tryConnect().catch(() => {}), delay);
+      return;
     }
+    await prepareIndexes(logger, { create: autoIndex });
   };
 
   await tryConnect();

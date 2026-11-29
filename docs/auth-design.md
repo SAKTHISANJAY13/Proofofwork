@@ -204,6 +204,11 @@ Steps 2 and 3 cost two indexed lookups per request. In return, logout, password 
 - **Redis never holds an email address or a plaintext token.** The shared zod schema rejects any other field.
 - Jobs are removed from Redis once finished.
 
+**When Redis fails under the API.**
+- A job that can't be queued fails its request (a best-effort notice is only logged, and a failed invitation is revoked). The API never retries or replays it, so Redis failing adds no second copy of an email.
+- The email queue is set up when the API starts. If Redis drops during that step, the queue replaces itself (submission-lifecycle §3): no restart is needed.
+- While a queue is still being set up and Redis is away, a send waits, and is queued once when Redis returns. Once set up, a send fails at once.
+
 **What the jobs worker does with a job** (repeated on every attempt).
 1. Validates the payload.
 2. Finds the recipient: the user by `userId`, or the address on the invitation. A deleted account, or an invitation that is no longer pending and unexpired, drops the job.
@@ -256,7 +261,7 @@ The `console` email transport prints links, including invitation links, to the w
 4. **One transaction** runs the ordered steps in `ACCOUNT_DELETION_STEPS` and writes an audit entry `{action: ACCOUNT_DELETED, role, at}` with **no user id or email**. The last step removes the account only if it is still there with the verified password (§7.1, §7.2). If any step fails, nothing is deleted.
 5. **Response:** `204`. Session cookies are cleared and an anonymous CSRF token is issued.
 
-**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Implemented steps: `refreshTokens`, `sessions`, `authTokens`, `studentSkills`, `studentProfiles` (including the public-link hash), `organizationMembership`, `organizationReferences`, `auditReferences` and the `users` record (database-design §4).
+**Deletion is a hard delete; nothing is merely marked as deleted (R5).** Pseudonymized records count as personal data. Implemented steps: `refreshTokens`, `sessions`, `authTokens`, `submissions` (source code included), `studentSkills`, `studentProfiles` (including the public-link hash), `organizationMembership`, `organizationReferences`, `auditReferences` and the `users` record (database-design §4).
 
 **Extension rule for later phases.** Every module that stores personal data must:
 - add its own step to `ACCOUNT_DELETION_STEPS`, and
@@ -297,14 +302,14 @@ Covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
 - Self-registration offers only STUDENT or EMPLOYER. ADMIN comes only from the CLI (S7).
 
 **Layer 2: state gates (route level).**
-- `requireVerified`: `emailVerifiedAt != null`, otherwise `403 EMAIL_NOT_VERIFIED`. Built in Phase 3. Applied to organization creation, invitation create and accept (Phase 5); later phases apply it to `POST /submissions`, `POST /submissions/:id/retry` and all `/candidates`.
+- `requireVerified`: `emailVerifiedAt != null`, otherwise `403 EMAIL_NOT_VERIFIED`. Built in Phase 3. Applied to organization creation, invitation create and accept (Phase 5); and to submitting and retrying (Phase 7); Phase 11 applies it to all `/candidates`.
 - `requireActiveOrg` (built in Phase 5): loads the caller's own membership and organization and requires `status === ACTIVE`, otherwise `403 ORG_NOT_ACTIVE`. It will be applied to `/candidates` and to shortlists and notes (Phases 11 and 12).
 
 **Layer 3: resource policies** (service level, `lib/policies.js`, added by the phases that need them). Organization routes check membership in middleware (`requireOrgMember`) before reading the body, and again inside the transaction that writes:
 
 | Policy | Rule |
 |---|---|
-| `assertOwnsSubmission(user, sub)` | `sub.studentId == user.id`, otherwise **404** |
+| Submission ownership (Phase 7) | every query filters by `studentId` = the session's user, otherwise **404** |
 | `assertOrgMember(userId, orgId, {roles, session})` | membership exists for that organization, otherwise **404**; lacking the role, `403` |
 | `assertCandidateVisible(studentId)` | profile `discoverable`, user ACTIVE (a live check, not the search index), otherwise **404** |
 | `assertNotLastOwner(orgId, session)` | after a demotion, removal or departure, an owner must remain, otherwise `409 LAST_OWNER` |
@@ -340,6 +345,13 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 - **Hidden data.** Hidden test cases, reference solutions, drafts and earlier versions never leave the admin routes. Non-admin responses are allow-lists, and test data reaches them through one function that filters for public cases twice (database-design §2.11). `hiddenData.leak.test.js` plants markers and calls every endpoint as every kind of caller, checking responses and logs.
 - **Audit.** Challenge events record who did what by id, never challenge text or test data (database-design §2.19).
 
+### Submission access (Phase 7)
+
+- **`/api/submissions`**: `authenticate` → `requireRole('STUDENT')` on the whole router; submitting and retrying also need `requireVerified`. Responses are `no-store`. The 400 KB body parser of `POST /` runs only after those checks and the rate limits.
+- **Own records only.** No route takes a student id; another student's id answers like a missing one.
+- **Source code** is returned only to its owner, in the detail view. Employers, administrators, public profiles and organization APIs have no path to it. It is never logged, put in Redis or quoted in an error.
+- **Pinned versions.** Owning a submission allows reading that version's public content after it is replaced or archived; hidden tests, reference solutions and drafts stay with administrators.
+
 ### Permission matrix (summary)
 
 | Capability | Student | Employer (org PENDING) | Recruiter (ACTIVE) | Owner (ACTIVE) | Admin |
@@ -356,7 +368,7 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Read published challenges | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Write, publish and archive challenges; read hidden tests and reference solutions | — | — | — | — | ✓ |
 | Regrade (Phase 13) | — | — | — | — | ✓ |
-| View any source code | own only | ✗ | ✗ | ✗ | ✓ audited |
+| View any source code | own only | ✗ | ✗ | ✗ | not built (Phase 13, audited) |
 
 ## 9. Rate limiting (Redis-backed `express-rate-limit`)
 
@@ -374,7 +386,8 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | `POST /auth/change-password`, `DELETE /users/me` | 5 / 15 min | user | reject (503) | implemented |
 | Emails delivered | 5 / hour | recipient address, hashed (worker) | job fails and retries | implemented |
 | `GET /public/profile` | 60 / min | IP | **allow** (read-only; the token protects it) | implemented |
-| `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | Phase 7 |
+| `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | implemented |
+| `GET /submissions*` | 240 / min | user | **allow** (own data; status polling) | implemented |
 | `GET /challenges*` | 120 / min | user | **allow** (read-only) | implemented |
 | `GET /candidates*` | 120 / min | user | allow | Phase 11 |
 | `POST /organizations` + resubmit | 5 / hour | user | reject (503) | implemented |

@@ -10,11 +10,12 @@ import { toChallengeListItem, toChallengePage } from './studentSerializers.js';
 const CURSOR_SCOPE = 'challenges';
 
 /** The version fields a challenge page is built from. The reference solution isn't one. */
-const PAGE_FIELDS =
+export const PAGE_FIELDS =
   'number title statement inputFormat outputFormat constraints difficulty skillIds ' +
   'limits languages tests.testCaseId tests.visibility';
 
-const gone = () => new AppError('GONE', 410, 'This challenge has been archived.');
+export const challengeArchived = () =>
+  new AppError('GONE', 410, 'This challenge has been archived.');
 
 /** What students (and everyone else signed in) can read: published challenges only. */
 export function createStudentChallengeQueries({ env }) {
@@ -59,7 +60,7 @@ export function createStudentChallengeQueries({ env }) {
         .select('slug status currentVersionId publishedAt')
         .lean();
       if (!challenge || challenge.status === CHALLENGE_STATUS.DRAFT) throw challengeNotFound();
-      if (challenge.status === CHALLENGE_STATUS.ARCHIVED) throw gone();
+      if (challenge.status === CHALLENGE_STATUS.ARCHIVED) throw challengeArchived();
       const version = await ChallengeVersion.findOne({
         _id: challenge.currentVersionId,
         state: VERSION_STATE.PUBLISHED,

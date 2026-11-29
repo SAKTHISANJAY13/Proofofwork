@@ -4,13 +4,14 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 
 ## Status
 
-| Phase                                                                          | State                                                                                   |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                                                 |
-| 5 Organizations                                                                | ✅ done                                                                                 |
-| 6 Challenge management                                                         | ✅ done                                                                                 |
-| **7 Submissions and queue**                                                    | next; needs an approved plan                                                            |
-| 8–14                                                                           | not started (docs/roadmap.md). Open decisions: R2 (before Phase 9), R3 (before Phase 8) |
+| Phase                                                                          | State                                                             |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                           |
+| 5 Organizations                                                                | ✅ done                                                           |
+| 6 Challenge management                                                         | ✅ done                                                           |
+| 7 Submissions and queue                                                        | ✅ done                                                           |
+| **8 Code execution**                                                           | next; needs an approved plan (R3 first)                           |
+| 9–14                                                                           | not started (docs/roadmap.md). Open decision: R2 (before Phase 9) |
 
 ## How we work
 
@@ -34,9 +35,10 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 | `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                              |
 | `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                       |
 | `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader |
+| `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`           |
 | `health`        | —                                                       |                                                                                 |
 
-A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/crypto`, `/text`).
+A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/crypto`, `/text`).
 
 ## Hard rules (from the spec and docs)
 
@@ -91,6 +93,15 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Challenge collections hold no user ids. Audit entries carry ids and numbers, never challenge text or test data.
 - Real content lives in git-ignored `content/`; never commit it. Only demo content (`scripts/seed/challenges-demo/`) is in git. The loader never deletes and never replaces work done in the app.
 
+## Submissions (docs/submission-lifecycle.md)
+
+- **Nothing compiles, runs or grades code before Phase 8.** The worker passes no evaluation handler; `noExecution.test.js` enforces the boundary and changes only with Phase 8's approved plan. Scripted handlers stay in `worker/src/test/`.
+- What was sent never changes. Processing fields change only through the conditional updates in `@proofwork/shared/submissions`; never reset `claims`, never upsert, never write a verdict outside a lease-fenced transaction.
+- MongoDB is the truth, Redis a wake-up. Job payload is `{submissionId}` only; deliver with `ensureEvaluationJob` / `deliverEvaluationJob`, Every BullMQ producer `Queue`, the email one included, comes from `createRecoveringQueue` (one whose set-up failed stays broken).
+- Source code goes to its owner's detail view and nowhere else: not logs, Redis, errors, history, or any other role. Sanitize database errors around writes.
+- Submitting pins the version the student named and guards the account, not the challenge. An overlapping archive doesn't invalidate it, by decision (P7-7, pinned in `submissions.races.test.js`): add no challenge write guard.
+- Unsubmitted code lives in `draftStore.js` (memory only). The state badge is `SubmissionStateBadge`.
+
 ## Transaction and data invariants
 
 - Multi-document writes use `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
@@ -130,7 +141,7 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ```bash
 npm run setup:env                              # create .env files with generated secrets (never overwrites)
 npm run infra:up | infra:down | infra:status   # local MongoDB + Redis (Colima must be running)
-npm run db:indexes                             # sync indexes (required: the API doesn't build them)
+npm run db:indexes                             # sync indexes (required in production; development also adds missing ones)
 npm run seed:skills                            # load/update the skill taxonomy
 npm run seed:challenges -- --dir <folder>      # load challenge files; real content is in git-ignored content/
 npm run db:reconcile-claims                    # repair claim counters (API stopped)

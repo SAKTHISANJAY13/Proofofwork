@@ -12,7 +12,7 @@ import { objectIdString, optionalText, singleLine } from '../../lib/schemas.js';
 
 const bytes = (text) => Buffer.byteLength(text, 'utf8');
 const difficulty = z.enum(Object.values(DIFFICULTY));
-const slug = z
+export const slug = z
   .string()
   .max(LIMITS.SLUG_MAX)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, digits and single hyphens.');

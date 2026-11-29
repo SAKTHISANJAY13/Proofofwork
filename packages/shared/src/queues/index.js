@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Queue names. One definition so producer (API) and consumer (worker) can't drift. */
-export const QUEUES = Object.freeze({ EMAIL: 'email' });
+export const QUEUES = Object.freeze({ EMAIL: 'email', EVALUATION: 'evaluation' });
 
 export const EMAIL_TEMPLATES = Object.freeze({
   VERIFY_EMAIL: 'VERIFY_EMAIL',
@@ -52,3 +52,102 @@ export const EMAIL_JOB_OPTIONS = Object.freeze({
   removeOnComplete: true,
   removeOnFail: true,
 });
+
+export const EVALUATION_JOB_NAME = 'evaluate';
+
+/**
+ * Evaluation job payload: only which submission to look at. Source code, test data,
+ * names and secrets never go into Redis; the worker reads MongoDB, which is the
+ * source of truth (P7-3).
+ */
+export const evaluationJobSchema = z.strictObject({ submissionId: objectId });
+
+/**
+ * One job per submission. BullMQ rejects ":" in custom ids, and ignores `add` for an
+ * id it already holds, so finished jobs are never kept. BullMQ doesn't retry either:
+ * MongoDB counts claims (P7-4).
+ */
+export const evaluationJobId = (submissionId) => `submission-${submissionId}`;
+
+export const EVALUATION_JOB_OPTIONS = Object.freeze({
+  attempts: 1,
+  removeOnComplete: true,
+  removeOnFail: true,
+});
+
+/**
+ * A producer queue that survives a failed set-up.
+ *
+ * BullMQ prepares a Queue once (waits for Redis, then asks its version) and keeps the
+ * outcome for the life of the instance. If the connection drops during that step, every
+ * later call on that instance fails, even after Redis is back. Such an instance is
+ * dropped here, so the next `get()` makes a new one. The connection belongs to the
+ * caller and stays open.
+ *
+ * @param {() => import('bullmq').Queue} create
+ */
+export function createRecoveringQueue(create) {
+  let queue = null;
+
+  function open() {
+    const created = create();
+    // Stays pending while Redis is unreachable; rejects only if set-up failed.
+    created.waitUntilReady().catch(async () => {
+      if (queue === created) queue = null;
+      await created.close().catch(() => {});
+    });
+    return created;
+  }
+
+  return {
+    get: () => (queue ??= open()),
+    async close() {
+      const current = queue;
+      queue = null;
+      await current?.close();
+    },
+  };
+}
+
+/** Job states in which BullMQ would ignore `add` although nothing will run the job. */
+const DEAD_JOB_STATES = new Set(['completed', 'failed', 'unknown']);
+
+/**
+ * Make sure the queue holds one live job for a submission; used by the API after
+ * storing it and by the worker's sweeper. Safe to repeat and to run concurrently: a
+ * second `add` of an id that exists does nothing. A job that exists but will never
+ * run again is removed first, or it would block redelivery for good.
+ *
+ * Throws if Redis can't be reached. Nothing here counts as a claim or a failure of
+ * the submission (P7-4).
+ *
+ * @param {import('bullmq').Queue} queue
+ * @returns {Promise<'added' | 'present'>}
+ */
+export async function ensureEvaluationJob(queue, submissionId) {
+  const data = evaluationJobSchema.parse({ submissionId });
+  const jobId = evaluationJobId(submissionId);
+  const existing = await queue.getJob(jobId);
+  if (existing) {
+    if (!DEAD_JOB_STATES.has(await existing.getState())) return 'present';
+    await existing.remove();
+  }
+  await queue.add(EVALUATION_JOB_NAME, data, { ...EVALUATION_JOB_OPTIONS, jobId });
+  return 'added';
+}
+
+/**
+ * `ensureEvaluationJob` with a ceiling: rejects if the queue doesn't answer in time.
+ * An attempt that outlives it may still succeed, which is harmless.
+ */
+export async function deliverEvaluationJob(queue, submissionId, { timeoutMs }) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The queue did not answer in time')), timeoutMs);
+  });
+  try {
+    return await Promise.race([ensureEvaluationJob(queue, submissionId), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

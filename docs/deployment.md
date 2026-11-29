@@ -26,7 +26,7 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 
 **First admin:** `npm run admin:create -- --email you@example.com` (password prompted, hidden).
 
-**Indexes:** run `npm run db:indexes` at first setup and after every model change, in every environment. The API does not build them itself (database-design §5); uniqueness guarantees depend on them.
+**Indexes:** run `npm run db:indexes` at first setup and after every model change, in every environment. Outside production the API also creates missing indexes when it connects (it never drops or replaces one); in production it only reports them. Uniqueness guarantees depend on them (database-design §5).
 
 **Skills:** `npm run seed:skills` loads the taxonomy from `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes.
 
@@ -67,17 +67,18 @@ The worker talks to Docker through the local socket (`DOCKER_HOST` or the defaul
 Each app validates its own env with zod at startup. Key variables:
 
 ```text
-# implemented (Phase 2–6; Phases 4–6 added none)
+# implemented (Phase 2–7; Phase 7 added SWEEP_INTERVAL_MS)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
           COOKIE_SECURE, TRUST_PROXY
 worker:   NODE_ENV, LOG_LEVEL, WORKER_ROLES, REDIS_URL, MONGODB_URI,
-          JOB_PAYLOAD_KEY, APP_BASE_URL, EMAIL_TRANSPORT=console, EMAIL_FROM
+          JOB_PAYLOAD_KEY, APP_BASE_URL, EMAIL_TRANSPORT=console, EMAIL_FROM,
+          SWEEP_INTERVAL_MS (jobs role; default 15000)
 frontend: VITE_API_BASE_URL (public!), API_PROXY_TARGET (dev server only)
 
 # later phases
 MONGODB_URI_EXECUTION, RESEND_API_KEY (EMAIL_TRANSPORT=resend),
-EXECUTION_ENABLED, EXECUTION_CONCURRENCY, SANDBOX_IMAGE, SANDBOX_RUNTIME=runc|runsc,
+EXECUTION_CONCURRENCY, SANDBOX_IMAGE, SANDBOX_RUNTIME=runc|runsc,
 ACTIVE_RULES_VERSION=v1
 ```
 
@@ -101,7 +102,7 @@ Browser ──────────────► api.<domain>  (API contain
 | MongoDB | Atlas M0 (free, 512 MB) | Atlas M10+ (backups, alerts) |
 | Redis | A free managed tier, **only if** it supports `noeviction` and BullMQ's command volume; otherwise a paid tier | Paid managed Redis |
 | Email | Resend free tier | Resend paid |
-| Execution worker | **None.** `EXECUTION_ENABLED=false` | Dedicated Linux VM with gVisor (see the execution-security.md §7 checklist) |
+| Execution worker | **None** (submissions stay queued) | Dedicated Linux VM with gVisor (see the execution-security.md §7 checklist) |
 | Domain | none needed for a demo on platform subdomains\* | Purchased domain, `app.` + `api.` subdomains |
 
 \*Without a shared parent domain, the frontend and API sit on different sites. `SameSite=Lax` cookies would then not be sent. A demo without a domain therefore has to serve the API **through the frontend host** (a rewrite or proxy of `/api/*` on the static host), which keeps it same-origin. This is decided at Phase 14 (see open-decisions D-later-1).
@@ -121,8 +122,8 @@ Browser ──────────────► api.<domain>  (API contain
    - Load challenge content with the loader from the private content folder (§7); never ship it in an image or repository.
 5. Deploy the jobs worker (`WORKER_ROLES=jobs`). On an upgrade, deploy it **before** the API, so it understands every job the API can queue.
 6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p` and `/invite`), should send `Referrer-Policy: no-referrer`, and must not add third-party scripts: those two pages hold a secret in memory. Nothing in front of the API may record request bodies (they carry passwords and invitation tokens). If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
-7. Smoke test with `EXECUTION_ENABLED=false`.
-8. **Only after the execution checklist passes:** provision the VM, install Docker and gVisor, pull the pinned image, start the execution worker, then turn on `EXECUTION_ENABLED=true`.
+7. Smoke test without an execution worker: a submission is stored and stays queued.
+8. **Only after the execution checklist passes:** provision the VM, install Docker and gVisor, pull the pinned image, start the execution worker, (Phase 8 installs the evaluator).
 
 ## 5. Logging and monitoring
 
@@ -162,4 +163,28 @@ Atlas M0 (the free tier) has no backups, so the ledger is only needed once a pai
 | `skipped  … Someone is drafting a new version in the app.` (with `--new-version`) | A draft of the next version; students still see the previous one | Open the challenge → check the draft is the half-loaded one → **Discard draft** → run the loader again with `--new-version` |
 
 Only a never-published challenge can be deleted and only a draft discarded, so neither step can remove a published version.
+
+## 8. Submissions: operation and recovery (Phase 7)
+
+**Upgrading to Phase 7:** `npm install`, `npm run db:indexes` (adds the `submissions` indexes and drops nothing), then restart the **worker before the API**. Optionally add `SWEEP_INTERVAL_MS` to `worker/.env`. No data migration.
+
+**What to expect.** Submissions stay `QUEUED`, and one job per queued submission waits in the `evaluation` queue: no evaluator exists before Phase 8. The jobs worker re-checks each one, soon after delivery at first and then every 5 minutes. A sweep handles up to 1,000 due submissions, so beyond about 15,000 waiting the re-checks come further apart (oldest first).
+
+**The jobs worker must be running** for recovery. Without it, submissions are still stored and delivered by the API when possible.
+
+| Symptom | Check | Action |
+|---|---|---|
+| `503` when submitting | Redis (`/api/health/ready`) | Restore Redis. Nothing was stored; students resend |
+| "Submission not queued yet" in the API log | Redis | None: the sweep delivers it |
+| "Could not queue a submission" in the worker log | Redis | None: retried every sweep. No claim is used |
+| Redis was wiped or replaced | — | None: jobs are rebuilt from MongoDB, within 5 minutes unless the backlog is very large |
+| Queued submissions have no job | jobs worker running? | Start it. To deliver at once, set `dispatch.nextAttemptAt` to the past |
+| A request that sends email doesn't answer | Redis away since the API started, or since a failed queue set-up | Restore Redis: the waiting email is then queued once. No restart |
+| "Submission sweep failed" | MongoDB | Restore it; the next run continues |
+| "Database indexes could not be prepared" | the named model | Run `npm run db:indexes` after fixing the data or index it names |
+| Submissions in `INTERNAL_ERROR` (from Phase 8) | worker logs by `submissionId` | Fix the cause; students can retry |
+
+Never edit what was sent in a submission, and never reset `claims`. Logs identify submissions by id only.
+
+**Back up MongoDB, not Redis.** Redis can be rebuilt; MongoDB can't.
 

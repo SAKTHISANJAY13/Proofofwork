@@ -45,6 +45,8 @@ const signedIn = (status) => ({
   suspended: 403,
 });
 const employerOnly = onlyFor('employer');
+/** Any student, verified or not. */
+const anyStudent = (status) => ({ ...onlyFor('student')(status), unverifiedStudent: status });
 const adminOnly = onlyFor('admin');
 
 const MATRIX = [
@@ -286,6 +288,13 @@ const MATRIX = [
   // ---- Phase 6: published challenges (any signed-in user) ----
   ['get', '/api/challenges', undefined, signedIn(200)],
   ['get', '/api/challenges/no-such-challenge', undefined, signedIn(404)],
+  // ---- Phase 7: submissions (STUDENT only; submitting and retrying need a verified email) ----
+  ['post', '/api/submissions', {}, onlyFor('student')(400)],
+  ['get', '/api/submissions', undefined, anyStudent(200)],
+  ['get', `/api/submissions/${NO_ID}`, undefined, anyStudent(404)],
+  ['get', `/api/submissions/${NO_ID}/status`, undefined, anyStudent(404)],
+  ['get', `/api/submissions/${NO_ID}/challenge`, undefined, anyStudent(404)],
+  ['post', `/api/submissions/${NO_ID}/retry`, {}, onlyFor('student')(404)],
   // ---- Phase 6: challenge management (ADMIN only; role checked before the body) ----
   ['get', '/api/admin/challenges', undefined, adminOnly(200)],
   ['post', '/api/admin/challenges', {}, adminOnly(400)],

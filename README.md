@@ -4,20 +4,20 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–6 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); and challenge management (versioned challenges, hidden tests, a student explorer). Submitting code, evidence and candidate discovery aren't built yet. Next is Phase 7. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–7 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); and submissions with a recoverable queue. **Submitted code is stored and queued, not run or graded**: execution is Phase 8. Evidence and candidate discovery aren't built yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
-| Path                                     | What it is                                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| [frontend/](frontend/)                   | React 19 + Vite + Tailwind CSS v4 + React Router 7                                                              |
-| [backend/](backend/)                     | Express 5 API (modular monolith) + Mongoose                                                                     |
-| [worker/](worker/)                       | A separate background worker process. It runs queue jobs (email now; evidence and code execution later)         |
-| [packages/shared/](packages/shared/)     | Code used by both the API and the worker: Mongoose models, constants, queue contracts, crypto helpers           |
-| [e2e/](e2e/)                             | Playwright end-to-end tests against the real stack                                                              |
-| [docs/](docs/)                           | Product, architecture, database, API, security and roadmap documents. Start at [docs/README.md](docs/README.md) |
-| [docker-compose.yml](docker-compose.yml) | Local MongoDB 7 (single-node replica set) + Redis 7. **Development only**                                       |
-| `content/`                               | Your real challenge files (hidden tests, reference solutions). Git ignores it: back it up yourself              |
+| Path                                     | What it is                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [frontend/](frontend/)                   | React 19 + Vite + Tailwind CSS v4 + React Router 7                                                                  |
+| [backend/](backend/)                     | Express 5 API (modular monolith) + Mongoose                                                                         |
+| [worker/](worker/)                       | A separate background worker process. It sends email and recovers queued submissions (evidence and execution later) |
+| [packages/shared/](packages/shared/)     | Code used by both the API and the worker: Mongoose models, constants, queue contracts, crypto helpers               |
+| [e2e/](e2e/)                             | Playwright end-to-end tests against the real stack                                                                  |
+| [docs/](docs/)                           | Product, architecture, database, API, security and roadmap documents. Start at [docs/README.md](docs/README.md)     |
+| [docker-compose.yml](docker-compose.yml) | Local MongoDB 7 (single-node replica set) + Redis 7. **Development only**                                           |
+| `content/`                               | Your real challenge files (hidden tests, reference solutions). Git ignores it: back it up yourself                  |
 
 This is an npm workspaces monorepo. Each app declares its own dependencies in its own `package.json`, and there is one `package-lock.json` at the root.
 
@@ -66,7 +66,7 @@ The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY
 
 | Command                                     | When to run it                                                                                                                                                 |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run db:indexes`                        | First setup, and after pulling changes to the models. The API doesn't create indexes itself                                                                    |
+| `npm run db:indexes`                        | First setup, and after pulling changes to the models. In development the API also creates missing indexes when it starts                                       |
 | `npm run seed:skills`                       | First setup, and after editing `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes (retire a skill with `status: 'INACTIVE'`)             |
 | `npm run seed:challenges -- --dir <folder>` | To load challenge files (see below). Safe to repeat; never deletes                                                                                             |
 | `npm run db:reconcile-claims`               | Only if claim counters could be wrong: a database holding student profiles from before the counter existed, or after manual edits. Run it with the API stopped |
@@ -75,7 +75,9 @@ The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY
 
 **Already set up before Phase 5?** Run `npm install` and `npm run db:indexes`, then restart the worker before the API. No data migration is needed.
 
-**Already set up before Phase 6?** Run `npm install` and `npm run db:indexes`, then restart the API and the worker. No data migration is needed. **The API doesn't create indexes itself**, so don't skip `db:indexes`.
+**Already set up before Phase 6?** Run `npm install` and `npm run db:indexes`, then restart the API and the worker. No data migration is needed.
+
+**Already set up before Phase 7?** Run `npm install` and `npm run db:indexes`, then restart the worker before the API. No data migration is needed ([deployment.md §8](docs/deployment.md#8-submissions-operation-and-recovery-phase-7)).
 
 ### Challenge content
 
@@ -117,6 +119,7 @@ To try challenges:
 1. Sign in with your administrator account and open **Challenges** → **New challenge** (or load the demo challenges above).
 2. Write the text, add at least one public and one hidden test case, and publish.
 3. As a student, open **Challenges**, filter, and read it. Start a new version as the administrator and see that students keep the current one until you publish.
+4. As the student, write something under **Your solution** and submit it, then open **Submissions**. It stays queued.
 
 ### Health endpoints
 
@@ -159,7 +162,16 @@ Full contract: [docs/api-contracts.md](docs/api-contracts.md) §7.1 and §12.2; 
 - Only administrators write challenges. **Published versions never change**: to change anything, start a new version and publish it. Archiving is one way.
 - **Public test cases** are the examples students see. **Hidden ones**, reference solutions and drafts reach administrators only.
 - Challenge text is Markdown; raw HTML shows as text and images aren't loaded.
-- Versions show as **not validated**: reference solutions aren't run until code execution exists (Phase 8). There is no submitting yet.
+- Versions show as **not validated**: reference solutions aren't run until code execution exists (Phase 8).
+
+## Submissions in brief
+
+Full contract: [docs/api-contracts.md](docs/api-contracts.md) §7.2; lifecycle and recovery in [docs/submission-lifecycle.md](docs/submission-lifecycle.md).
+
+- A verified student submits C++17 source (≤ 64 KB) from a challenge page, for the version they read. Up to 5 a minute and 100 a day.
+- **Nothing is run or graded yet.** Submissions are saved and stay _Queued_; there are no verdicts.
+- MongoDB is the source of truth. If Redis loses jobs, the worker rebuilds them; a platform failure never counts against a student, who can retry.
+- Only the student sees their source code. Unsubmitted code stays in the browser tab's memory.
 
 ## Tests and quality checks
 

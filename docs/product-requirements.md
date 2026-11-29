@@ -42,8 +42,8 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Auth | Register (student / employer), login, logout, refresh, email verification, forgot/reset password, change password, delete account |
 | Student profile | Name, headline, bio, one education entry (institution, degree, field of study, graduation year), GitHub/LinkedIn/portfolio links, optional city/country location, initials avatar, completion checklist, discoverability opt-in (off by default), revocable public share link |
 | Skills | Searchable platform taxonomy with category and type filters; claim and remove up to 30 skills; claims are shown as self-reported; claim-only skills are labeled "not yet assessable"; retired skills stay on existing claims |
-| Challenges | Explorer with title search and difficulty and skill filters (solved/attempted state once submissions exist); detail page with statement, input and output formats, constraints, examples, limits and language. Archived challenges are closed |
-| Editor | Monaco editor, C++17 only, submit button, status polling with increasing delay, result view |
+| Challenges | Explorer with title search and difficulty and skill filters (solved/attempted state once submissions are evaluated); detail page with statement, input and output formats, constraints, examples, limits and language. Archived challenges are closed |
+| Editor | A plain code editor (Monaco may come later), C++17 only, submit button, status polling with increasing delay; the result view arrives with execution |
 | Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
 | Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history |
 | Organizations | Create (starts `PENDING`, reviewed by an admin), edit, resubmit after rejection; members (Owner/Recruiter), role changes, removal, leaving; single-use email invitations (7 days); one organization per employer account (D1); always at least one owner |
@@ -71,10 +71,10 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - Edit basic info, education and links, each saved on its own. Location is optional and limited to city/country.
    - Search the skill list and claim skills (up to 30). Every claim is labeled **Claimed** and self-reported.
    - Choose whether verified employers may discover the profile. The default is **off** (P1), and turning it on needs a verified email.
-4. **Explore challenges.** Search by title; filter by difficulty and by skills (a challenge must have all the chosen ones). An Attempted/Solved badge arrives with submissions.
-5. **Open a challenge.** Read the statement, input/output format, constraints, public examples, time and memory limits and supported language. Previous attempts arrive with submissions.
-6. **Write and submit.** Monaco editor → Submit. The API checks the request, rate limits (5/min, 100/day; S6), stores an unchangeable submission and returns `202` with its ID.
-7. **Track status.** The UI polls with increasing delays: `Queued → Running → result`.
+4. **Explore challenges.** Search by title; filter by difficulty and by skills (a challenge must have all the chosen ones). An Attempted/Solved badge arrives with evaluation.
+5. **Open a challenge.** Read the statement, input/output format, constraints, public examples, time and memory limits and supported language. Previous attempts are listed under Submissions, filtered to the challenge.
+6. **Write and submit.** Code editor → Submit. The API checks the request, rate limits (5/min, 100/day; S6), stores an unchangeable submission and returns `202` with its ID.
+7. **Track status.** The UI polls with increasing delays: `Queued → Processing → result`. Until execution exists (Phase 8), submissions stay queued and the page says so.
 8. **See the result.**
    - Verdict, tests passed/total, score, max time and memory.
    - Public tests: per-test details. Hidden tests: only the count passed and the overall verdict (S5).
@@ -151,7 +151,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 
 **Student:**
 - Student workspace (completion), Profile (view and edit sections, skills and visibility on one page).
-- Challenge explorer, Challenge detail (the code editor joins it with submissions).
+- Challenge explorer, Challenge detail with the code editor, the version a submission was sent for.
 - Submission history, Submission detail.
 - Evidence dashboard, Skill evidence detail.
 - Settings.
