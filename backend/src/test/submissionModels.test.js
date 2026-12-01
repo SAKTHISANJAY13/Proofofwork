@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
 import { Submission } from '@proofwork/shared/models';
-import { SUBMISSION_STATE } from '@proofwork/shared/constants';
+import { SUBMISSION_STATE, VERDICT } from '@proofwork/shared/constants';
 import { clearDb, connectTestDb, disconnectTestDb } from './helpers.js';
 import { createSubmission, stored, submissionData } from './submissions.js';
 
@@ -18,9 +18,11 @@ describe('Submission model: creating', () => {
     expect(await stored(created._id)).toMatchObject({
       state: 'QUEUED',
       claims: 0,
+      faults: 0,
       lease: null,
       failure: null,
       verdict: null,
+      evaluationId: null,
       retryOf: null,
       attempt: 1,
       createdAt: now,
@@ -29,26 +31,41 @@ describe('Submission model: creating', () => {
     });
   });
 
-  it('has no states besides the three processing states', () => {
-    expect(Object.values(SUBMISSION_STATE)).toEqual(['QUEUED', 'PROCESSING', 'INTERNAL_ERROR']);
+  it('keeps processing states and verdicts apart', () => {
+    expect(Object.values(SUBMISSION_STATE)).toEqual([
+      'QUEUED',
+      'PROCESSING',
+      'COMPLETED',
+      'INTERNAL_ERROR',
+    ]);
+    // A platform failure is a state, never a judgement on the code (P8-8).
+    expect(Object.values(VERDICT)).toEqual([
+      'ACCEPTED',
+      'WRONG_ANSWER',
+      'COMPILATION_ERROR',
+      'TIME_LIMIT_EXCEEDED',
+      'RUNTIME_ERROR',
+      'MEMORY_LIMIT_EXCEEDED',
+    ]);
   });
 
   it.each([
     ['a processing state', { state: 'PROCESSING' }],
+    ['a completed state', { state: 'COMPLETED' }],
     ['a failed state', { state: 'INTERNAL_ERROR' }],
     ['a used claim', { claims: 1 }],
+    ['a fault', { faults: 1 }],
     ['a lease', { lease: { token: 't', workerId: 'w', expiresAt: new Date() } }],
+    ['a verdict', { verdict: 'ACCEPTED' }],
+    ['an evaluation', { evaluationId: new mongoose.Types.ObjectId() }],
   ])('can’t be created with %s', async (_name, over) => {
     await expect(createSubmission(over)).rejects.toThrow(refused);
     expect(await Submission.countDocuments()).toBe(0);
   });
 
-  it.each(['ACCEPTED', 'WRONG_ANSWER', 'INTERNAL_ERROR', ''])(
-    'refuses the verdict "%s"',
-    async (verdict) => {
-      await expect(createSubmission({ verdict })).rejects.toThrow(/verdict/);
-    },
-  );
+  it.each(['INTERNAL_ERROR', 'PASSED', ''])('has no verdict "%s"', async (verdict) => {
+    await expect(createSubmission({ verdict })).rejects.toThrow(/verdict/);
+  });
 
   it('keeps source code out of ordinary reads, and stores it exactly', async () => {
     const sourceCode = '  // spaces, tabs\tand CRLF stay\r\nint main(){}\r\n\n';
@@ -137,6 +154,7 @@ describe('Submission model: what was sent never changes', () => {
     attempt: 5,
     createdAt: new Date(0),
     verdict: 'ACCEPTED',
+    evaluationId: other(),
     somethingNew: 1,
   };
 
@@ -192,16 +210,43 @@ describe('Submission model: what was sent never changes', () => {
     expect((await stored(_id)).state).toBe('QUEUED');
   });
 
-  it.each([
-    [{ $set: { claims: 0 } }],
-    [{ claims: 0 }],
-    [{ $inc: { claims: -1 } }],
-    [{ $inc: { claims: 2 } }],
-  ])('never lets claims be reset or rewritten: %j', async (update) => {
+  it.each(
+    ['claims', 'faults'].flatMap((field) => [
+      [field, { $set: { [field]: 0 } }],
+      [field, { [field]: 0 }],
+      [field, { $inc: { [field]: -1 } }],
+      [field, { $inc: { [field]: 2 } }],
+    ]),
+  )('never lets %s be reset or rewritten: %j', async (field, update) => {
     const { _id } = await createSubmission();
     await expect(Submission.updateOne({ _id, state: 'QUEUED' }, update)).rejects.toThrow(
-      /claims can only be incremented/,
+      `${field} can only be incremented`,
     );
+  });
+
+  const completion = () => ({
+    state: 'COMPLETED',
+    verdict: 'ACCEPTED',
+    evaluationId: new mongoose.Types.ObjectId(),
+  });
+  const holder = { state: 'PROCESSING', 'lease.token': 'token' };
+  const without = (key) =>
+    Object.fromEntries(Object.entries(completion()).filter(([k]) => k !== key));
+
+  it.each([
+    ['without naming the lease', { state: 'PROCESSING' }, completion()],
+    ['from QUEUED', { state: 'QUEUED', 'lease.token': 'token' }, completion()],
+    ['for any token', { state: 'PROCESSING', 'lease.token': { $exists: true } }, completion()],
+    ['without a verdict', holder, without('verdict')],
+    ['with a null verdict', holder, { ...completion(), verdict: null }],
+    ['without an evaluation', holder, without('evaluationId')],
+    ['as a verdict alone', holder, { verdict: 'ACCEPTED' }],
+    ['as an evaluation alone', holder, { evaluationId: new mongoose.Types.ObjectId() }],
+    ['together with another state', holder, { ...completion(), state: 'QUEUED' }],
+  ])('writes no result %s', async (_name, filter, $set) => {
+    const { _id } = await createSubmission();
+    await expect(Submission.updateOne({ _id, ...filter }, { $set })).rejects.toThrow(refused);
+    expect(await stored(_id)).toMatchObject({ state: 'QUEUED', verdict: null, evaluationId: null });
   });
 
   it('can be deleted (account deletion)', async () => {

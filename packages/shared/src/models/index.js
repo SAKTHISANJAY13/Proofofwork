@@ -13,3 +13,5 @@ export { Challenge } from './Challenge.js';
 export { ChallengeVersion } from './ChallengeVersion.js';
 export { ChallengeTestCase } from './ChallengeTestCase.js';
 export { Submission } from './Submission.js';
+export { Evaluation } from './Evaluation.js';
+export { ChallengeValidation } from './ChallengeValidation.js';

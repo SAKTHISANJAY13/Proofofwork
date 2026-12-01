@@ -110,6 +110,7 @@ export const version = (over = {}) => ({
   changeNote: null,
   publishedAt: null,
   validatedAt: null,
+  validation: null,
   ...over,
 });
 

@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Submission, User } from '@proofwork/shared/models';
-import { claimSubmission, releaseSubmission } from '@proofwork/shared/submissions';
+import { Evaluation, Submission, User } from '@proofwork/shared/models';
+import {
+  claimSubmission,
+  releaseSubmission,
+  settleSubmission,
+} from '@proofwork/shared/submissions';
 import { withTransaction } from '../../lib/transaction.js';
 import { guardActiveUser } from '../../lib/userGuard.js';
 import {
@@ -12,7 +16,7 @@ import {
   seedUser,
 } from '../../test/helpers.js';
 import { UNBLOCKED, interleave, outcomeOf } from '../../test/interleave.js';
-import { createSubmission, submissionData } from '../../test/submissions.js';
+import { createSubmission, evaluationData, submissionData } from '../../test/submissions.js';
 import { createAccountDeletionService } from './accountDeletion.service.js';
 
 /**
@@ -86,6 +90,52 @@ describe('deletion against a worker', () => {
     expect(run.finishedWhileOpen).toBe(false);
     expect(run.second).toEqual({ value: null });
     await nothingLeft();
+  });
+
+  /** A student's submission held by a worker that is about to settle it. */
+  async function settling() {
+    const { person, remove } = await setup();
+    const { _id } = await createSubmission({ studentId: person.user._id });
+    const { token } = await claimSubmission(_id, { workerId: 'w', now: new Date() });
+    const settle = () =>
+      settleSubmission(_id, { token, now: new Date(), evaluation: evaluationData() });
+    return { remove, settle };
+  }
+  const noResults = async () => {
+    await nothingLeft();
+    expect(await Evaluation.countDocuments()).toBe(0);
+  };
+
+  it('settling while the deletion is open: no result is left', async () => {
+    const { remove, settle } = await settling();
+    // Paused after the deletion removed the old results, before it removes submissions.
+    const run = await interleave(Evaluation, 'deleteMany', remove, outcomeOf(settle), {
+      after: true,
+      ...UNBLOCKED,
+    });
+    // The result commits inside the deletion's window; the deletion conflicts and reruns.
+    expect(run.finishedWhileOpen).toBe(true);
+    expect(run.second.value).toEqual(expect.any(String));
+    await noResults();
+  });
+
+  it('settling after the deletion removed the submission: it waits, then stores nothing', async () => {
+    const { remove, settle } = await settling();
+    const run = await interleave(Submission, 'deleteMany', remove, outcomeOf(settle), {
+      after: true,
+    });
+    expect(run.finishedWhileOpen).toBe(false);
+    expect(run.second).toEqual({ value: null });
+    await noResults();
+  });
+
+  it('deleting while a result is being stored: the deletion removes it as well', async () => {
+    const { remove, settle } = await settling();
+    // Paused with the submission completed and the result written, not yet committed.
+    const run = await interleave(Evaluation, 'create', settle, outcomeOf(remove), { after: true });
+    expect(run.finishedWhileOpen).toBe(false);
+    expect(run.second.error).toBeUndefined();
+    await noResults();
   });
 
   it('holding a claim while the account goes: its release recreates nothing', async () => {

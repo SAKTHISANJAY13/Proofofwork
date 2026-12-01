@@ -1,7 +1,8 @@
 /**
- * Phase 7 journeys against the real stack: submitting, history, pinned versions,
- * queue recovery, retrying, privacy and account deletion. Nothing evaluates code, so
- * submissions stay queued; a failed one is prepared in the E2E database.
+ * Submission journeys against the real stack with **no sandbox configured**:
+ * submitting, history, pinned versions, queue recovery, retrying, privacy and account
+ * deletion. Submissions stay queued; a failed one is prepared in the E2E database.
+ * Grading is tested in evaluation.spec.js (`npm run test:e2e:exec`).
  */
 /* global document, history, indexedDB, caches */ // used inside page.evaluate
 import { readFile } from 'node:fs/promises';
@@ -98,13 +99,14 @@ const change = (id, set) =>
     db.collection('submissions').updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: set }),
   );
 
-/** What three failed claims leave behind. No worker can produce it in Phase 7. */
+/** What three faulted evaluations leave behind, prepared here: nothing runs. */
 const markFailed = (id) =>
   change(id, {
     state: 'INTERNAL_ERROR',
     claims: 3,
+    faults: 3,
     lease: null,
-    failure: { reason: 'CLAIMS_EXHAUSTED', at: new Date() },
+    failure: { reason: 'EVALUATION_FAULTS', at: new Date() },
     stateChangedAt: new Date(),
     'dispatch.nextAttemptAt': null,
   });
@@ -216,7 +218,7 @@ test('a submission is saved, queued and honestly reported', async () => {
   await link(student, 'View your submission').click();
   await expect(heading(student, CHALLENGE.title)).toBeVisible();
   await expect(status(student)).toContainText('Queued');
-  await expect(status(student)).toContainText('Nothing has been run or graded');
+  await expect(status(student)).toContainText('Nothing has been judged yet.');
   await expect(student.getByLabel('Source code')).toContainText(`${SOURCE} first`);
   mine.first = idFrom(student);
 

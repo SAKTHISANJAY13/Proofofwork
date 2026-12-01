@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
 import {
   AuditLog,
+  Evaluation,
   RefreshToken,
   Session,
   Skill,
@@ -10,8 +11,8 @@ import {
   Submission,
   User,
 } from '@proofwork/shared/models';
-import { claimSubmission } from '@proofwork/shared/submissions';
-import { createSubmission } from '../../test/submissions.js';
+import { claimSubmission, settleSubmission } from '@proofwork/shared/submissions';
+import { createSubmission, evaluationData } from '../../test/submissions.js';
 import { hashPassword } from '../../lib/passwords.js';
 import {
   STRONG_PASSWORD,
@@ -125,6 +126,22 @@ describe('account deletion (D-*)', () => {
       studentId: idOf('keeper'),
       sourceCode: 'int main() { /* KEEPER_SOURCE */ }',
     });
+    // Phase 8 data: an evaluated submission of each, with what a result can hold.
+    const evaluate = async (name, mark) => {
+      const done = await createSubmission({ studentId: idOf(name) });
+      const { token } = await claimSubmission(done._id, { workerId: 'w', now: new Date() });
+      const evaluationId = await settleSubmission(done._id, {
+        token,
+        now: new Date(),
+        evaluation: evaluationData({
+          verdict: 'COMPILATION_ERROR',
+          compileOutput: `main.cpp:1: error: ${mark}`,
+        }),
+      });
+      return { submissionId: String(done._id), evaluationId };
+    };
+    const evaluated = await evaluate('victim', 'VICTIM_COMPILE_OUTPUT');
+    await evaluate('keeper', 'KEEPER_COMPILE_OUTPUT');
 
     const victimUser = await User.findOne({ email: 'd4-victim@example.com' }).lean();
     const victimId = String(victimUser._id);
@@ -165,11 +182,16 @@ describe('account deletion (D-*)', () => {
       claim.token,
       'VICTIM_QUEUED_SOURCE',
       'VICTIM_HELD_SOURCE',
+      'VICTIM_COMPILE_OUTPUT',
+      evaluated.submissionId,
+      evaluated.evaluationId,
     ]) {
       expect(dump).not.toContain(needle);
     }
     expect(dump).toContain('KEEPER_SOURCE');
-    expect(await Submission.countDocuments()).toBe(1);
+    expect(dump).toContain('KEEPER_COMPILE_OUTPUT');
+    expect(await Submission.countDocuments()).toBe(2);
+    expect(await Evaluation.countDocuments()).toBe(1);
     // The public link is dead.
     const anon = await createClient(ctx.app).init();
     expect(
@@ -203,6 +225,7 @@ describe('account deletion (D-*)', () => {
       'refreshTokens',
       'sessions',
       'authTokens',
+      'evaluations',
       'submissions',
       'studentSkills',
       'studentProfiles',

@@ -8,8 +8,11 @@ import {
   RETRY_ID,
   SUB_ID,
   detail,
+  evaluated,
   failed,
   installStudentSubmissions,
+  notCompiled,
+  statusOf,
   summary,
 } from '../../test/submissionBackend.js';
 import { sessionEvents } from '../../services/http.js';
@@ -38,7 +41,7 @@ describe('submitting from the challenge page', () => {
     });
     renderApp('/challenges/sum-two');
     const section = await screen.findByRole('region', { name: 'Your solution' });
-    expect(section).toHaveTextContent('Evaluation isn’t available yet');
+    expect(section).toHaveTextContent('saved and queued, then compiled with GNU g++ (C++17)');
     expect(screen.getByRole('button', { name: 'Submit version 3' })).toBeDisabled();
 
     await write();
@@ -46,6 +49,7 @@ describe('submitting from the challenge page', () => {
 
     expect(await screen.findByText('Submission saved')).toBeInTheDocument();
     expect(section).toHaveTextContent('It is waiting to be evaluated.');
+    // Saved is not judged.
     expect(section).not.toHaveTextContent(/accepted|passed|score|correct/i);
     expect(screen.getByRole('link', { name: 'View your submission' })).toHaveAttribute(
       'href',
@@ -362,6 +366,14 @@ describe('history', () => {
     version: 4,
   });
 
+  it('shows the verdict and tests passed of an evaluated one', async () => {
+    installStudentSubmissions({ records: [evaluated()] });
+    renderApp('/submissions');
+    await screen.findByRole('list', { name: 'Submissions' });
+    expect(rows()[0]).toHaveTextContent(/Wrong answer.*3 of 5 tests passed/);
+    expect(rows()[0]).not.toHaveTextContent('Completed');
+  });
+
   it('lists submissions with title, version, language, state and attempt, without code', async () => {
     installStudentSubmissions({ records: [detail(), other] });
     renderApp('/submissions');
@@ -449,8 +461,10 @@ describe('one submission', () => {
     installStudentSubmissions();
     open();
     expect(await status()).toHaveTextContent(
-      /Queued.*waiting to be evaluated.*Nothing has been run/,
+      /Queued.*waiting to be evaluated.*Nothing has been judged/,
     );
+    expect(screen.queryByRole('region', { name: 'Result' })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull(); // no made-up progress
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sum Two Numbers');
     expect(screen.getByLabelText('Source code').textContent).toBe('int main() {\n\treturn 0;\n}\n');
     expect(
@@ -459,6 +473,133 @@ describe('one submission', () => {
     expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
     expect(document.querySelector('article')).not.toHaveTextContent(/accepted|wrong answer|score/i);
   });
+
+  const result = () => screen.findByRole('region', { name: 'Result' });
+
+  it('follows an evaluation to its result, then stops asking', async () => {
+    const fake = installStudentSubmissions();
+    open();
+    await status();
+    fake.state.records[SUB_ID] = detail({ state: 'PROCESSING' });
+    await waitFor(async () => expect(await status()).toHaveTextContent(/compiled and tested/), {
+      timeout: 4000,
+    });
+    fake.state.records[SUB_ID] = evaluated();
+    expect(await screen.findByText('3 of 5 tests passed', {}, { timeout: 5000 })).toBeVisible();
+    expect(await status()).toHaveTextContent(/Wrong answer.*at least one output didn’t match/);
+    const checks = fake.count(`GET /submissions/${SUB_ID}/status`);
+    const loads = fake.count(`GET /submissions/${SUB_ID}`);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(fake.count(`GET /submissions/${SUB_ID}/status`)).toBe(checks);
+    expect(fake.count(`GET /submissions/${SUB_ID}`)).toBe(loads);
+    expect(loads).toBe(2); // opening it, and fetching the result once
+  }, 20_000);
+
+  it('shows a stored result when opened again: examples in detail, hidden tests counted', async () => {
+    installStudentSubmissions({ records: [evaluated()] });
+    open();
+    const section = await result();
+    expect(section).toHaveTextContent('3 of 5 tests passed');
+    expect(section).toHaveTextContent('GNU g++ 14.2.0');
+    expect(section).toHaveTextContent('12 ms');
+    expect(section).toHaveTextContent('1.5 MB');
+    const examples = within(screen.getByRole('list', { name: 'Example tests' })).getAllByRole(
+      'listitem',
+    );
+    expect(examples).toHaveLength(2);
+    expect(examples[0]).toHaveTextContent(/Example 1.*Accepted.*under 10 ms · 1\.0 MB/);
+    expect(examples[1]).toHaveTextContent(/Example 2.*Wrong answer/);
+    // The failing one is open, the passing one closed.
+    expect(examples[0].querySelector('details').open).toBe(false);
+    expect(examples[1].querySelector('details').open).toBe(true);
+    expect(screen.getByLabelText('Output for example 2').textContent).toBe('41\n');
+    expect(section).toHaveTextContent('Hidden tests: 2 of 3 passed');
+    expect(section).toHaveTextContent('Their inputs and outputs aren’t shown.');
+    expect(section).not.toHaveTextContent('The first failure was on a hidden test');
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+  });
+
+  it('shows compiler messages as text, and no tests', async () => {
+    const compileOutput = 'main.cpp:1:1: error: <script>alert(1)</script>';
+    installStudentSubmissions({ records: [notCompiled(compileOutput)] });
+    open();
+    expect((await screen.findByLabelText('Compiler messages')).textContent).toBe(compileOutput);
+    expect(await status()).toHaveTextContent(/Compilation error.*no test was run/);
+    expect(await result()).toHaveTextContent('0 of 5 tests passed');
+    expect(screen.queryByRole('list', { name: 'Example tests' })).toBeNull();
+    expect(await result()).not.toHaveTextContent(/Hidden tests|Time|Memory/);
+    expect(document.querySelector('article script')).toBeNull();
+  });
+
+  it.each([
+    [{ signal: 11, exitCode: null }, /signal 11: it used memory it didn’t own/],
+    [{ signal: 31, exitCode: null }, /stopped by signal 31\./],
+    [{ signal: null, exitCode: 3 }, /exit code 3 instead of 0/],
+  ])('says how a crash on an example ended: %j', async (runtimeError, wording) => {
+    installStudentSubmissions({
+      records: [
+        evaluated(
+          { runtimeError, firstFailure: { visibility: 'PUBLIC', verdict: 'RUNTIME_ERROR' } },
+          { verdict: 'RUNTIME_ERROR' },
+        ),
+      ],
+    });
+    open();
+    expect(await result()).toHaveTextContent(wording);
+  });
+
+  it('says when the first failure was hidden, with nothing about it', async () => {
+    installStudentSubmissions({
+      records: [
+        evaluated(
+          { firstFailure: { visibility: 'HIDDEN', verdict: 'TIME_LIMIT_EXCEEDED' } },
+          { verdict: 'TIME_LIMIT_EXCEEDED' },
+        ),
+      ],
+    });
+    open();
+    expect(await result()).toHaveTextContent('The first failure was on a hidden test.');
+  });
+
+  it('marks output that was cut short or too large', async () => {
+    const publicTests = [
+      {
+        number: 1,
+        verdict: 'WRONG_ANSWER',
+        cpuTimeMs: 20,
+        memoryKb: 2048,
+        outputTooLarge: true,
+        output: 'xxxx',
+        outputTruncated: true,
+      },
+    ];
+    installStudentSubmissions({ records: [evaluated({ publicTests })] });
+    open();
+    const section = await result();
+    expect(section).toHaveTextContent('It printed more than the output limit.');
+    expect(section).toHaveTextContent('Only the beginning is shown.');
+  });
+
+  it('offers to load a result that didn’t arrive', async () => {
+    let attempts = 0;
+    installStudentSubmissions({
+      routes: {
+        [`GET /submissions/${SUB_ID}`]: () => {
+          attempts += 1;
+          if (attempts === 1) return ok(detail({ state: 'PROCESSING' }));
+          return attempts === 2 ? NETWORK_ERROR : ok(evaluated());
+        },
+        [`GET /submissions/${SUB_ID}/status`]: () => ok(statusOf(evaluated())),
+      },
+    });
+    open();
+    expect(
+      await screen.findByText("Couldn't load the result", {}, { timeout: 5000 }),
+    ).toBeVisible();
+    expect(await status()).toHaveTextContent('Wrong answer');
+    fireEvent.click(within(await result()).getByRole('button', { name: /try again|retry/i }));
+    await waitFor(async () => expect(await result()).toHaveTextContent('3 of 5 tests passed'));
+  }, 15_000);
 
   it('shows source code as text, never as markup', async () => {
     const sourceCode = '<img src=x onerror=alert(1)><script>alert(2)</script>';
@@ -585,6 +726,7 @@ describe('the version submitted against', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sum Two Numbers');
     expect(screen.getByRole('region', { name: 'Examples' })).toBeInTheDocument();
     expect(screen.getByText('1500 ms per test')).toBeInTheDocument();
+    expect(screen.getByText('Stack up to 128 MB')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 

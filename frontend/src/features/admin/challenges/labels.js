@@ -7,6 +7,7 @@ const ACTIONS = Object.freeze({
   CHALLENGE_PUBLISHED: 'Published',
   CHALLENGE_ARCHIVED: 'Archived',
   CHALLENGE_DELETED: 'Deleted',
+  CHALLENGE_VALIDATION_REQUESTED: 'Asked for the solution to be checked',
 });
 const TEST_CHANGES = Object.freeze({
   added: 'Added a test case',
@@ -19,6 +20,13 @@ export const historyLabel = ({ action, change }) =>
   TEST_CHANGES[change] ?? ACTIONS[action] ?? action;
 
 export const HISTORY_ACTIONS = Object.keys(ACTIONS);
+
+/** Why a check of a reference solution failed. */
+export const VALIDATION_REASONS = Object.freeze({
+  NO_REFERENCE_SOLUTION: 'there is no reference solution.',
+  COMPILATION_FAILED: 'the reference solution didn’t compile with GNU g++.',
+  TESTS_FAILED: 'the reference solution didn’t pass every test within the limits.',
+});
 
 export const VISIBILITY_LABELS = Object.freeze({ PUBLIC: 'Public example', HIDDEN: 'Hidden' });
 

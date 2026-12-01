@@ -12,13 +12,14 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 | API | `npm run dev -w backend` (`node --watch`) | 4000 |
 | Worker (both roles) | `npm run dev -w worker` with `WORKER_ROLES=execution,jobs` | — (no inbound port) |
 | Frontend | `npm run dev -w frontend` (Vite, proxies `/api` → 4000) | 5173 |
-| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker; database `proofwork_e2e` (dropped, re-indexed and seeded each run; tests create their own administrators), Redis db 1 | 4100, 5174 |
-| Sandbox image (Phase 8) | `npm run sandbox:build` → `proofwork-sandbox:dev` | — |
+| E2E stack (Playwright starts it) | `npm run test:e2e`: API, frontend, worker without a sandbox; `npm run test:e2e:exec`: the grading journeys, with the sandbox. Database `proofwork_e2e` (dropped, re-indexed and seeded each run; tests create their own administrators), Redis db 1 | 4100, 5174 |
+| Sandbox VM and image (optional; §9) | `npm run sandbox:up`, `npm run sandbox:build` | no port; its Docker socket only |
 
 **Prerequisites (all free):**
 - Node 26 LTS (see `.nvmrc`).
 - Docker Desktop (free for personal use) **or** Colima.
 - The machine needs about 4 GB free RAM for Docker.
+- Only for code execution: an Apple Silicon Mac and Lima 2.3 or newer, with 2 GB more RAM (§9).
 
 **Start everything:** `npm run infra:up`, then in three terminals `npm run dev:backend`, `npm run dev:worker` and `npm run dev:frontend`. Each app runs on its own; see the root README.
 
@@ -54,7 +55,7 @@ No data migration is needed: the collections are new, and existing data is uncha
 
 **Email:** `EMAIL_TRANSPORT=console`. Emails, including their single-use links, are printed to the **worker terminal**. They go straight to stdout, not through the logger. The jobs worker needs the same `JOB_PAYLOAD_KEY` as the API.
 
-The worker talks to Docker through the local socket (`DOCKER_HOST` or the default). It runs as a host process, **not** inside a container with the socket mounted.
+The worker runs as a host process. It talks only to the sandbox VM's Docker, through `SANDBOX_DOCKER_SOCKET`, never to the developer's ordinary Docker.
 
 ## 2. Environments and configuration
 
@@ -67,18 +68,19 @@ The worker talks to Docker through the local socket (`DOCKER_HOST` or the defaul
 Each app validates its own env with zod at startup. Key variables:
 
 ```text
-# implemented (Phase 2–7; Phase 7 added SWEEP_INTERVAL_MS)
+# implemented (Phases 2–8)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
           COOKIE_SECURE, TRUST_PROXY
 worker:   NODE_ENV, LOG_LEVEL, WORKER_ROLES, REDIS_URL, MONGODB_URI,
           JOB_PAYLOAD_KEY, APP_BASE_URL, EMAIL_TRANSPORT=console, EMAIL_FROM,
-          SWEEP_INTERVAL_MS (jobs role; default 15000)
+          SWEEP_INTERVAL_MS (jobs role; default 15000),
+          SANDBOX_DOCKER_SOCKET, SANDBOX_IMAGE (execution role; both or neither;
+          refused when NODE_ENV=production)
 frontend: VITE_API_BASE_URL (public!), API_PROXY_TARGET (dev server only)
 
 # later phases
 MONGODB_URI_EXECUTION, RESEND_API_KEY (EMAIL_TRANSPORT=resend),
-EXECUTION_CONCURRENCY, SANDBOX_IMAGE, SANDBOX_RUNTIME=runc|runsc,
 ACTIVE_RULES_VERSION=v1
 ```
 
@@ -92,7 +94,7 @@ Browser ──────────────► api.<domain>  (API contain
                                 │                              ▲
                      Jobs worker (same host as API)  ──────────┤
                                                                │ outbound only
-               Isolated Linux VM: Execution worker + Docker + gVisor
+               Isolated Linux host: Execution worker + Docker + gVisor (not approved yet)
 ```
 
 | Component | Zero-cost option (demo) | Real-traffic option |
@@ -102,7 +104,7 @@ Browser ──────────────► api.<domain>  (API contain
 | MongoDB | Atlas M0 (free, 512 MB) | Atlas M10+ (backups, alerts) |
 | Redis | A free managed tier, **only if** it supports `noeviction` and BullMQ's command volume; otherwise a paid tier | Paid managed Redis |
 | Email | Resend free tier | Resend paid |
-| Execution worker | **None** (submissions stay queued) | Dedicated Linux VM with gVisor (see the execution-security.md §7 checklist) |
+| Execution worker | **None** (submissions stay queued) | Dedicated Linux host with gVisor, after the checklist in execution-security §8 |
 | Domain | none needed for a demo on platform subdomains\* | Purchased domain, `app.` + `api.` subdomains |
 
 \*Without a shared parent domain, the frontend and API sit on different sites. `SameSite=Lax` cookies would then not be sent. A demo without a domain therefore has to serve the API **through the frontend host** (a rewrite or proxy of `/api/*` on the static host), which keeps it same-origin. This is decided at Phase 14 (see open-decisions D-later-1).
@@ -123,7 +125,7 @@ Browser ──────────────► api.<domain>  (API contain
 5. Deploy the jobs worker (`WORKER_ROLES=jobs`). On an upgrade, deploy it **before** the API, so it understands every job the API can queue.
 6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p` and `/invite`), should send `Referrer-Policy: no-referrer`, and must not add third-party scripts: those two pages hold a secret in memory. Nothing in front of the API may record request bodies (they carry passwords and invitation tokens). If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
 7. Smoke test without an execution worker: a submission is stored and stays queued.
-8. **Only after the execution checklist passes:** provision the VM, install Docker and gVisor, pull the pinned image, start the execution worker, (Phase 8 installs the evaluator).
+8. **Only after the execution checklist passes** (execution-security §8): provision the host, install Docker and gVisor, build and pin the image, start the execution worker. Removing the evaluator's refusal of `NODE_ENV=production` is part of that approval.
 
 ## 5. Logging and monitoring
 
@@ -168,7 +170,7 @@ Only a never-published challenge can be deleted and only a draft discarded, so n
 
 **Upgrading to Phase 7:** `npm install`, `npm run db:indexes` (adds the `submissions` indexes and drops nothing), then restart the **worker before the API**. Optionally add `SWEEP_INTERVAL_MS` to `worker/.env`. No data migration.
 
-**What to expect.** Submissions stay `QUEUED`, and one job per queued submission waits in the `evaluation` queue: no evaluator exists before Phase 8. The jobs worker re-checks each one, soon after delivery at first and then every 5 minutes. A sweep handles up to 1,000 due submissions, so beyond about 15,000 waiting the re-checks come further apart (oldest first).
+**What to expect without a sandbox.** Submissions stay `QUEUED`, and one job per queued submission waits in the `evaluation` queue. The jobs worker re-checks each one, soon after delivery at first and then every 5 minutes. A sweep handles up to 1,000 due submissions, so beyond about 15,000 waiting the re-checks come further apart (oldest first).
 
 **The jobs worker must be running** for recovery. Without it, submissions are still stored and delivered by the API when possible.
 
@@ -182,9 +184,47 @@ Only a never-published challenge can be deleted and only a draft discarded, so n
 | A request that sends email doesn't answer | Redis away since the API started, or since a failed queue set-up | Restore Redis: the waiting email is then queued once. No restart |
 | "Submission sweep failed" | MongoDB | Restore it; the next run continues |
 | "Database indexes could not be prepared" | the named model | Run `npm run db:indexes` after fixing the data or index it names |
-| Submissions in `INTERNAL_ERROR` (from Phase 8) | worker logs by `submissionId` | Fix the cause; students can retry |
+| Submissions in `INTERNAL_ERROR` | worker logs by `submissionId`; `failure.reason` | Fix the cause; students can retry |
 
-Never edit what was sent in a submission, and never reset `claims`. Logs identify submissions by id only.
+Never edit what was sent in a submission, never reset `claims` or `faults`, and never write a verdict by hand. Logs identify submissions by id only.
 
 **Back up MongoDB, not Redis.** Redis can be rebuilt; MongoDB can't.
 
+## 9. Code execution: setup and operation (Phase 8, local only)
+
+**Upgrading to Phase 8:**
+1. `npm install` (no new dependencies).
+2. `npm run db:indexes`: adds the indexes of `evaluations` and `challengeValidations`; drops nothing.
+3. Restart the **worker before the API**. Existing submissions need no migration (`faults` starts at 0).
+
+Without the next steps nothing changes: submissions are stored and stay queued.
+
+**First-time sandbox set-up** (Colima or Docker Desktop running):
+
+```bash
+npm run sandbox:up       # creates and starts the VM; first run downloads about 0.5 GB
+npm run sandbox:build    # builds the image, copies it into the VM, prints two settings
+# put the two printed lines in worker/.env, and make sure MONGODB_URI is set there
+npm run sandbox:verify   # proves the controls on your machine (a few minutes)
+npm run dev:worker
+```
+
+On start the worker checks the VM and compiles a test program, then takes work. It validates every published version it hasn't checked; submissions are graded only against validated versions.
+
+| Command | Does |
+|---|---|
+| `npm run sandbox:up` / `sandbox:down` | Start or stop the VM |
+| `npm run sandbox:build` | After changing the Dockerfile or runner. **The image id changes**: update `SANDBOX_IMAGE`; versions are checked again |
+| `npm run sandbox:verify` | The exec test suite against the VM (it stops and starts Docker inside the VM) |
+| `limactl delete proofwork-sandbox` | Remove the VM; needed after changing `vm.yaml` |
+
+Run **one** execution worker: it runs one container at a time, and the VM's memory is sized for that.
+
+| Symptom | Check | Action |
+|---|---|---|
+| "The sandbox can’t be used; evaluation is paused" | `reason` in the log; `limactl list` | `npm run sandbox:up`; if the image changed, update `SANDBOX_IMAGE`. No claims are used meanwhile |
+| Submissions stay queued while others are graded | the version's validation in the admin pages | Fix the reference solution or tests by publishing a new version |
+| "A version couldn’t be checked" repeatedly | the code in the log | A platform problem; it is retried each minute |
+| "Removed containers that were left behind" | — | None: left by a stopped worker |
+
+Old images stay in the VM after rebuilding. To reclaim space, delete the VM and set it up again.

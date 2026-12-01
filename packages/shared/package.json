@@ -13,7 +13,8 @@
     "./queues": "./src/queues/index.js",
     "./crypto": "./src/crypto/index.js",
     "./text": "./src/text/index.js",
-    "./submissions": "./src/submissions/index.js"
+    "./submissions": "./src/submissions/index.js",
+    "./validation": "./src/validation/index.js"
   },
   "scripts": {
     "test": "vitest run"

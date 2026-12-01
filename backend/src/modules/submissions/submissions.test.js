@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import mongoose from 'mongoose';
 import { Submission, User } from '@proofwork/shared/models';
-import { claimSubmission } from '@proofwork/shared/submissions';
+import { claimSubmission, settleSubmission } from '@proofwork/shared/submissions';
 import { createLogger } from '../../config/logger.js';
 import {
   buildTestApp,
@@ -27,6 +28,7 @@ import {
   SOURCE,
   SUBMISSIONS,
   createSubmission,
+  evaluationData,
   failSubmission,
   publishChallenge,
   stored,
@@ -92,6 +94,8 @@ const SUMMARY_KEYS = [
   'retryOf',
   'state',
   'stateChangedAt',
+  'testsPassed',
+  'testsTotal',
   'verdict',
   'version',
 ];
@@ -111,6 +115,8 @@ describe('POST /api/submissions', () => {
       id: expect.stringMatching(/^[a-f0-9]{24}$/),
       state: 'QUEUED',
       verdict: null,
+      testsPassed: null,
+      testsTotal: null,
       attempt: 1,
       retryId: null,
       retryOf: null,
@@ -568,6 +574,7 @@ describe('one submission', () => {
       ...submission,
       sourceCode: SOURCE,
       sourceBytes: Buffer.byteLength(SOURCE),
+      evaluation: null,
     });
   });
 
@@ -579,6 +586,8 @@ describe('one submission', () => {
       id: submission.id,
       state: 'PROCESSING',
       verdict: null,
+      testsPassed: null,
+      testsTotal: null,
       attempt: 1,
       retryId: null,
       canRetry: false,
@@ -619,6 +628,179 @@ describe('one submission', () => {
       expect((await student.client.get(`${SUBMISSIONS}${path}`)).status).toBe(400);
     },
   );
+});
+
+describe('an evaluated submission', () => {
+  const testId = () => new mongoose.Types.ObjectId();
+
+  /** A result as the worker stores it: two public tests, three hidden. */
+  const wrongAnswer = (over = {}) =>
+    evaluationData({
+      verdict: 'WRONG_ANSWER',
+      testsPassed: 3,
+      testsTotal: 5,
+      score: 60,
+      maxCpuTimeMs: 987,
+      maxMemoryKb: 987_654,
+      firstFailure: { visibility: 'PUBLIC', verdict: 'WRONG_ANSWER' },
+      tests: [
+        ['PUBLIC', 'ACCEPTED', 3, 1200, '3\n'],
+        ['HIDDEN', 'TIME_LIMIT_EXCEEDED', 987, 1300, null],
+        ['PUBLIC', 'WRONG_ANSWER', 5, 1100, 'shown output'],
+        ['HIDDEN', 'ACCEPTED', 4, 987_654, null],
+        ['HIDDEN', 'ACCEPTED', 2, 1000, null],
+      ].map(([visibility, verdict, cpuTimeMs, memoryKb, outputPreview]) => ({
+        testCaseId: testId(),
+        visibility,
+        verdict,
+        cpuTimeMs,
+        wallTimeMs: cpuTimeMs + 1,
+        memoryKb,
+        outputPreview,
+      })),
+      ...over,
+    });
+
+  async function evaluated(over) {
+    const context = await setup();
+    const submission = await submit(context.student);
+    const now = context.ctx.clock.now();
+    const { token } = await claimSubmission(submission.id, { workerId: 'worker-host:1', now });
+    const evaluation = wrongAnswer({ now, ...over });
+    await settleSubmission(submission.id, { token, now, evaluation });
+    const base = `${SUBMISSIONS}/${submission.id}`;
+    return { ...context, submission, base, now, evaluation };
+  }
+
+  it('shows its verdict and counts in status, history and detail', async () => {
+    const { student, base } = await evaluated();
+    const expected = {
+      state: 'COMPLETED',
+      verdict: 'WRONG_ANSWER',
+      testsPassed: 3,
+      testsTotal: 5,
+      canRetry: false,
+    };
+    expect((await student.client.get(`${base}/status`)).body.data).toMatchObject(expected);
+    const [row] = (await student.client.get(SUBMISSIONS)).body.data;
+    expect(row).toMatchObject(expected);
+    expect(Object.keys(row).sort()).toEqual(SUMMARY_KEYS);
+    expect((await student.client.get(base)).body.data).toMatchObject(expected);
+  });
+
+  it('details public tests, and counts hidden ones only', async () => {
+    const { student, base, now } = await evaluated();
+    const { evaluation } = (await student.client.get(base)).body.data;
+    expect(evaluation).toEqual({
+      compiler: 'g++ (test)',
+      evaluatedAt: now.toISOString(),
+      compileOutput: null,
+      firstFailure: { visibility: 'PUBLIC', verdict: 'WRONG_ANSWER' },
+      runtimeError: null,
+      // The largest over public tests: not 987 ms or 987654 kB of the hidden ones.
+      cpuTimeMs: 5,
+      memoryKb: 1200,
+      publicTests: [
+        {
+          number: 1,
+          verdict: 'ACCEPTED',
+          cpuTimeMs: 3,
+          memoryKb: 1200,
+          outputTooLarge: false,
+          output: '3\n',
+          outputTruncated: false,
+        },
+        {
+          number: 2,
+          verdict: 'WRONG_ANSWER',
+          cpuTimeMs: 5,
+          memoryKb: 1100,
+          outputTooLarge: false,
+          output: 'shown output',
+          outputTruncated: false,
+        },
+      ],
+      hiddenTests: { total: 3, passed: 2 },
+    });
+  });
+
+  it('says nothing about records, the worker or the machine', async () => {
+    const { student, base, evaluation } = await evaluated();
+    for (const path of [base, `${base}/status`, SUBMISSIONS]) {
+      const res = await student.client.get(path);
+      expect(res.text).not.toMatch(
+        /testCaseId|evaluationId|workerId|worker-host|imageId|sha256|runsc|evaluatorVersion|comparison|studentId|challengeVersionId|score|987654/,
+      );
+      for (const test of evaluation.tests) {
+        expect(res.text).not.toContain(String(test.testCaseId));
+      }
+    }
+  });
+
+  it('shows how a public test crashed, and nothing of a hidden one', async () => {
+    const crashed = { signal: null, exitCode: 73 };
+    const open = await evaluated({
+      verdict: 'RUNTIME_ERROR',
+      firstFailure: { visibility: 'PUBLIC', verdict: 'RUNTIME_ERROR' },
+      runtimeError: crashed,
+    });
+    expect((await open.student.client.get(open.base)).body.data.evaluation.runtimeError).toEqual(
+      crashed,
+    );
+
+    await clearDb();
+    // Even if one had been stored.
+    const closed = await evaluated({
+      verdict: 'RUNTIME_ERROR',
+      firstFailure: { visibility: 'HIDDEN', verdict: 'RUNTIME_ERROR' },
+      runtimeError: crashed,
+    });
+    const res = await closed.student.client.get(closed.base);
+    expect(res.body.data.evaluation.runtimeError).toBeNull();
+    expect(res.text).not.toMatch(/exitCode|"signal"/);
+  });
+
+  it('shows the compiler’s messages', async () => {
+    const compileOutput = 'main.cpp:1:1: error: expected unqualified-id';
+    const { student, base } = await evaluated({
+      verdict: 'COMPILATION_ERROR',
+      testsPassed: 0,
+      compileOutput,
+      firstFailure: null,
+    });
+    expect((await student.client.get(base)).body.data.evaluation.compileOutput).toBe(compileOutput);
+  });
+
+  it('can’t be retried', async () => {
+    const { student, base } = await evaluated();
+    const res = await student.client.post(`${base}/retry`);
+    expect(res.status).toBe(409);
+    expect(await Submission.countDocuments()).toBe(1);
+  });
+
+  it('is only ever the owner’s: others get the same 404', async () => {
+    const { ctx, base } = await evaluated();
+    const other = await person(ctx, 'other');
+    for (const path of [base, `${base}/status`]) {
+      const res = await other.client.get(path);
+      expect(res.status).toBe(404);
+      expect(res.text).not.toContain('shown output');
+    }
+    expect((await other.client.get(SUBMISSIONS)).body.data).toEqual([]);
+  });
+
+  it('never borrows another submission’s result', async () => {
+    const { student, submission } = await evaluated();
+    const second = await submit(student);
+    // A broken record pointing at the first one's evaluation.
+    const first = await stored(submission.id);
+    await Submission.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(second.id) },
+      { $set: { state: 'COMPLETED', verdict: 'ACCEPTED', evaluationId: first.evaluationId } },
+    );
+    const res = await student.client.get(`${SUBMISSIONS}/${second.id}`);
+    expect(res.body.data).toMatchObject({ testsPassed: null, evaluation: null });
+  });
 });
 
 describe('GET /api/submissions/:id/challenge (pinned version)', () => {
@@ -665,7 +847,8 @@ describe('GET /api/submissions/:id/challenge (pinned version)', () => {
       status: 'PUBLISHED',
       isCurrent: true,
     });
-    expect(pinned.text).not.toMatch(/40 2|42|referenceSolution|testCaseId|HIDDEN/);
+    // The hidden test is "40 2" → "42": with its newline, so a time of day can't match.
+    expect(pinned.text).not.toMatch(/40 2|42\\n|referenceSolution|testCaseId|HIDDEN/);
     expect(pinned.headers['cache-control']).toBe('no-store');
   });
 });

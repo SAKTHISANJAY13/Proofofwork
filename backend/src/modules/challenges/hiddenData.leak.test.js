@@ -3,10 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Challenge,
   ChallengeTestCase,
+  ChallengeValidation,
   ChallengeVersion,
   OrganizationMember,
+  Submission,
   User,
 } from '@proofwork/shared/models';
+import { claimSubmission, settleSubmission } from '@proofwork/shared/submissions';
 import { createLogger } from '../../config/logger.js';
 import {
   buildTestApp,
@@ -30,7 +33,12 @@ import {
   url,
 } from '../../test/challenges.js';
 import { makeOrg } from '../../test/organizations.js';
-import { SUBMISSIONS, createSubmission, submitBody } from '../../test/submissions.js';
+import {
+  SUBMISSIONS,
+  createSubmission,
+  evaluationData,
+  submitBody,
+} from '../../test/submissions.js';
 
 /**
  * THE LEAK TEST (testing-strategy, scenario 14). Everything a non-admin must never
@@ -190,10 +198,30 @@ beforeAll(async () => {
   people.member = owner.client;
   expect(await OrganizationMember.countDocuments()).toBe(1);
 
+  // A check of the live version whose compiler messages quote the solution.
+  const liveVersions = await ChallengeVersion.find({ challengeId: live.id, state: 'PUBLISHED' });
+  for (const version of liveVersions) {
+    await ChallengeValidation.create({
+      challengeId: live.id,
+      challengeVersionId: version._id,
+      versionNumber: version.number,
+      status: 'FAILED',
+      reason: 'COMPILATION_FAILED',
+      compileOutput: `main.cpp:1: error: ${NEVER.secret}`,
+      imageId: 'sha256:test',
+      runtime: 'runsc',
+      compiler: 'g++ (test)',
+      finishedAt: new Date(),
+    });
+  }
+
   ids.submissions = {
     old: await submissionFor('live', 1),
     current: await submissionFor('live', 2),
     archived: await submissionFor('withdrawn', 1),
+    // Evaluated ones, whose results name every test record of the version.
+    evaluated: await evaluate(await submissionFor('live', 2)),
+    evaluatedOld: await evaluate(await submissionFor('live', 1)),
   };
 }, 120_000);
 afterAll(disconnectTestDb);
@@ -217,6 +245,34 @@ async function submissionFor(slug, number) {
     },
   });
   return String(created._id);
+}
+
+/**
+ * Store a result as the worker would. It names the hidden test records (which no
+ * response may), and quotes the student's code in the compiler's messages (which only
+ * the owner's detail view may).
+ */
+async function evaluate(submissionId) {
+  const submission = await Submission.findById(submissionId).lean();
+  const version = await ChallengeVersion.findById(
+    submission.challengeSnapshot.challengeVersionId,
+  ).lean();
+  const now = new Date();
+  const { token } = await claimSubmission(submissionId, { workerId: 'w', now });
+  await settleSubmission(submissionId, {
+    token,
+    now,
+    evaluation: evaluationData({
+      compileOutput: `main.cpp:1:1: note: ${SOURCE}`,
+      tests: version.tests.map((t) => ({
+        testCaseId: t.testCaseId,
+        visibility: t.visibility,
+        verdict: 'ACCEPTED',
+        outputPreview: t.visibility === 'PUBLIC' ? 'printed' : null,
+      })),
+    }),
+  });
+  return submissionId;
 }
 
 async function publicIdsOfCurrentVersions() {
@@ -268,6 +324,7 @@ function requestsFor(client, testId) {
     () => client.put(`${challenge}/draft/tests/${testId}`, test),
     () => client.del(`${challenge}/draft/tests/${testId}`, revision),
     () => client.put(`${challenge}/draft/test-order`, { revision: 1, testIds: [testId] }),
+    () => client.post(`${challenge}/versions/1/validate`, {}),
     () => client.post(`${challenge}/publish`, revision),
     () => client.post(`${challenge}/archive`, revision),
     () => client.del(challenge, revision),

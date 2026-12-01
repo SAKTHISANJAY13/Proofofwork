@@ -309,6 +309,7 @@ const MATRIX = [
   ['put', `/api/admin/challenges/${NO_ID}/draft/tests/${NO_ID}`, {}, adminOnly(400)],
   ['delete', `/api/admin/challenges/${NO_ID}/draft/tests/${NO_ID}`, {}, adminOnly(400)],
   ['put', `/api/admin/challenges/${NO_ID}/draft/test-order`, {}, adminOnly(400)],
+  ['post', `/api/admin/challenges/${NO_ID}/versions/1/validate`, {}, adminOnly(404)],
   ['post', `/api/admin/challenges/${NO_ID}/publish`, {}, adminOnly(400)],
   ['post', `/api/admin/challenges/${NO_ID}/archive`, {}, adminOnly(400)],
   // Test-only routes exercising the role/verification guards later phases will use.

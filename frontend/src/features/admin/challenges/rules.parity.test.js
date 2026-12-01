@@ -16,6 +16,7 @@ import {
   DIFFICULTY,
   LANGUAGES,
   TEST_VISIBILITY,
+  VALIDATION_FAILURES,
 } from '../../../../../packages/shared/src/constants/index.js';
 import { CHALLENGE_STATUS_LABELS } from '../../../components/challengeStatus.js';
 import { DIFFICULTY_LABELS } from '../../../components/difficulty.js';
@@ -25,7 +26,7 @@ import {
   SLUG_PATTERN,
   TOPICS_MAX,
 } from '../../challenges/constants.js';
-import { HISTORY_ACTIONS, VISIBILITY_LABELS } from './labels.js';
+import { HISTORY_ACTIONS, VALIDATION_REASONS, VISIBILITY_LABELS } from './labels.js';
 import { LIMITS, validateDraft, validateTest } from './rules.js';
 
 const keys = (object) => Object.keys(object).sort();
@@ -44,6 +45,7 @@ describe('challenge rules match the server', () => {
     expect(keys(CHALLENGE_STATUS_LABELS)).toEqual(values(CHALLENGE_STATUS));
     expect(keys(VISIBILITY_LABELS)).toEqual(values(TEST_VISIBILITY));
     expect(keys(LANGUAGE_LABELS)).toEqual([...LANGUAGES].sort());
+    expect(Object.keys(VALIDATION_REASONS)).toEqual([...VALIDATION_FAILURES]);
     expect(HISTORY_ACTIONS.sort()).toEqual(
       values(AUDIT_ACTIONS).filter((a) => a.startsWith('CHALLENGE_')),
     );

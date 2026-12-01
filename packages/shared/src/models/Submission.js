@@ -6,6 +6,7 @@ import {
   SUBMISSION_FAILURE,
   SUBMISSION_LIMITS,
   SUBMISSION_STATE,
+  VERDICT,
 } from '../constants/index.js';
 import { sourceProblem } from '../submissions/source.js';
 
@@ -93,6 +94,13 @@ const submissionSchema = new mongoose.Schema(
       min: 0,
       max: SUBMISSION_LIMITS.CLAIMS_MAX,
     },
+    faults: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
+      max: SUBMISSION_LIMITS.FAULTS_MAX,
+    },
     lease: { type: leaseSchema, default: null },
     dispatch: {
       nextAttemptAt: { type: Date, default: null },
@@ -102,12 +110,9 @@ const submissionSchema = new mongoose.Schema(
     failure: { type: failureSchema, default: null },
     stateChangedAt: { type: Date, required: true },
 
-    // Nothing is evaluated before Phase 8, so there is nothing a verdict could say.
-    verdict: {
-      type: String,
-      default: null,
-      validate: { validator: (v) => v === null, message: 'There are no verdicts yet' },
-    },
+    // The result: both set together, once, by the settle transition.
+    verdict: { type: String, default: null, enum: [...Object.values(VERDICT), null] },
+    evaluationId: { type: ObjectId, ref: 'Evaluation', default: null },
   },
   // Times come from the caller's clock, so behaviour that depends on them is testable.
   { timestamps: false },
@@ -134,11 +139,16 @@ submissionSchema.index({ state: 1, 'lease.expiresAt': 1 });
 const MUTABLE_FIELDS = new Set([
   'state',
   'claims',
+  'faults',
   'lease',
   'dispatch',
   'failure',
   'stateChangedAt',
+  'verdict',
+  'evaluationId',
 ]);
+const COUNTERS = new Set(['claims', 'faults']);
+const RESULT_FIELDS = new Set(['verdict', 'evaluationId']);
 
 const refuse = (reason) => {
   throw new Error(`Submission update refused: ${reason}`);
@@ -159,15 +169,33 @@ for (const hook of ['updateOne', 'updateMany', 'findOneAndUpdate']) {
       } else refuse(`${key} is not allowed`);
     }
 
+    const filter = this.getFilter();
+    const set = new Map(changes.filter(([op]) => op === '$set').map(([, path, v]) => [path, v]));
+    // A result is written only by settling: from PROCESSING, by the lease holder,
+    // to COMPLETED, with the verdict and its evaluation together.
+    const settles =
+      set.get('state') === SUBMISSION_STATE.COMPLETED &&
+      filter.state === SUBMISSION_STATE.PROCESSING &&
+      typeof filter['lease.token'] === 'string' &&
+      Boolean(set.get('verdict')) &&
+      Boolean(set.get('evaluationId'));
+
     for (const [operator, path, value] of changes) {
-      if (!MUTABLE_FIELDS.has(path.split('.')[0])) refuse(`${path} never changes`);
-      // Claims only ever go up, one at a time.
-      if (path === 'claims' && !(operator === '$inc' && value === 1)) {
-        refuse('claims can only be incremented by one');
+      const field = path.split('.')[0];
+      if (!MUTABLE_FIELDS.has(field)) refuse(`${path} never changes`);
+      // Claims and faults only ever go up, one at a time.
+      if (COUNTERS.has(field) && !(operator === '$inc' && value === 1)) {
+        refuse(`${field} can only be incremented by one`);
       }
+      if (RESULT_FIELDS.has(field) && !settles) refuse(`${field} is written only by settling`);
       // Transitions are conditional: name the state you expect to move from.
-      if (path === 'state' && typeof this.getFilter().state !== 'string') {
-        refuse('a state change must filter by the current state');
+      if (path === 'state') {
+        if (typeof filter.state !== 'string') {
+          refuse('a state change must filter by the current state');
+        }
+        if (value === SUBMISSION_STATE.COMPLETED && !settles) {
+          refuse('only settling completes a submission');
+        }
       }
     }
   });
@@ -179,8 +207,11 @@ for (const hook of ['replaceOne', 'findOneAndReplace']) {
 
 submissionSchema.pre('save', function () {
   if (!this.isNew) refuse('use the conditional transitions, not save()');
-  if (this.state !== SUBMISSION_STATE.QUEUED || this.claims !== 0 || this.lease) {
+  if (this.state !== SUBMISSION_STATE.QUEUED || this.claims !== 0 || this.faults !== 0) {
     refuse('a new submission starts QUEUED and unclaimed');
+  }
+  if (this.lease || this.verdict || this.evaluationId) {
+    refuse('a new submission has no lease and no result');
   }
 });
 

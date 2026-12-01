@@ -5,11 +5,16 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  CHALLENGE_LIMITS,
   SUBMISSION_LIMITS,
   SUBMISSION_STATE,
+  VERDICT,
 } from '../../../../packages/shared/src/constants/index.js';
 import * as server from '../../../../packages/shared/src/submissions/source.js';
 import { SUBMISSION_STATE_LABELS } from '../../components/submissionState.js';
+import { VERDICT_LABELS } from '../../components/verdict.js';
+import { STACK_LIMIT_MB } from '../challenges/constants.js';
+import { VERDICT_EXPLANATIONS } from './results.js';
 import {
   ACTIVE_STATES,
   PER_DAY,
@@ -59,5 +64,11 @@ describe('client submission rules match the server', () => {
     ]);
     expect(Object.keys(SUBMISSION_STATE_LABELS)).toEqual(Object.values(SUBMISSION_STATE));
     expect(ACTIVE_STATES).toEqual(['QUEUED', 'PROCESSING']);
+  });
+
+  it('every verdict has a name and an explanation, and no other does', () => {
+    expect(Object.keys(VERDICT_LABELS)).toEqual(Object.values(VERDICT));
+    expect(Object.keys(VERDICT_EXPLANATIONS)).toEqual(Object.values(VERDICT));
+    expect(STACK_LIMIT_MB).toBe(CHALLENGE_LIMITS.STACK_MB_MAX);
   });
 });

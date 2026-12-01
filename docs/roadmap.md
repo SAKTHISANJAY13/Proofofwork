@@ -98,17 +98,18 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Delivered:** the submission model with frozen contents and conditional transitions; submit, history, detail, status, pinned version and retry; delivery with the submission as its own outbox; a recovery sweep; claim and lease coordination; student pages with a plain code editor; account deletion; the development index fix.
 - **Changed from the earlier plan:** no `FakeExecutor` in the product (P7-1), a plain editor instead of Monaco (P7-2), no `EXECUTION_ENABLED` (P7-12), no `evaluations` collection yet, no verdicts or result panel.
 - **Left for later:**
-  - **Phase 8:** the evaluation handler and its list in submission-lifecycle §8.1; grade the backlog.
+  - **Phase 8:** the evaluation handler; grade the backlog.
   - **Phase 9:** solved/attempted filters and the evidence trigger.
   - **Phase 13:** admin view of source code (audited), requeue, regrade, queue monitor.
 
-### Phase 8 — Docker code execution
-- Sandbox Dockerfile + `runner` (C), DockerExecutor, compile/run/judge, output comparison, container sweeper.
-- The coordinator's evaluation handler, the `evaluations` collection, the `COMPLETED` state and verdicts, result views (submission-lifecycle §8).
-- Admin validation endpoint (reference solution → the version's `validatedAt`).
-- Validate every published version, including the loaded samples and demos, with the sandbox's GNU `g++`; calibrate time limits (R3).
-- Attack corpus.
-- **Exit:** `npm run test:exec` passes locally with every attack contained; verdict tests for AC/WA/CE/TLE/RE/MLE.
+### Phase 8 — Code execution and evaluation ✅ (local development only)
+- **Delivered:** a dedicated sandbox VM with gVisor and its image and runner; one container per compile and test; grading with every verdict, stored results and `COMPLETED`; claim and fault accounting with a health gate; validation of published versions with GNU `g++` and an admin check action; result and validation pages; an attack corpus and tests against the real VM.
+- **Changed from the earlier plan:** a dedicated Lima VM and gVisor instead of the local Docker with `runc` (P8-1, P8-2); a container per step (P8-3); limits and memory handling settled by testing (P8-4, P8-9, P8-10); grading waits for validation, publishing doesn't (P8-6); no evaluation record for platform failures (P8-8).
+- **Left for later:**
+  - **Before anyone else submits code:** the checklist in execution-security §8.
+  - **Content:** time limits are checked, not calibrated, on a production-like host.
+  - **Phase 9:** the evidence trigger after an evaluation.
+  - **Phase 13:** regrade, requeue, queue and evaluation monitor.
 
 ### Phase 9 — Skill evidence engine
 - `shared/evidence` pure engine + rules v1; recompute processor with the seq guard + transaction; events; candidateSearchIndex rebuild; triggers from evaluation, claims, retag and coverage; backfill job.
@@ -137,5 +138,5 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 ### Phase 14 — Quality & deployment
 - Security review (`/security-review`), dependency audit, performance pass (10k seeded candidates), accessibility pass.
 - Production config; deploy frontend + API + jobs worker. Decide whether submissions are accepted before execution is public.
-- Execution VM only when budget allows and the execution-security §7 checklist passes.
+- A production execution host only when budget allows and the execution-security §8 checklist passes.
 - **Exit:** the deployment runbook is verified.

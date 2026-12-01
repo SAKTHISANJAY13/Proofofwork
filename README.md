@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–7 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); and submissions with a recoverable queue. **Submitted code is stored and queued, not run or graded**: execution is Phase 8. Evidence and candidate discovery aren't built yet. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–8 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Evidence and candidate discovery aren't built yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -12,7 +12,7 @@ Students solve coding challenges. Their evaluated submissions become skill evide
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [frontend/](frontend/)                   | React 19 + Vite + Tailwind CSS v4 + React Router 7                                                                  |
 | [backend/](backend/)                     | Express 5 API (modular monolith) + Mongoose                                                                         |
-| [worker/](worker/)                       | A separate background worker process. It sends email and recovers queued submissions (evidence and execution later) |
+| [worker/](worker/)                       | A separate background worker process: email, queue recovery and, with the sandbox, grading and challenge validation |
 | [packages/shared/](packages/shared/)     | Code used by both the API and the worker: Mongoose models, constants, queue contracts, crypto helpers               |
 | [e2e/](e2e/)                             | Playwright end-to-end tests against the real stack                                                                  |
 | [docs/](docs/)                           | Product, architecture, database, API, security and roadmap documents. Start at [docs/README.md](docs/README.md)     |
@@ -27,6 +27,7 @@ This is an npm workspaces monorepo. Each app declares its own dependencies in it
 | -------------------------------- | --------------------------------------------------------------- | ------------------------------------------- |
 | Node.js                          | 26 (see [.nvmrc](.nvmrc); `npm install` refuses other versions) | https://nodejs.org or a version manager     |
 | Docker CLI + Compose, via Colima | Colima ≥ 0.10                                                   | `brew install colima docker docker-compose` |
+| Lima (only to run code)          | ≥ 2.3, on an Apple Silicon Mac                                  | `brew install lima`                         |
 
 Docker Compose is installed as a Docker plugin. If `docker compose version` fails, add this to `~/.docker/config.json`:
 
@@ -79,6 +80,8 @@ The `.env` files are git-ignored and hold your local secrets. **`JOB_PAYLOAD_KEY
 
 **Already set up before Phase 7?** Run `npm install` and `npm run db:indexes`, then restart the worker before the API. No data migration is needed ([deployment.md §8](docs/deployment.md#8-submissions-operation-and-recovery-phase-7)).
 
+**Already set up before Phase 8?** Run `npm run db:indexes` and restart the worker before the API. To grade submissions, also set up the sandbox (below).
+
 ### Challenge content
 
 ```bash
@@ -91,6 +94,21 @@ npm run seed:challenges -- --dir content/challenges                         # yo
 - **Real content lives in `content/`, which Git ignores**, because it holds hidden tests and reference solutions. **Back that folder up yourself.** The committed demo challenges are for trying things out: their hidden tests are public.
 - One folder per challenge. The format is described in [contentFiles.js](backend/src/modules/challenges/contentFiles.js).
 - **If a load is interrupted**, a draft may be left behind and later runs skip it. In the admin pages, delete the unpublished challenge (or discard the new draft), then load again: see [deployment.md §7](docs/deployment.md#7-challenge-content).
+
+## Running submitted code (optional, local only)
+
+Without this, submissions are saved and stay queued. Student code runs only inside gVisor containers in a separate virtual machine that mounts nothing from your Mac. **This is for local development; it is not safe to offer to the public** ([docs/execution-security.md](docs/execution-security.md)).
+
+```bash
+npm run sandbox:up       # create and start the sandbox VM (first run downloads about 0.5 GB)
+npm run sandbox:build    # build the image, copy it into the VM, print two settings
+# copy the two printed lines into worker/.env (MONGODB_URI must be set there too)
+npm run sandbox:verify   # optional: prove the isolation and limits on your machine
+npm run dev:worker       # checks the sandbox, validates published challenges, grades
+npm run sandbox:down     # stop the VM when you're done
+```
+
+After changing `worker/sandbox/Dockerfile` or `runner.c`, run `sandbox:build` again and update `SANDBOX_IMAGE`. Operation and troubleshooting: [deployment.md §9](docs/deployment.md#9-code-execution-setup-and-operation-phase-8-local-only).
 
 ## Running the application
 
@@ -119,7 +137,8 @@ To try challenges:
 1. Sign in with your administrator account and open **Challenges** → **New challenge** (or load the demo challenges above).
 2. Write the text, add at least one public and one hidden test case, and publish.
 3. As a student, open **Challenges**, filter, and read it. Start a new version as the administrator and see that students keep the current one until you publish.
-4. As the student, write something under **Your solution** and submit it, then open **Submissions**. It stays queued.
+4. As the student, write a solution under **Your solution** and submit it, then open **Submissions**. With the sandbox running you get a verdict; without it, it stays queued.
+5. As the administrator, see the challenge's **Validation** section: submissions are graded only once the reference solution has passed.
 
 ### Health endpoints
 
@@ -162,14 +181,15 @@ Full contract: [docs/api-contracts.md](docs/api-contracts.md) §7.1 and §12.2; 
 - Only administrators write challenges. **Published versions never change**: to change anything, start a new version and publish it. Archiving is one way.
 - **Public test cases** are the examples students see. **Hidden ones**, reference solutions and drafts reach administrators only.
 - Challenge text is Markdown; raw HTML shows as text and images aren't loaded.
-- Versions show as **not validated**: reference solutions aren't run until code execution exists (Phase 8).
+- A published version is **validated** by running its reference solution in the sandbox with GNU g++. Until it passes, submissions wait; a published version can't be fixed, only replaced by a new one.
 
 ## Submissions in brief
 
 Full contract: [docs/api-contracts.md](docs/api-contracts.md) §7.2; lifecycle and recovery in [docs/submission-lifecycle.md](docs/submission-lifecycle.md).
 
 - A verified student submits C++17 source (≤ 64 KB) from a challenge page, for the version they read. Up to 5 a minute and 100 a day.
-- **Nothing is run or graded yet.** Submissions are saved and stay _Queued_; there are no verdicts.
+- With the sandbox, each submission is compiled with GNU g++ 14 (C++17) and run against every test: _Accepted_, _Wrong answer_, _Compilation error_, _Time limit exceeded_, _Runtime error_ or _Memory limit exceeded_. Without it, submissions stay _Queued_.
+- For the example tests a student sees each result and their output; hidden tests only as how many passed.
 - MongoDB is the source of truth. If Redis loses jobs, the worker rebuilds them; a platform failure never counts against a student, who can retry.
 - Only the student sees their source code. Unsubmitted code stays in the browser tab's memory.
 
@@ -189,6 +209,10 @@ npm run test:integration
 npx playwright install chromium   # once
 npm run infra:up                  # MongoDB + Redis must be running
 npm run test:e2e
+
+# The real sandbox (after sandbox:up and sandbox:build; redis-test running)
+npm run test:exec                 # isolation, limits, verdicts, worker end to end
+npm run test:e2e:exec             # grading journeys in the browser
 ```
 
 - The first `npm test` downloads a MongoDB 7.0.48 binary (~70 MB) for the in-memory test database.

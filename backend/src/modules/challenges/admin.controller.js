@@ -1,6 +1,6 @@
 import { sendSuccess } from '../../lib/response.js';
 
-export function createAdminChallengesController({ queries, authoring, lifecycle }) {
+export function createAdminChallengesController({ queries, authoring, lifecycle, validation }) {
   /** The actor is always the session's user; used only for the audit log. */
   const actor = (req) => ({ id: req.user.id, role: req.user.role });
 
@@ -30,6 +30,13 @@ export function createAdminChallengesController({ queries, authoring, lifecycle 
     async testCase(req, res) {
       const { id, number, testId } = req.valid.params;
       return sendSuccess(res, await queries.testCase(id, number, testId));
+    },
+
+    /** 202: the worker checks it later; the version page shows the outcome. */
+    async requestValidation(req, res) {
+      const { id, number } = req.valid.params;
+      await validation.request(actor(req), id, number);
+      return sendSuccess(res, { requested: true }, { status: 202 });
     },
 
     async create(req, res) {

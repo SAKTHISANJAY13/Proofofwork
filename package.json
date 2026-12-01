@@ -31,7 +31,13 @@
     "seed:challenges": "npm run seed:challenges -w backend --",
     "db:reconcile-claims": "npm run db:reconcile-claims -w backend",
     "admin:create": "npm run admin:create -w backend --",
-    "test:e2e": "playwright test -c e2e/playwright.config.js"
+    "sandbox:up": "node scripts/sandbox.mjs up",
+    "sandbox:build": "node scripts/sandbox.mjs build",
+    "sandbox:verify": "node scripts/sandbox.mjs verify",
+    "sandbox:down": "node scripts/sandbox.mjs down",
+    "test:exec": "npm run test:exec -w worker",
+    "test:e2e": "playwright test -c e2e/playwright.config.js",
+    "test:e2e:exec": "E2E_SANDBOX=1 playwright test -c e2e/playwright.config.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

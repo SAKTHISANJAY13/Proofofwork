@@ -14,6 +14,7 @@ import { formatDate } from '../../../../utils/formatDate.js';
 import { adminChallengesApi } from '../api.js';
 import LifecyclePanel from '../components/LifecyclePanel.jsx';
 import TestList from '../components/TestList.jsx';
+import ValidationSection from '../components/ValidationSection.jsx';
 import { historyLabel, versionSummary } from '../labels.js';
 
 function Overview({ id, notice, search }) {
@@ -82,10 +83,20 @@ function Overview({ id, notice, search }) {
             {shown.limits.timeLimitMs} ms · {shown.limits.memoryLimitMb} MB
           </Detail>
           <Detail label="Reference solution" empty="None">
-            {shown.referenceSolution && 'Stored, not checked yet'}
+            {shown.referenceSolution &&
+              (challenge.draft ? 'Stored; checked after publishing' : 'Stored')}
           </Detail>
         </dl>
       </Section>
+
+      {challenge.current && (
+        <ValidationSection
+          key={challenge.current.number}
+          challengeId={id}
+          version={challenge.current}
+          onRefresh={reload}
+        />
+      )}
 
       <TestList challenge={challenge} onChanged={setData} onOutOfDate={reload} />
 

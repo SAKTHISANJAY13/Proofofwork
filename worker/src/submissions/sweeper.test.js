@@ -117,7 +117,7 @@ describe('delivering waiting submissions', () => {
     const failed = await add();
     for (let i = 0; i < 3; i += 1) {
       const { token } = await claimSubmission(failed._id, { workerId: 'w', now: clock.now() });
-      await releaseSubmission(failed._id, { token, now: clock.now() });
+      await releaseSubmission(failed._id, { token, now: clock.now(), fault: true });
     }
     clock.advance(MINUTE);
     expect(await sweep()).toEqual(QUIET);
@@ -149,26 +149,23 @@ describe('recovering expired leases', () => {
     expect(await stored(_id)).toMatchObject({ state: 'QUEUED', claims: 1, lease: null });
   });
 
-  it('ends in INTERNAL_ERROR after the third lost claim and delivers no more', async () => {
+  it('ends in INTERNAL_ERROR after the tenth lost claim and delivers no more', async () => {
     const { sweep, add, clock, delivered } = setup();
     const { _id } = await add();
     const reports = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await claimSubmission(_id, { workerId: 'crashed', now: clock.now() });
       clock.advance(2 * MINUTE);
       reports.push(await sweep());
       clock.advance(10 * MINUTE);
     }
-    expect(reports.map((r) => [r.requeued, r.failed])).toEqual([
-      [1, 0],
-      [1, 0],
-      [0, 1],
-    ]);
+    expect(reports.map((r) => [r.requeued, r.failed])).toEqual([...Array(9).fill([1, 0]), [0, 1]]);
     expect(await sweep()).toEqual(QUIET);
     expect(delivered).toEqual([]);
     expect(await stored(_id)).toMatchObject({
       state: 'INTERNAL_ERROR',
-      claims: 3,
+      claims: 10,
+      faults: 0,
       verdict: null,
     });
   });

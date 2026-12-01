@@ -4,8 +4,11 @@ import {
   QUEUES,
   createRecoveringQueue,
   emailJobSchema,
+  ensureValidationJob,
   evaluationJobId,
   evaluationJobSchema,
+  validationJobId,
+  validationJobSchema,
 } from './index.js';
 
 const userId = '0123456789abcdef01234567';
@@ -98,6 +101,52 @@ describe('evaluation job contract', () => {
       removeOnFail: true,
     });
     expect(QUEUES.EVALUATION).toBe('evaluation');
+  });
+});
+
+describe('validation job contract', () => {
+  const challengeVersionId = userId;
+
+  it('carries a version id and nothing else', () => {
+    expect(validationJobSchema.parse({ challengeVersionId })).toEqual({ challengeVersionId });
+    for (const extra of [
+      { referenceSolution: 'int main(){}' },
+      { tests: [] },
+      { requestedBy: userId },
+    ]) {
+      expect(validationJobSchema.safeParse({ challengeVersionId, ...extra }).success).toBe(false);
+    }
+    expect(validationJobSchema.safeParse({}).success).toBe(false);
+    expect(validationJobSchema.safeParse({ challengeVersionId: 'nope' }).success).toBe(false);
+  });
+
+  it('keeps one waiting job per version, replacing one that will never run', async () => {
+    expect(QUEUES.VALIDATION).toBe('validation');
+    expect(validationJobId(challengeVersionId)).not.toContain(':');
+    const added = [];
+    let existing = null;
+    const queue = {
+      getJob: async () => existing,
+      add: async (...args) => added.push(args),
+    };
+    expect(await ensureValidationJob(queue, challengeVersionId)).toBe('added');
+    expect(added).toEqual([
+      [
+        'validate',
+        { challengeVersionId },
+        { ...EVALUATION_JOB_OPTIONS, jobId: `version-${challengeVersionId}` },
+      ],
+    ]);
+    existing = { getState: async () => 'waiting' };
+    expect(await ensureValidationJob(queue, challengeVersionId)).toBe('present');
+    let removed = 0;
+    existing = { getState: async () => 'failed', remove: async () => (removed += 1) };
+    expect(await ensureValidationJob(queue, challengeVersionId)).toBe('added');
+    expect([removed, added.length]).toEqual([1, 2]);
+  });
+
+  it('refuses a bad id before touching the queue', async () => {
+    await expect(ensureValidationJob({}, 'nope')).rejects.toThrow();
   });
 });
 

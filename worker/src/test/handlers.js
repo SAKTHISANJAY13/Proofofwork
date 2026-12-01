@@ -1,5 +1,5 @@
 /**
- * Scripted stand-ins for the evaluation handler Phase 8 will provide, so coordination
+ * Scripted stand-ins for the evaluation handler, so coordination
  * can be tested. Tests only: runtime code never imports this folder
  * (noExecution.test.js), and none of these looks at source code.
  */

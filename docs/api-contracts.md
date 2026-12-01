@@ -210,11 +210,11 @@ Published challenges only. Read-only. Unverified accounts may read. Limit: 120 r
 
 `examples` are the version's public test cases, in test order. Nothing else about test cases is returned: no hidden data, ids or counts; no reference solution, change note, draft or earlier version. `publishedAt` is the first publication.
 
-Solved/attempted filters (`progress`), `myProgress` and `myAttempts` wait for evaluation (P7-14). A student's attempts at one challenge are `GET /api/submissions?challenge=<slug>`. A student who submitted against a version can still read it after the challenge changed or was archived, through §7.2 (P7-10); this page stays `404`/`410`.
+Solved/attempted filters (`progress`), `myProgress` and `myAttempts` are deferred (P7-14). A student's attempts at one challenge are `GET /api/submissions?challenge=<slug>`. A student who submitted against a version can still read it after the challenge changed or was archived, through §7.2 (P7-10); this page stays `404`/`410`.
 
-### 7.2 `/api/submissions` — students, own submissions only (implemented in Phase 7)
+### 7.2 `/api/submissions` — students, own submissions only (implemented in Phases 7 and 8)
 
-**Nothing is compiled, run or graded.** A `202` means the submission is stored. `verdict` is always `null`, and with no evaluator installed submissions stay `QUEUED`.
+A `202` means the submission is stored, not judged. Judging happens later in the worker (submission-lifecycle §6); without a sandbox configured there, submissions stay `QUEUED`.
 
 Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-store`. A submission of another student answers exactly like one that doesn't exist: `404`. Employers and administrators have no access to submissions.
 
@@ -222,8 +222,8 @@ Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-
 |---|---|---|---|---|---|
 | SU1 | `POST /` | *verified* | `{challenge, version, language, sourceCode, requestId}` | `202` summary | `404` no such published challenge · `410 GONE` archived · `409 CHALLENGE_UPDATED` · `409 CONFLICT` request id reused differently · `413` · `503` limits unavailable |
 | SU2 | `GET /` | — | `challenge` (slug), `cursor`, `limit` (1–50, default 20). Unknown or repeated parameters → `400` | `200 [summary]`, newest first; `meta: {nextCursor, limit}` | — |
-| SU3 | `GET /:id` | — | — | `200` summary + `sourceCode`, `sourceBytes` | `404` |
-| SU4 | `GET /:id/status` | — | — | `200 {id, state, verdict, attempt, retryId, canRetry, stateChangedAt}` | `404` |
+| SU3 | `GET /:id` | — | — | `200` summary + `sourceCode`, `sourceBytes`, `evaluation` (below, or `null`) | `404` |
+| SU4 | `GET /:id/status` | — | — | `200 {id, state, verdict, testsPassed, testsTotal, attempt, retryId, canRetry, stateChangedAt}` | `404` |
 | SU5 | `GET /:id/challenge` | — | — | `200` the challenge page (§7.1) **of the version submitted against**, plus `status` (`PUBLISHED`\|`ARCHIVED`) and `isCurrent` | `404` |
 | SU6 | `POST /:id/retry` | *verified* | `{}` or no body | `202` summary of the **new** submission, or of the existing retry | `404` · `409 CONFLICT` unless `INTERNAL_ERROR` · `503` |
 
@@ -244,7 +244,7 @@ Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-
 ```
 ```json
 // 202, and one row of the history
-{ "data": { "id": "665f…", "state": "QUEUED", "verdict": null,
+{ "data": { "id": "665f…", "state": "QUEUED", "verdict": null, "testsPassed": null, "testsTotal": null,
   "attempt": 1, "retryOf": null, "retryId": null, "canRetry": false,
   "challenge": { "slug": "sum-two", "title": "Sum Two Numbers", "status": "PUBLISHED" },
   "version": 2, "language": "cpp17",
@@ -257,11 +257,31 @@ Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-
 ```
 
 - `challenge.title` is the title of the pinned version.
-- `state`: `QUEUED`, `PROCESSING` or `INTERNAL_ERROR` (submission-lifecycle §1).
-- Never returned: internal challenge, version or skill ids; claims, leases, delivery data or failure reason; anything about hidden tests. Source code appears in SU3 only.
+- `state`: `QUEUED`, `PROCESSING`, `COMPLETED` or `INTERNAL_ERROR` (submission-lifecycle §1).
+- `verdict`, `testsPassed` and `testsTotal` are `null` unless `COMPLETED`. `verdict`: `ACCEPTED`, `WRONG_ANSWER`, `COMPILATION_ERROR`, `TIME_LIMIT_EXCEEDED`, `RUNTIME_ERROR` or `MEMORY_LIMIT_EXCEEDED`.
+- Never returned: internal challenge, version, skill or test ids; claims, faults, leases, delivery data or failure reason; the score, worker, image or runtime; anything about a hidden test beyond the counts below. Source code appears in SU3 only; compiler messages, which can quote it, too.
 - `410` and `409 CHALLENGE_UPDATED` are decided by the transaction's snapshot: a submission that overlaps an archive or a publish can still answer `202`, pinned to the version it named (submission-lifecycle §2).
 - A request repeated with the same `requestId` and content answers `202` with the same submission, even if the challenge has changed since. Nothing is stored or delivered twice.
 - **Limits:** SU1 and SU6 share **5 per minute and 100 per 24 hours** per student, counting refused and repeated requests; if Redis is down they answer `503`. Reads: 240 per minute per student, allowed if Redis is down.
+
+**Evaluation (SU3, implemented in Phase 8):**
+
+```json
+{ "compiler": "GNU g++ 14.2.0 -std=c++17 -O2 -static",
+  "evaluatedAt": "2026-11-30T10:00:04.000Z",
+  "compileOutput": null,
+  "firstFailure": { "visibility": "HIDDEN", "verdict": "WRONG_ANSWER" },
+  "runtimeError": null,
+  "cpuTimeMs": 10, "memoryKb": 3480,
+  "publicTests": [ { "number": 1, "verdict": "ACCEPTED", "cpuTimeMs": 10, "memoryKb": 3480,
+      "outputTooLarge": false, "output": "3\n", "outputTruncated": false } ],
+  "hiddenTests": { "total": 2, "passed": 1 } }
+```
+
+- `publicTests` are in the order of the challenge's examples; `output` is at most 2 KB. After a compilation error their verdicts are `null`.
+- Hidden tests appear only as `hiddenTests` (S5, P8-7).
+- `cpuTimeMs` and `memoryKb` are the largest over **public** tests (`null` if none ran), and `runtimeError` (`{signal, exitCode}`) is given only when the first failure is public: a program chooses these, and on a hidden test they could carry its data out.
+- `compileOutput`: compiler messages about the submitted file, at most 16 KB.
 
 ## 8. Evidence (student) — `/api/evidence/me`
 
@@ -404,6 +424,7 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 | C13 | `POST /:id/publish` | `{revision, changeNote?}` | `200` detail |
 | C14 | `POST /:id/archive` | `{revision}` | `200` detail |
 | C15 | `DELETE /:id` | `{revision}` | `204`; only a never-published challenge |
+| C16 | `POST /:id/versions/:number/validate` | `{}` (no revision: nothing about the challenge changes) | `202 {requested: true}`: the worker checks a published version later (Phase 8). `409 CONFLICT` for a draft · `503` if it can't be queued |
 
 **Errors** (besides `400`/`401`/`403`): `404 NOT_FOUND` · `409 CONFLICT` (not allowed in this state; a taken address; changing the address or difficulty after publication) · `409 STALE_REVISION` · `409 NOT_PUBLISHABLE` with `details: [{path, message}]` · `409 SKILL_INACTIVE` · `409 TEST_LIMIT` · `413`.
 
@@ -411,7 +432,9 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 
 **Detail:** the summary plus `{revision, archivedAt, draft, current, versions: [{number, state, publishedAt, validatedAt, changeNote}], publishIssues, history: [{action, at, version, change}]}`. `draft` and `current` are versions or `null`; `publishIssues` is what blocks publishing the draft (`null` without one).
 
-**Version:** `{number, state, title, statement, inputFormat, outputFormat, constraints, difficulty, skills, limits, languages, referenceSolution, tests, changeNote, publishedAt, validatedAt}`, with `tests: [{id, order, visibility, inputBytes, outputBytes, inputPreview, outputPreview, explanation}]` (previews are the first 200 characters).
+**Version:** `{number, state, title, statement, inputFormat, outputFormat, constraints, difficulty, skills, limits, languages, referenceSolution, tests, changeNote, publishedAt, validatedAt, validation}`, with `tests: [{id, order, visibility, inputBytes, outputBytes, inputPreview, outputPreview, explanation}]` (previews are the first 200 characters).
+
+**`validation`** is the newest check of the reference solution, or `null`: `{status: PASSED|FAILED, reason: NO_REFERENCE_SOLUTION|COMPILATION_FAILED|TESTS_FAILED|null, compileOutput, tests: [{number, visibility, verdict, cpuTimeMs, memoryKb}], maxCpuTimeMs, maxMemoryKb, slow, compiler, finishedAt}`.
 
 **Validation** (strict zod; unknown fields such as `status` or `skillIds` are rejected):
 
@@ -435,7 +458,6 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 | GET | `/users` | `q, role, status, cursor` |
 | PATCH | `/users/:id/status` | `{status: ACTIVE\|SUSPENDED, reason}` (audited) |
 | GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: INACTIVE` instead of DELETE) |
-| POST | `/challenges/:id/validate` | Phase 8: runs the reference solution against a version's tests and sets `validatedAt` |
 | PATCH | `/challenges/:id/tags` | Phase 13: `{skillIds, retroactive: boolean, reason}` (E6) |
 | POST | `/challenges/:id/regrade` | Phase 13: `{scope: all\|latestPerStudent}`; queues low-priority evaluation jobs. Which version to judge against is decided then |
 | GET | `/evaluations` | `state, verdict, challengeId, since, cursor`: monitor |

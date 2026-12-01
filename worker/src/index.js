@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
+import { createGrading } from './evaluation/runtime.js';
 import { createShutdown } from './lifecycle.js';
 import { createQueueConsumers } from './queues/index.js';
 import { createSubmissionRecovery } from './submissions/index.js';
@@ -19,8 +20,18 @@ const logger = createLogger({
   roles: env.WORKER_ROLES,
 });
 
-const usesDb = env.WORKER_ROLES.includes('jobs');
-const consumers = createQueueConsumers({ roles: env.WORKER_ROLES, env, logger });
+// Submissions are evaluated only with a sandbox configured (validated in env.js).
+const grading =
+  env.WORKER_ROLES.includes('execution') && env.SANDBOX_IMAGE
+    ? createGrading({ env, logger })
+    : null;
+const usesDb = env.WORKER_ROLES.includes('jobs') || grading !== null;
+const consumers = createQueueConsumers({
+  roles: env.WORKER_ROLES,
+  env,
+  logger,
+  ...grading?.consumers,
+});
 const recovery = env.WORKER_ROLES.includes('jobs')
   ? createSubmissionRecovery({ env, logger })
   : null;

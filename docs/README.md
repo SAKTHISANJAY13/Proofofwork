@@ -2,7 +2,7 @@
 
 ProofWork is a skill verification and talent discovery platform built on evidence. Students prove skills by solving coding challenges. The platform turns their evaluated submissions into skill evidence that can be traced back to its source. Employers then find candidates by what those candidates have demonstrated.
 
-> **Status:** Phases 1–7 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, challenge management, and submissions with a recoverable queue. Nothing runs or grades code yet: next is Phase 8 (sandboxed execution). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
+> **Status:** Phases 1–8 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, challenge management, submissions with a recoverable queue, and sandboxed code execution with grading. Execution is approved for **local development only**. Next is Phase 9 (the evidence engine). See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
 
 ## Reading order
 
@@ -12,14 +12,14 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 | 2 | [architecture.md](architecture.md) | System shape, frontend, backend, worker, local vs production infrastructure, architecture decision records (ADRs) |
 | 3 | [database-design.md](database-design.md) | Collections, fields, relationships, indexes, constraints, deletion |
 | 4 | [api-contracts.md](api-contracts.md) | Every endpoint, request/response format, errors, authorization |
-| 5 | [submission-lifecycle.md](submission-lifecycle.md) | Submit → store → queue → claim, recovery and retries; the approved design for execution and evidence |
+| 5 | [submission-lifecycle.md](submission-lifecycle.md) | Submit → store → queue → claim → evaluate, validation, recovery and retries; the approved design for evidence |
 | 6 | [evidence-rules.md](evidence-rules.md) | The deterministic evidence engine, rules v1, idempotency, traceability |
-| 7 | [execution-security.md](execution-security.md) | Threat model and sandbox design for untrusted C++ code |
+| 7 | [execution-security.md](execution-security.md) | The sandbox for untrusted C++ code, its limits, threats, what was verified and what wasn't |
 | 8 | [auth-design.md](auth-design.md) | Authentication, sessions, CSRF, role and resource authorization |
 | 9 | [testing-strategy.md](testing-strategy.md) | Test levels, tools, required scenarios |
 | 10 | [deployment.md](deployment.md) | Local development stack, the zero-budget path, production requirements |
 | 11 | [roadmap.md](roadmap.md) | Phased implementation plan with dependencies and exit criteria |
-| 12 | [open-decisions.md](open-decisions.md) | Approved decisions (E/P/S/D/R/Q/P4/P5 IDs) and remaining questions |
+| 12 | [open-decisions.md](open-decisions.md) | Approved decisions (E/P/S/D/R/Q/P4–P8 IDs) and remaining questions |
 
 ## Non-negotiable rules (summary)
 

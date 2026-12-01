@@ -1,11 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
-import { E2E } from './config.js';
+import { E2E, WITH_SANDBOX } from './config.js';
 
 /**
  * End-to-end tests against the REAL stack: Vite frontend, Express API, the worker
  * (email via console transport), local MongoDB and Redis from docker compose.
  *
  *   npm run infra:up && npm run test:e2e
+ *   npm run sandbox:up && npm run sandbox:build && npm run test:e2e:exec
  */
 const apiEnv = {
   NODE_ENV: 'development',
@@ -18,6 +19,10 @@ const apiEnv = {
 
 export default defineConfig({
   testDir: './tests',
+  // Grading needs the sandbox; the other journeys expect submissions to stay queued.
+  ...(WITH_SANDBOX
+    ? { testMatch: '**/evaluation.spec.js' }
+    : { testIgnore: '**/evaluation.spec.js' }),
   fullyParallel: false,
   workers: 1, // one shared stack; tests run in order
   retries: 0,

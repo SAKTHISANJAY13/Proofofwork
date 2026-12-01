@@ -22,6 +22,7 @@ import {
   toSubmissionStatus,
   toSubmissionSummary,
 } from './submissions.serializers.js';
+import { resultsOf } from './submissionResults.js';
 
 const CURSOR_SCOPE = 'submissions';
 
@@ -71,7 +72,7 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
   }
 
   async function views(submissions, serialize) {
-    const [describe, retryId] = await Promise.all([
+    const [describe, retryId, result] = await Promise.all([
       describePinnedVersions(
         submissions.map((s) => ({
           challengeId: s.challengeId,
@@ -79,6 +80,7 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
         })),
       ),
       retriesOf(submissions),
+      resultsOf(submissions, { detail: serialize === toSubmissionDetail }),
     ]);
     return submissions.map((s) =>
       serialize(s, {
@@ -87,6 +89,7 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
           challengeVersionId: s.challengeSnapshot.challengeVersionId,
         }),
         retryId: retryId(s),
+        result: result(s),
       }),
     );
   }
@@ -150,7 +153,7 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
   return {
     /**
      * Store a submission, pinned to the version the student read, and offer it to the
-     * queue. Nothing is compiled, run or judged.
+     * queue. Nothing is compiled, run or judged here: that is the worker's sandbox.
      */
     create(studentId, input) {
       const sourceHash = hashSource(input.sourceCode);
@@ -275,8 +278,14 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
 
     async status(studentId, submissionId) {
       const submission = await own(studentId, submissionId);
-      const retryId = (await retriesOf([submission]))(submission);
-      return toSubmissionStatus(submission, { retryId });
+      const [retryId, result] = await Promise.all([
+        retriesOf([submission]),
+        resultsOf([submission]),
+      ]);
+      return toSubmissionStatus(submission, {
+        retryId: retryId(submission),
+        result: result(submission),
+      });
     },
 
     /** The public part of the version this submission was sent for (P7-10). */

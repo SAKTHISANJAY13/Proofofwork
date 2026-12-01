@@ -44,6 +44,7 @@ import { createChallengeLifecycle } from './modules/challenges/lifecycle.service
 import { createAdminChallengesController } from './modules/challenges/admin.controller.js';
 import { createStudentChallengeQueries } from './modules/challenges/studentQueries.service.js';
 import { createChallengesController } from './modules/challenges/challenges.controller.js';
+import { createChallengeValidationRequests } from './modules/challenges/validation.service.js';
 import {
   createAdminChallengesRouter,
   createChallengesRouter,
@@ -69,6 +70,7 @@ const SUBMISSIONS = '/api/submissions';
  * @param {object} deps.health health check functions
  * @param {{ enqueue: Function }} deps.emailQueue
  * @param {{ deliver: (submissionId: string) => Promise<void> }} deps.submissionQueue
+ * @param {{ request: (challengeVersionId: string) => Promise<void> }} deps.validationQueue
  * @param {import('ioredis').Redis | null} [deps.rateLimitRedis] null → in-memory store
  * @param {{ now: () => Date }} [deps.clock]
  * @param {object} [deps.deletionSteps] override (tests only)
@@ -79,6 +81,7 @@ export function createApp({
   health,
   emailQueue,
   submissionQueue,
+  validationQueue,
   rateLimitRedis = null,
   clock = systemClock,
   deletionSteps,
@@ -228,6 +231,7 @@ export function createApp({
         queries: createAdminChallengeQueries({ env }),
         authoring: createChallengeAuthoring({ clock }),
         lifecycle: createChallengeLifecycle({ clock }),
+        validation: createChallengeValidationRequests({ logger, clock, validationQueue }),
       }),
       authenticate,
     }),

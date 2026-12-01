@@ -17,6 +17,10 @@ const rolesSchema = z
   ])
   .pipe(z.array(z.enum(WORKER_ROLES)).min(1, 'at least one role is required'));
 
+/** An optional setting; left empty in a .env file, it is unset. */
+const optionalValue = (schema) =>
+  z.preprocess((value) => (value === '' ? undefined : value), schema.optional());
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -41,12 +45,37 @@ const envSchema = z
 
     // jobs role: how often to recover submissions (expired leases, undelivered jobs)
     SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
+
+    // execution role: the sandbox VM (npm run sandbox:build prints both). Without
+    // them nothing is evaluated.
+    SANDBOX_DOCKER_SOCKET: optionalValue(
+      z.string().regex(/^\//, 'must be the full path of the sandbox VM’s Docker socket'),
+    ),
+    // The exact image, by its id: a tag could be moved to something else.
+    SANDBOX_IMAGE: optionalValue(
+      z.string().regex(/^sha256:[0-9a-f]{64}$/, 'must be an image id: sha256:<64 hex characters>'),
+    ),
   })
   .superRefine((env, ctx) => {
     if (env.WORKER_ROLES.includes('jobs')) {
       for (const key of ['REDIS_URL', 'MONGODB_URI', 'JOB_PAYLOAD_KEY', 'APP_BASE_URL']) {
         if (!env[key])
           ctx.addIssue({ code: 'custom', path: [key], message: 'required for the jobs role' });
+      }
+    }
+    const sandbox = ['SANDBOX_DOCKER_SOCKET', 'SANDBOX_IMAGE'];
+    if (env.WORKER_ROLES.includes('execution') && sandbox.some((key) => env[key])) {
+      for (const key of [...sandbox, 'REDIS_URL', 'MONGODB_URI']) {
+        if (!env[key])
+          ctx.addIssue({ code: 'custom', path: [key], message: 'required to evaluate code' });
+      }
+      // The sandbox has not been reviewed for running strangers' code (P8-1).
+      if (env.NODE_ENV === 'production') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SANDBOX_IMAGE'],
+          message: 'code evaluation is for local development only',
+        });
       }
     }
     // The console transport prints emails (including links) to the terminal.

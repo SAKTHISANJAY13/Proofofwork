@@ -17,7 +17,7 @@ const within = (value, min, max) => value >= min && value <= max;
 
 /**
  * What still stops a draft from being published (P6-1: structure only; whether a
- * reference solution passes the tests is checked from Phase 8).
+ * reference solution passes the tests is checked afterwards, by the worker).
  *
  * @param {object} version the draft
  * @param {object[]} skills the skill documents its skillIds point at

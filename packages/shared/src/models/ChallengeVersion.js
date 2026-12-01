@@ -64,7 +64,7 @@ const challengeVersionSchema = new mongoose.Schema(
     },
     languages: { type: [{ type: String, enum: LANGUAGES }], default: () => [...LANGUAGES] },
     tests: { type: [testRefSchema], default: [] },
-    // Admin only; stored, never run before Phase 8.
+    // Admin only; run only in the sandbox, to validate the version (P8-6).
     referenceSolution: {
       type: new mongoose.Schema(
         { language: { type: String, enum: LANGUAGES }, sourceCode: String },
@@ -75,7 +75,7 @@ const challengeVersionSchema = new mongoose.Schema(
     },
     changeNote: { type: String, default: null, maxlength: CHALLENGE_LIMITS.CHANGE_NOTE_MAX },
     publishedAt: { type: Date, default: null },
-    // When the reference solution passed these tests. Phase 8 sets it (P6-1).
+    // When the reference solution first passed these tests; the worker sets it (P8-6).
     validatedAt: { type: Date, default: null },
   },
   { timestamps: true },
@@ -87,8 +87,26 @@ challengeVersionSchema.index(
   { challengeId: 1 },
   { unique: true, partialFilterExpression: { state: VERSION_STATE.DRAFT } },
 );
+/**
+ * The one change a published version allows (P8-6): recording, once, that its
+ * reference solution passed. Exactly `updateOne` with `$set: {validatedAt}` on a
+ * version that has none yet; nothing else may ride along.
+ */
+function recordsValidation(hook, query) {
+  if (hook !== 'updateOne' || query.getOptions().upsert) return false;
+  const filter = query.getFilter();
+  const update = query.getUpdate() ?? {};
+  return (
+    filter.state === VERSION_STATE.PUBLISHED &&
+    filter.validatedAt === null &&
+    Object.keys(update).join() === '$set' &&
+    Object.keys(update.$set ?? {}).join() === 'validatedAt' &&
+    update.$set.validatedAt instanceof Date
+  );
+}
+
 guardImmutablePaths(challengeVersionSchema, ['challengeId', 'number']);
-guardDraftOnly(challengeVersionSchema, VERSION_STATE.DRAFT);
+guardDraftOnly(challengeVersionSchema, VERSION_STATE.DRAFT, { allow: recordsValidation });
 
 export const ChallengeVersion =
   mongoose.models.ChallengeVersion || mongoose.model('ChallengeVersion', challengeVersionSchema);

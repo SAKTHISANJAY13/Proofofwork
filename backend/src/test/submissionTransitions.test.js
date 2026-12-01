@@ -29,7 +29,17 @@ async function setup() {
 }
 
 /** Everything that was sent; transitions must leave it alone. */
-const PROCESSING_FIELDS = ['state', 'claims', 'lease', 'dispatch', 'failure', 'stateChangedAt'];
+const PROCESSING_FIELDS = [
+  'state',
+  'claims',
+  'faults',
+  'lease',
+  'dispatch',
+  'failure',
+  'stateChangedAt',
+  'verdict',
+  'evaluationId',
+];
 const sent = (doc) =>
   Object.fromEntries(Object.entries(doc).filter(([key]) => !PROCESSING_FIELDS.includes(key)));
 
@@ -119,30 +129,86 @@ describe('releasing', () => {
     }
   });
 
-  it('gives up after the third claim: INTERNAL_ERROR, no verdict, never claimable again', async () => {
+  it('doubles the wait with every claim, up to five minutes', async () => {
     const { clock, _id, claim } = await setup();
-    const before = sent(await stored(_id));
-    const states = [];
-    for (let i = 0; i < 3; i += 1) {
+    const waits = [];
+    for (let i = 0; i < 9; i += 1) {
       const { token } = await claim();
-      states.push(await releaseSubmission(_id, { token, now: clock.now() }));
+      await releaseSubmission(_id, { token, now: clock.now() });
+      waits.push(((await stored(_id)).dispatch.nextAttemptAt - clock.now()) / SECOND);
     }
-    expect(states).toEqual(['QUEUED', 'QUEUED', 'INTERNAL_ERROR']);
-    const doc = await stored(_id);
-    expect(doc).toMatchObject({
-      state: 'INTERNAL_ERROR',
-      claims: 3,
-      lease: null,
-      verdict: null,
-      failure: { reason: 'CLAIMS_EXHAUSTED', at: clock.now() },
-      dispatch: { nextAttemptAt: null },
-    });
-    expect(sent(doc)).toEqual(before);
+    expect(waits).toEqual([15, 30, 60, 120, 240, 300, 300, 300, 300]);
+  });
 
+  /** Release a fresh claim `count` times; the states that came of it. */
+  async function releases({ clock, _id, claim }, count, options = {}) {
+    const states = [];
+    for (let i = 0; i < count; i += 1) {
+      const { token } = await claim();
+      states.push(await releaseSubmission(_id, { token, now: clock.now(), ...options }));
+    }
+    return states;
+  }
+
+  /** Nothing may ever touch it again. */
+  async function expectGivenUp({ clock, claim }) {
     clock.advance(24 * 60 * MINUTE);
     expect(await claim()).toBeNull();
     expect(await findDueSubmissions({ now: clock.now() })).toEqual([]);
     expect(await releaseExpiredLeases({ now: clock.now() })).toEqual({ requeued: [], failed: [] });
+  }
+
+  it('gives up after the tenth claim: INTERNAL_ERROR, no verdict, never claimable again', async () => {
+    const context = await setup();
+    const { clock, _id } = context;
+    const before = sent(await stored(_id));
+    const states = await releases(context, 10);
+    expect(states).toEqual([...Array(9).fill('QUEUED'), 'INTERNAL_ERROR']);
+    const doc = await stored(_id);
+    expect(doc).toMatchObject({
+      state: 'INTERNAL_ERROR',
+      claims: 10,
+      faults: 0,
+      lease: null,
+      verdict: null,
+      evaluationId: null,
+      failure: { reason: 'CLAIMS_EXHAUSTED', at: clock.now() },
+      dispatch: { nextAttemptAt: null },
+    });
+    expect(sent(doc)).toEqual(before);
+    await expectGivenUp(context);
+  });
+
+  it('gives up after the third fault, long before the claims run out', async () => {
+    const context = await setup();
+    const states = await releases(context, 3, { fault: true });
+    expect(states).toEqual(['QUEUED', 'QUEUED', 'INTERNAL_ERROR']);
+    expect(await stored(context._id)).toMatchObject({
+      claims: 3,
+      faults: 3,
+      verdict: null,
+      failure: { reason: 'EVALUATION_FAULTS', at: context.clock.now() },
+      dispatch: { nextAttemptAt: null },
+    });
+    await expectGivenUp(context);
+  });
+
+  it('counts faults across other releases, which add none', async () => {
+    const context = await setup();
+    await releases(context, 2, { fault: true });
+    await releases(context, 4);
+    expect(await stored(context._id)).toMatchObject({ state: 'QUEUED', claims: 6, faults: 2 });
+    expect(await releases(context, 1, { fault: true })).toEqual(['INTERNAL_ERROR']);
+    expect(await stored(context._id)).toMatchObject({ claims: 7, faults: 3 });
+  });
+
+  it('counts one fault when the same failed release is repeated', async () => {
+    const { clock, _id, claim } = await setup();
+    const { token } = await claim();
+    await Promise.all(
+      [0, 1, 2, 3].map(() => releaseSubmission(_id, { token, now: clock.now(), fault: true })),
+    );
+    expect(await stored(_id)).toMatchObject({ state: 'QUEUED', claims: 1, faults: 1 });
   });
 
   it('ignores a token that no longer holds it (late worker)', async () => {
@@ -204,21 +270,26 @@ describe('expired leases', () => {
     expect(await releaseExpiredLeases({ now: clock.now() })).toEqual({ requeued: [], failed: [] });
   });
 
-  it('are released, and count: the third one ends in INTERNAL_ERROR', async () => {
+  it('are released as a used claim and no fault: the tenth ends in INTERNAL_ERROR', async () => {
     const { clock, _id, claim } = await setup();
     const outcomes = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await claim();
       clock.advance(2 * MINUTE);
       outcomes.push(await releaseExpiredLeases({ now: clock.now() }));
     }
     const id = String(_id);
     expect(outcomes).toEqual([
-      { requeued: [id], failed: [] },
-      { requeued: [id], failed: [] },
+      ...Array(9).fill({ requeued: [id], failed: [] }),
       { requeued: [], failed: [id] },
     ]);
-    expect(await stored(_id)).toMatchObject({ state: 'INTERNAL_ERROR', claims: 3, verdict: null });
+    expect(await stored(_id)).toMatchObject({
+      state: 'INTERNAL_ERROR',
+      claims: 10,
+      faults: 0,
+      verdict: null,
+      failure: { reason: 'CLAIMS_EXHAUSTED' },
+    });
   });
 
   it('are released once by concurrent sweeps', async () => {

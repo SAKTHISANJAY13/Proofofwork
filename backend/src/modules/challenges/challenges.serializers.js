@@ -50,7 +50,7 @@ function toTestSummary(ref, index, preview) {
   };
 }
 
-export function toAdminVersion(version, { skillsById, previews }) {
+export function toAdminVersion(version, { skillsById, previews, validation }) {
   return {
     number: version.number,
     state: version.state,
@@ -78,6 +78,29 @@ export function toAdminVersion(version, { skillsById, previews }) {
     changeNote: version.changeNote,
     publishedAt: version.publishedAt,
     validatedAt: version.validatedAt,
+    validation: validation ? toAdminValidation(validation) : null,
+  };
+}
+
+/** The newest check of a version's reference solution (P8-6). Admin only. */
+export function toAdminValidation(validation) {
+  return {
+    status: validation.status,
+    reason: validation.reason,
+    compileOutput: validation.compileOutput,
+    // In test order.
+    tests: validation.tests.map((t, i) => ({
+      number: i + 1,
+      visibility: t.visibility,
+      verdict: t.verdict,
+      cpuTimeMs: t.cpuTimeMs,
+      memoryKb: t.memoryKb,
+    })),
+    maxCpuTimeMs: validation.maxCpuTimeMs,
+    maxMemoryKb: validation.maxMemoryKb,
+    slow: validation.slow,
+    compiler: validation.compiler,
+    finishedAt: validation.finishedAt,
   };
 }
 

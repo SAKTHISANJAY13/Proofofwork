@@ -13,8 +13,9 @@ const systemClock = Object.freeze({ now: () => new Date() });
 /**
  * Queue consumers, by role (docs/architecture.md §6):
  *   jobs      → 'email' (Phase 3); 'evidence' comes later
- *   execution → 'evaluation', only when given a handler. The product has none until
- *               Phase 8, so nothing is consumed and submissions stay queued.
+ *   execution → 'evaluation' and 'validation', only when given handlers, which exist
+ *               only when a sandbox is configured. Without them nothing is consumed
+ *               and submissions stay queued.
  *
  * stop() lets running email jobs finish, aborts evaluations so their claims are
  * released, and closes the connections.
@@ -25,9 +26,22 @@ const systemClock = Object.freeze({ now: () => new Date() });
  * @param {import('pino').Logger} deps.logger
  * @param {Function | null} [deps.evaluate] see processors/evaluation.js. The caller
  *   must have connected to MongoDB if it passes one
- * @param {object} [deps.evaluation] clock and lease timing for that processor
+ * @param {object} [deps.evaluation] further options for that processor
+ * @param {{ process: Function, stop: () => void } | null} [deps.validation] checks
+ *   published challenge versions (validation/processor.js)
+ * @param {{ start: (onChange: (usable: boolean) => void) => void,
+ *   stop: () => Promise<void> } | null} [deps.gate] if given, the execution role's
+ *   jobs are taken only while it says the sandbox is usable
  */
-export function createQueueConsumers({ roles, env, logger, evaluate = null, evaluation = {} }) {
+export function createQueueConsumers({
+  roles,
+  env,
+  logger,
+  evaluate = null,
+  evaluation = {},
+  validation = null,
+  gate = null,
+}) {
   const workers = [];
   const connections = [];
   let evaluator = null;
@@ -39,10 +53,11 @@ export function createQueueConsumers({ roles, env, logger, evaluate = null, eval
     return connection;
   }
 
-  function consume(queue, processor, { connectionName, concurrency, label }) {
+  function consume(queue, processor, { connectionName, concurrency, label, waiting = false }) {
     const worker = new Worker(queue, processor, {
       connection: connect(connectionName, { maxRetriesPerRequest: null }),
       concurrency,
+      autorun: !waiting,
     });
     worker.on('failed', (job, err) =>
       logger.error(
@@ -52,7 +67,18 @@ export function createQueueConsumers({ roles, env, logger, evaluate = null, eval
     );
     worker.on('error', (err) => logger.error({ err: err.message }, `${label} worker error`));
     workers.push(worker);
-    logger.info({ queue }, 'Consuming queue');
+    if (!waiting) logger.info({ queue }, 'Consuming queue');
+    return worker;
+  }
+
+  /** Take jobs only while the gate allows. Waiting jobs stay in the queue. */
+  function follow(worker, label) {
+    return (usable) => {
+      const change = usable ? worker.resume() : worker.pause(true);
+      Promise.resolve(change).catch((err) =>
+        logger.error({ err: err.message }, `Could not ${usable ? 'resume' : 'pause'} ${label}`),
+      );
+    };
   }
 
   return {
@@ -74,30 +100,49 @@ export function createQueueConsumers({ roles, env, logger, evaluate = null, eval
       }
       if (roles.includes('execution')) {
         if (!evaluate) {
-          logger.info('Execution role: no evaluator installed (Phase 8); submissions stay queued');
+          logger.info('Execution role: no sandbox configured; submissions stay queued');
         } else {
           evaluator = createEvaluationProcessor({
             clock: systemClock,
+            workerId: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`,
             ...evaluation,
             evaluate,
             logger,
-            workerId: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`,
           });
-          consume(QUEUES.EVALUATION, evaluator.process, {
-            connectionName: 'worker-evaluation',
-            concurrency: 1,
-            label: 'Evaluation',
-          });
+          const waiting = gate !== null;
+          const consuming = [
+            consume(QUEUES.EVALUATION, evaluator.process, {
+              connectionName: 'worker-evaluation',
+              concurrency: 1,
+              label: 'Evaluation',
+              waiting,
+            }),
+          ];
+          if (validation) {
+            consuming.push(
+              consume(QUEUES.VALIDATION, validation.process, {
+                connectionName: 'worker-validation',
+                concurrency: 1,
+                label: 'Validation',
+                waiting,
+              }),
+            );
+          }
+          const followers = consuming.map((worker) => follow(worker, 'the sandbox queues'));
+          gate?.start((usable) => followers.forEach((set) => set(usable)));
         }
       }
     },
 
     async stop() {
+      // The gate stops resuming at once; its checks end while the rest stops.
+      const gated = gate?.stop();
       // close() stops taking jobs at once and then waits for running ones, so the
       // evaluator is told to stop after it.
       const closing = workers.map((w) => w.close());
       evaluator?.stop();
-      await Promise.all(closing);
+      validation?.stop();
+      await Promise.all([...closing, gated]);
       for (const c of connections) c.disconnect();
       logger.info('Queue consumers stopped');
     },

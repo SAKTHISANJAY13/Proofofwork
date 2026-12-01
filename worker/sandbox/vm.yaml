@@ -1,0 +1,193 @@
+# The ProofWork sandbox VM (docs/execution-security.md). Student code runs only here,
+# inside gVisor containers. Create and start it with `npm run sandbox:up`.
+#
+# What matters in this file, and is checked by `npm run sandbox:verify`:
+#   - no folder of the host is mounted
+#   - the host's loopback services are unreachable
+#   - after set-up, the VM can't open connections to anything
+#   - only the Docker socket is forwarded to the host
+#
+# After changing it, delete the VM (`limactl delete proofwork-sandbox`) and run
+# `sandbox:up` again: Lima doesn't re-provision an existing one.
+
+minimumLimaVersion: 2.3.0
+
+vmType: vz
+arch: aarch64
+cpus: 2
+memory: 2GiB
+disk: 12GiB
+
+images:
+  - location: https://cloud.debian.org/images/cloud/trixie/20261103-2651/debian-13-genericcloud-arm64-20261103-2651.qcow2
+    arch: aarch64
+    digest: sha512:5d3ecec46fd29605db4084388a1e2eb82fd19a80202898f962840ea73793261de721e505e3877c829ae86c37fdd2f6c205b0b3b1337a89d0d4b98d9081adc0c2
+
+mounts: []
+upgradePackages: false
+containerd:
+  system: false
+  user: false
+
+networkOpts:
+  # Only possible with vmType vz. Services on the host's 127.0.0.1 (and its development
+  # MongoDB, which has no password) can't be reached from inside.
+  hostLoopback: false
+propagateProxyEnv: false
+
+ssh:
+  forwardAgent: false
+  forwardX11: false
+  loadDotSSHPubKeys: false
+
+user:
+  name: pwsandbox
+  comment: ProofWork sandbox
+
+timezone: ''
+audio:
+  device: none
+video:
+  display: none
+
+portForwards:
+  - guestSocket: /var/run/docker.sock
+    hostSocket: '{{.Dir}}/sock/docker.sock'
+  # No port of the VM is forwarded, whatever listens in it.
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    guestPortRange: [1, 65535]
+    proto: any
+    ignore: true
+
+provision:
+  - mode: yq
+    path: /etc/systemd/system/docker.socket.d/override.conf
+    format: ini
+    expression: .Socket.SocketUser="{{.User}}"
+
+  # Runs before Lima installs anything of its own. Lima needs rsync and would fetch
+  # whatever the image's ordinary mirror offers that day, so it is installed here at a
+  # fixed version, and Lima's own installing is switched off.
+  # Runs at every boot; does nothing once it has completed.
+  - mode: dependency
+    skipDefaultDependencyResolution: true
+    script: |
+      #!/bin/bash
+      set -eux -o pipefail
+      pinned=/var/lib/proofwork-sandbox/packages-pinned
+      [ -f "$pinned" ] && exit 0
+
+      export DEBIAN_FRONTEND=noninteractive
+      snapshot=20261123T000000Z
+      rsync_version=3.5.0+ds1-0+deb13u2
+
+      # Packages come from one frozen state of Debian, the image's as well.
+      cat > /etc/apt/sources.list.d/debian.sources <<EOF
+      Types: deb
+      URIs: https://snapshot.debian.org/archive/debian/$snapshot
+      Suites: trixie trixie-updates
+      Components: main
+      Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+      Types: deb
+      URIs: https://snapshot.debian.org/archive/debian-security/$snapshot
+      Suites: trixie-security
+      Components: main
+      Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+      EOF
+      rm -f /etc/apt/sources.list
+      echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99proofwork-snapshot
+      echo 'Acquire::Retries "5";' >> /etc/apt/apt.conf.d/99proofwork-snapshot
+
+      apt-get update
+      apt-get install -y --no-install-recommends "rsync=$rsync_version"
+
+      mkdir -p "$(dirname "$pinned")"
+      touch "$pinned"
+
+  # Runs at every boot; does nothing once set-up has completed.
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux -o pipefail
+      marker=/var/lib/proofwork-sandbox/provisioned
+      [ -f "$marker" ] && exit 0
+      # Nothing is installed unless the package sources were pinned first.
+      [ -f /var/lib/proofwork-sandbox/packages-pinned ]
+
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get install -y --no-install-recommends ca-certificates curl nftables
+
+      # gVisor, pinned by release and checksum. It goes in before Docker, whose
+      # configuration names it.
+      curl -fsSL --retry 5 -o /root/runsc.deb \
+        https://storage.googleapis.com/gvisor/releases/pool/20261123.2/binary-arm64/runsc.deb
+      echo '633a1b718446358d01694b66b4181e907c1d4392d2e1f781b09348ec40578945  /root/runsc.deb' \
+        | sha256sum -c -
+      apt-get install -y --no-install-recommends /root/runsc.deb
+      rm /root/runsc.deb
+
+      # The daemon is configured before it first starts.
+      mkdir -p /etc/docker
+      cat > /etc/docker/daemon.json <<'EOF'
+      {
+        "default-runtime": "runsc",
+        "runtimes": {
+          "runsc": { "path": "/usr/bin/runsc", "runtimeArgs": ["--network=none"] }
+        },
+        "labels": ["io.proofwork.sandbox-vm=1"],
+        "log-driver": "none",
+        "bridge": "none",
+        "iptables": false,
+        "ip6tables": false,
+        "ip-forward": false,
+        "userland-proxy": false,
+        "live-restore": false
+      }
+      EOF
+
+      apt-get install -y --no-install-recommends \
+        docker.io=26.1.5+dfsg1-9+deb13u1+b1 containerd=1.7.24~ds1-6+deb13u1
+
+      systemctl daemon-reload
+      systemctl enable docker containerd
+      systemctl reset-failed docker.service docker.socket || true
+      systemctl restart docker.socket docker.service
+      docker_runtime() { curl -s --unix-socket /var/run/docker.sock http://d/info; }
+      docker_runtime | grep -q '"DefaultRuntime":"runsc"'
+
+      # From here on the VM starts no connections: nothing downloads, nothing leaks.
+      cat > /etc/nftables.conf <<'EOF'
+      #!/usr/sbin/nft -f
+      flush ruleset
+      table inet proofwork {
+        chain output {
+          type filter hook output priority 0; policy drop;
+          oifname "lo" accept
+          ct state established,related accept
+          udp sport 68 udp dport 67 accept
+          udp sport 546 udp dport 547 accept
+          icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+        }
+        chain forward {
+          type filter hook forward priority 0; policy drop;
+        }
+      }
+      EOF
+      systemctl enable nftables
+      systemctl restart nftables
+
+      mkdir -p "$(dirname "$marker")"
+      touch "$marker"
+
+probes:
+  - script: |
+      #!/bin/bash
+      set -eu -o pipefail
+      if ! timeout 600s bash -c \
+        'until [ -f /var/lib/proofwork-sandbox/provisioned ]; do sleep 5; done'; then
+        echo >&2 'The sandbox VM was not set up'
+        exit 1
+      fi
+    hint: See /var/log/cloud-init-output.log in the VM

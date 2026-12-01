@@ -11,8 +11,8 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | MongoDB in tests | **mongodb-memory-server** `MongoMemoryReplSet` (transactions work) |
 | Redis / BullMQ in tests | Real Redis from `docker compose` (`redis-test` on port 6380). BullMQ is not mocked |
 | Frontend components | **React Testing Library** + jsdom |
-| End-to-end | **Playwright** (`e2e/`) against the real local stack. No stand-in executor: submissions stay queued, and failed ones are prepared in the E2E database. Phase 8 adds an `e2e:docker` profile |
-| Sandbox security | Vitest suite in `worker/test/attacks/`, run against the real `DockerExecutor` |
+| End-to-end | **Playwright** (`e2e/`) against the real local stack. `test:e2e`: no sandbox, so submissions stay queued and failed ones are prepared in the E2E database. `test:e2e:exec`: the grading journeys with the real sandbox. No stand-in executor |
+| Sandbox and execution | Vitest project `exec` (`worker/test/exec/`, programs in `worker/test/attacks/`) against the real sandbox VM. Adapter tests with a fake Docker daemon (`worker/src/sandbox/sandbox.test.js`) prove nothing about isolation |
 | Lint / format | ESLint + Prettier (`npm run lint`, `npm run format:check`). A pre-commit hook (lint-staged) is planned, not yet added |
 | Frontend HTTP | A fake backend (`frontend/src/test/fakeBackend.js`) replaces only the axios transport, so the real client (interceptors, CSRF, refresh) and real pages run in tests. `studentBackend.js`, `organizationBackend.js` and `challengeBackend.js` and `submissionBackend.js` add stateful fakes of those APIs |
 | Client/server parity | `rules.parity.test.js` in `features/students/`, `features/organizations/`, `features/admin/challenges/` and `features/submissions/` imports the server's rules, constants and serializers, and fails if the client copies (or the fake backend's response fields) drift |
@@ -25,8 +25,8 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | Unit: pure logic | `shared/evidence`, verdict mapping, output comparison, cursor encoding, effective-skill resolution, serializers | every worked example in evidence-rules §7; comparison edge cases (CRLF, trailing spaces, empty output) |
 | Unit: services | services with an in-memory replica set | last-owner invariant, claim uniqueness, evidence seq guard under simulated races |
 | API integration | routes → database | auth flows, role/resource authorization, validation errors, response format, pagination |
-| Queue / worker | API delivery → real BullMQ → coordinator → database, with scripted handlers that exist only in `worker/src/test/` | duplicate and dead jobs, Redis outage and data loss, lease expiry, shutdown, claim exhaustion, concurrent sweeps |
-| Execution | `DockerExecutor` with real g++ | AC / WA / CE / TLE / RE / MLE programs; attack corpus |
+| Queue / worker | API delivery → real BullMQ → coordinator → database, with scripted handlers or a scripted sandbox that exist only in `worker/src/test/` | duplicate and dead jobs, Redis outage and data loss, lease expiry, shutdown, faults and claim limits, sandbox outage, concurrent sweeps and workers |
+| Execution | the real sandbox with GNU g++ | every verdict; limits; attack programs; cleanup; Docker stopped; a killed worker |
 | E2E | browser | important journeys (§4) |
 
 ## 3. Required scenarios (from the spec) → where they're tested
@@ -40,7 +40,7 @@ Tests are written together with each module. Each phase's exit criteria in [road
 | 5 | Code is accepted | execution + E2E |
 | 6 | Incorrect code gets the correct verdict (WA/TLE/RE/MLE) | execution |
 | 7 | Compilation errors handled | execution + API (output shown, sanitized) |
-| 8 | Infrastructure failures handled separately | worker (Docker unavailable → retries → INTERNAL_ERROR, `countable=false`, evidence unchanged) |
+| 8 | Infrastructure failures handled separately | worker + exec (Docker stopped → no claim or no fault; faults on a working sandbox → INTERNAL_ERROR with no verdict and no evaluation) |
 | 9 | Evidence updated | worker → evidence integration |
 | 10 | Employer searches candidates | API (filters, pagination, index usage via `explain()`) + E2E |
 | 11 | Employer inspects evidence | API + E2E |
@@ -50,7 +50,7 @@ Tests are written together with each module. Each phase's exit criteria in [road
 
 Additional must-have tests:
 - Submissions can't be changed (the update guard).
-- The worker can't execute or grade code in Phase 7 (`worker/src/noExecution.test.js`; the real worker process in `evaluation.int.test.js`).
+- Code runs only in the sandbox: no runtime code starts processes or evaluates code, only `worker/src/sandbox/` talks to Docker, the API imports nothing of the worker (`worker/src/noExecution.test.js`).
 - Turning discoverability off removes the candidate from search immediately.
 - Employer responses never contain an `email` or `sourceCode` key (serializer snapshot tests).
 - CSRF: unsafe requests without the header fail.
@@ -111,9 +111,11 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 
 A Redis outage isn't part of E2E, because the Redis there is the developer's: it is covered by integration tests.
 
+**Evaluation** (`e2e/tests/evaluation.spec.js`, `npm run test:e2e:exec`, 11 journeys; run in order): an administrator asks for a check and sees it pass; each of the six verdicts, followed live by the open page; results after a reload; history; 390 px; a broken reference solution keeps submissions queued and shows why; no hidden data, code or sandbox detail reaches a student or the worker log; account deletion removes results. Set `E2E_SHOTS=<folder>` to keep screenshots.
+
 **Planned for later phases:**
 
-1. Solve an easy challenge → status polling → ACCEPTED → evidence dashboard shows the change.
+1. A graded submission → the evidence dashboard shows the change.
 2. Submit a WA then an AC on the same challenge → unique counts unchanged after the WA.
 3. As an employer with an approved organization → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
 4. Pending-organization employer → discovery is locked.
@@ -147,7 +149,15 @@ A Redis outage isn't part of E2E, because the Redis there is the developer's: it
 | The email queue recovers from Redis dropping, without a restart or a duplicate | `backend/src/lib/emailQueue.int.test.js` |
 | Submission limits across instances, per day, and with Redis down | `backend/src/test/submissionRateLimit.int.test.js` |
 | Delivery and recovery through real Redis: outage (also during queue set-up), data loss, dead jobs, concurrent sweeps, restart | `backend/src/lib/submissionQueue.int.test.js`, `worker/src/submissions/sweeper.int.test.js` |
-| Claims, leases, late workers, shutdown | `worker/src/processors/evaluation.test.js`, `evaluation.int.test.js` |
+| Claims, faults, leases, late workers, shutdown | `worker/src/processors/evaluation.test.js`, `evaluation.int.test.js` |
+| A result and `COMPLETED` are written together, once, by the lease holder | `backend/src/test/evaluationModels.test.js`, `worker/src/evaluation/evaluator.test.js` |
+| Deletion racing a result being stored, in forced orders | `modules/users/submissionDeletionRaces.test.js` |
+| Verdict order, comparison rules, compiler-message filtering, the second-run memory rule | `worker/src/execution/*.test.js`, `worker/src/evaluation/compare.test.js`, `judge.test.js` |
+| Sandbox outage uses no claim; unvalidated versions wait; one result from two workers | `worker/src/evaluation/runtime.int.test.js`, `health.test.js` |
+| Isolation, limits, runner protection, cleanup on the real VM | `worker/test/exec/` |
+| Real grading end to end: every verdict, Docker stopped, a worker killed mid-run, nothing private in Redis or logs | `worker/test/exec/worker.exec.test.js` |
+| Only validated versions are graded; the one change a published version allows | `modules/challenges/validation.test.js`, `challengeModels.test.js`, `worker/src/validation/validation.test.js` |
+| Students see no hidden test details, measurements, ids or machine details | `modules/submissions/submissions.test.js`, `hiddenData.leak.test.js` |
 | Development indexes are built, never dropped | `backend/src/config/db.test.js` |
 | Unsubmitted code stays in memory; polling behaviour | `features/submissions/submissions.flows.test.jsx`, `useSubmissionPolling.test.jsx` |
 | Challenge text never runs or fetches anything | `features/challenges/challenges.flows.test.jsx` |
@@ -162,13 +172,15 @@ npm run test:e2e            # needs: backend/.env and worker/.env (npm run setup
                             #   and once: npx playwright install chromium
                             #   Starts API :4100, frontend :5174 and a worker; uses database
                             #   proofwork_e2e + Redis db 1, never development data
-npm run test:exec           # Phase 8: DockerExecutor + attack corpus (needs Docker and the sandbox image)
-npm run test:exec -- --runtime=runsc   # Linux/gVisor only, required before launch
+npm run test:exec           # the real sandbox: npm run sandbox:up && npm run sandbox:build,
+                            #   and redis-test running. Same suite as npm run sandbox:verify;
+                            #   it stops and starts Docker inside the sandbox VM
+npm run test:e2e:exec       # grading journeys in the browser; needs the sandbox as above
 ```
 
 Integration test files run one at a time, because they share one Redis and clear it. The E2E frontend can run while your own dev server is up.
 
-The tests in `test:exec` are tagged `requires-docker` and are skipped (with a clear message) when Docker isn't available. A skipped run never counts as a pass in phase sign-off.
+The tests in `test:exec` and `test:e2e:exec` **fail** without the sandbox; they are never skipped, and they aren't part of `npm test`.
 
 ## 6. Coverage targets
 

@@ -67,12 +67,34 @@ export async function submit(student, over) {
   return res.body.data;
 }
 
-/** Use up every claim, as a worker that keeps failing would: INTERNAL_ERROR. */
+/** Fail every evaluation, as a worker would until it gives up: INTERNAL_ERROR. */
 export async function failSubmission(submissionId, now = new Date()) {
   let state;
   while (state !== 'INTERNAL_ERROR') {
     const taken = await claimSubmission(submissionId, { workerId: 'test', now });
     if (!taken) throw new Error('could not claim the submission');
-    state = await releaseSubmission(submissionId, { token: taken.token, now });
+    state = await releaseSubmission(submissionId, { token: taken.token, now, fault: true });
   }
+}
+
+/** A valid evaluation as the worker hands it to `settleSubmission`. */
+export function evaluationData({ now = new Date(), ...overrides } = {}) {
+  return {
+    verdict: 'ACCEPTED',
+    testsPassed: 1,
+    testsTotal: 1,
+    score: 100,
+    tests: [{ testCaseId: id(), visibility: 'PUBLIC', verdict: 'ACCEPTED' }],
+    engine: {
+      evaluatorVersion: 1,
+      comparison: 'v1',
+      compiler: 'g++ (test)',
+      imageId: 'sha256:test',
+      runtime: 'runsc',
+      workerId: 'test',
+    },
+    startedAt: now,
+    finishedAt: now,
+    ...overrides,
+  };
 }

@@ -5,21 +5,25 @@
  * take the current time from the caller.
  *
  *   QUEUED     → PROCESSING      claim (at most CLAIMS_MAX times)
+ *   PROCESSING → COMPLETED       settle: the verdict and its evaluation, together
  *   PROCESSING → QUEUED          release, or the lease expired
- *   PROCESSING → INTERNAL_ERROR  the same, with no claim left
+ *   PROCESSING → INTERNAL_ERROR  the same, with no claim or no fault left
  */
 import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import {
+  EVALUATION_REASON,
   SUBMISSION_FAILURE,
   SUBMISSION_LIMITS,
   SUBMISSION_STATE,
   SUBMISSION_TIMING,
 } from '../constants/index.js';
+import { Evaluation } from '../models/Evaluation.js';
 import { Submission } from '../models/Submission.js';
 
 export { hashSource, sourceByteLength, sourceProblem } from './source.js';
 
-const { QUEUED, PROCESSING, INTERNAL_ERROR } = SUBMISSION_STATE;
+const { QUEUED, PROCESSING, COMPLETED, INTERNAL_ERROR } = SUBMISSION_STATE;
 
 const later = (now, ms) => new Date(now.getTime() + ms);
 
@@ -29,6 +33,7 @@ export const initialProcessing = (now) => ({
   stateChangedAt: now,
   state: QUEUED,
   claims: 0,
+  faults: 0,
   dispatch: { nextAttemptAt: now, deliveries: 0, lastDeliveredAt: null },
 });
 
@@ -76,11 +81,22 @@ export async function renewLease(
   return matchedCount === 1;
 }
 
-/** End a claim without a result: back to the queue, or give up if it was the last. */
-async function endClaim({ _id, claims }, { token, now, match = {} }) {
-  const exhausted = claims >= SUBMISSION_LIMITS.CLAIMS_MAX;
-  const state = exhausted ? INTERNAL_ERROR : QUEUED;
-  const wait = SUBMISSION_TIMING.RELEASE_BACKOFF_MS * 2 ** (claims - 1);
+/**
+ * End a claim without a result: back to the queue, or give up if no claim or no fault
+ * is left. `fault` means the evaluation failed although the platform was healthy.
+ */
+async function endClaim({ _id, claims, faults = 0 }, { token, now, fault = false, match = {} }) {
+  let reason = null;
+  if (faults + (fault ? 1 : 0) >= SUBMISSION_LIMITS.FAULTS_MAX) {
+    reason = SUBMISSION_FAILURE.EVALUATION_FAULTS;
+  } else if (claims >= SUBMISSION_LIMITS.CLAIMS_MAX) {
+    reason = SUBMISSION_FAILURE.CLAIMS_EXHAUSTED;
+  }
+  const state = reason ? INTERNAL_ERROR : QUEUED;
+  const wait = Math.min(
+    SUBMISSION_TIMING.RELEASE_BACKOFF_MS * 2 ** (claims - 1),
+    SUBMISSION_TIMING.RELEASE_BACKOFF_MAX_MS,
+  );
   const { matchedCount } = await Submission.updateOne(
     { ...match, _id, state: PROCESSING, 'lease.token': token },
     {
@@ -88,33 +104,39 @@ async function endClaim({ _id, claims }, { token, now, match = {} }) {
         state,
         stateChangedAt: now,
         lease: null,
-        failure: exhausted ? { reason: SUBMISSION_FAILURE.CLAIMS_EXHAUSTED, at: now } : null,
-        'dispatch.nextAttemptAt': exhausted ? null : later(now, wait),
+        failure: reason ? { reason, at: now } : null,
+        'dispatch.nextAttemptAt': reason ? null : later(now, wait),
         'dispatch.deliveries': 0,
       },
+      ...(fault && { $inc: { faults: 1 } }),
     },
   );
   return matchedCount === 1 ? state : null;
 }
 
 /**
- * Give a submission up (infrastructure failure, or the worker is stopping). Never a
- * judgement on the code.
+ * Give a submission up without a result. Never a judgement on the code.
+ *
+ * @param {object} options
+ * @param {string} options.token the caller's lease
+ * @param {Date} options.now
+ * @param {boolean} [options.fault] the evaluation failed on a healthy platform. Not
+ *   for shutdowns, lost leases or outages
  * @returns {Promise<null | 'QUEUED' | 'INTERNAL_ERROR'>} null if the lease isn't held
  */
-export async function releaseSubmission(submissionId, { token, now }) {
+export async function releaseSubmission(submissionId, { token, now, fault = false }) {
   const held = await Submission.findOne(
     { _id: submissionId, state: PROCESSING, 'lease.token': token },
-    { claims: 1 },
+    { claims: 1, faults: 1 },
   ).lean();
-  return held ? endClaim(held, { token, now }) : null;
+  return held ? endClaim(held, { token, now, fault }) : null;
 }
 
 /** Take back leases whose holders stopped renewing them. Safe to run concurrently. */
 export async function releaseExpiredLeases({ now, limit = 100 }) {
   const expired = await Submission.find(
     { state: PROCESSING, 'lease.expiresAt': { $lte: now } },
-    { claims: 1, 'lease.token': 1 },
+    { claims: 1, faults: 1, 'lease.token': 1 },
   )
     .sort({ 'lease.expiresAt': 1 })
     .limit(limit)
@@ -131,6 +153,75 @@ export async function releaseExpiredLeases({ now, limit = 100 }) {
     if (state === INTERNAL_ERROR) released.failed.push(String(held._id));
   }
   return released;
+}
+
+// ---------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------
+
+const NOT_HELD = new Error('The submission is not held with this lease');
+
+/**
+ * Settle a submission: mark it COMPLETED with its verdict and store the evaluation,
+ * in one transaction, only while `token` holds it. Either both happen or neither, so
+ * a late, repeated or superseded worker changes nothing. A deleted submission leaves
+ * no evaluation behind: account deletion writes the same document, so the two
+ * conflict and one of them runs again.
+ *
+ * @param {string} submissionId
+ * @param {object} options
+ * @param {string} options.token the caller's lease
+ * @param {object} options.evaluation everything about the result except what is taken
+ *   from the submission itself
+ * @param {Date} options.now
+ * @returns {Promise<string | null>} the evaluation's id, or null if not held
+ */
+export async function settleSubmission(submissionId, { token, evaluation, now }) {
+  const evaluationId = new mongoose.Types.ObjectId();
+  const session = await mongoose.startSession();
+  try {
+    // The driver may run this again after a conflict; it keeps nothing between runs.
+    await session.withTransaction(async () => {
+      const held = await Submission.findOneAndUpdate(
+        { _id: submissionId, state: PROCESSING, 'lease.token': token },
+        {
+          $set: {
+            state: COMPLETED,
+            verdict: evaluation.verdict,
+            evaluationId,
+            stateChangedAt: now,
+            lease: null,
+            failure: null,
+            'dispatch.nextAttemptAt': null,
+          },
+        },
+        { session, returnDocument: 'after' },
+      ).lean();
+      if (!held) throw NOT_HELD;
+      await Evaluation.create(
+        [
+          {
+            ...evaluation,
+            _id: evaluationId,
+            submissionId: held._id,
+            studentId: held.studentId,
+            challengeId: held.challengeId,
+            challengeVersionId: held.challengeSnapshot.challengeVersionId,
+            versionNumber: held.challengeSnapshot.versionNumber,
+            claim: held.claims,
+            reason: held.retryOf ? EVALUATION_REASON.RETRY : EVALUATION_REASON.INITIAL,
+          },
+        ],
+        { session },
+      );
+    });
+    return String(evaluationId);
+  } catch (err) {
+    if (err === NOT_HELD) return null;
+    throw err;
+  } finally {
+    await session.endSession();
+  }
 }
 
 // ---------------------------------------------------------------------------

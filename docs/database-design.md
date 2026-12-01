@@ -9,7 +9,7 @@
 - **Ownership** says which module writes a collection. Other modules read only.
 - MongoDB runs as a replica set, even a single node in development. That allows multi-document transactions where noted (e.g., creating an organization and its owner membership together).
 
-**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5); `challenges`, `challengeVersions`, `challengeTestCases` (Phase 6). The other collections are the approved design for later phases.
+**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5); `challenges`, `challengeVersions`, `challengeTestCases` (Phase 6); `submissions` (Phase 7); `evaluations`, `challengeValidations` (Phase 8). The other collections are the approved design for later phases.
 
 ## 1. Entity overview
 
@@ -28,6 +28,7 @@ erDiagram
   challenges ||--o{ challengeVersions : has
   challengeVersions }o--o{ challengeTestCases : references
   challengeVersions ||--o{ submissions : "judged against"
+  challengeVersions ||--o{ challengeValidations : "checked by (append-only)"
   users ||--o{ submissions : makes
   submissions ||--o{ evaluations : "graded by (append-only)"
   users ||--o{ skillEvidence : has
@@ -289,17 +290,17 @@ The content of a challenge at one version. Edited while `DRAFT`; **frozen once `
 | inputFormat, outputFormat, constraints | String ≤ 5,000 (Markdown) | |
 | difficulty | enum `EASY \| MEDIUM \| HARD` | The same in every published version (P6-7) |
 | skillIds | [ObjectId → skills] | The 0–5 chosen topics, then Data Structures & Algorithms, added by the server (P6-8). No language skills (E3) |
-| limits | `{timeLimitMs, memoryLimitMb}` | 100–5000 ms (default 1000), 16–512 MB (default 256). Execution limits are confirmed with R3 |
+| limits | `{timeLimitMs, memoryLimitMb}` | 100–5000 ms (default 1000), 16–512 MB (default 256); enforced per test (execution-security §3) |
 | languages | [enum] | `['cpp17']` |
 | tests | [`{testCaseId, visibility, inputHash, inputBytes, outputBytes}`] | **Array order is test order.** `inputHash` refuses a second test with the same input |
-| referenceSolution | `{language, sourceCode ≤ 64 KB}` \| null | Admin-only; `select: false`. Stored, not run before Phase 8 |
+| referenceSolution | `{language, sourceCode ≤ 64 KB}` \| null | Admin-only; `select: false`. Run only in the sandbox, to validate the version |
 | changeNote | String ≤ 500 \| null | For administrators. The content loader marks its versions here |
 | publishedAt | Date \| null | |
-| validatedAt | Date \| null | Always null until Phase 8 checks the reference solution (P6-1) |
+| validatedAt | Date \| null | When the reference solution first passed every test (P8-6). Until then submissions wait |
 
 Indexes: `{challengeId: 1, number: 1}` unique · `{challengeId: 1}` unique **where `state = DRAFT`** (one draft per challenge).
 
-**Immutability.** Model hooks reject any update or delete whose filter isn't limited to `state: DRAFT`, and any re-save of a loaded document. Direct database edits are outside this protection. Phase 8 will need one narrow exception to set `validatedAt`.
+**Immutability.** Model hooks reject any update or delete whose filter isn't limited to `state: DRAFT`, and any re-save of a loaded document. Direct database edits are outside this protection. **One exception (P8-6):** `updateOne`, without upsert, on a published version that has no `validatedAt`, setting exactly that field (`recordValidation` in `@proofwork/shared/validation`).
 
 **Publish checklist:** all four text sections written; at least one topic; every tag `ACTIVE`, including DSA; at least one public and one hidden test; limits in range; a language. Publishing then writes each tagged skill **only while it is `ACTIVE`** (the skill guard, §2.6a), so no version is published after one of its skills was retired. A topic retired after tagging may stay in a draft, but blocks publishing; a retired topic can't be newly added.
 
@@ -323,7 +324,7 @@ Index: `{challengeId: 1}`.
 
 Limits enforced in the service: ≤ 50 tests per version, ≤ 10 public; public fields ≤ 16 KB; ≤ 20 MB of input per version. Line endings are stored as `\n`; other control characters are refused; nothing is trimmed.
 
-Only admin routes, the content loader and (from Phase 8) the execution worker read hidden cases. Everyone else gets test data from **one function** (`publicExamples.js`), which filters for public cases twice: by the version's references and in the query.
+Only admin routes, the content loader and the execution worker (`evaluation/testData.js`, for grading and validation) read hidden cases. Everyone else gets test data from **one function** (`publicExamples.js`), which filters for public cases twice: by the version's references and in the query.
 
 ### 2.12 `submissions` (owner: submissions; processing fields also written by the worker) — Phase 7
 
@@ -336,7 +337,7 @@ Model: `packages/shared/src/models/Submission.js`. Lifecycle: [submission-lifecy
 | studentId | ObjectId → users | |
 | challengeId | ObjectId → challenges | |
 | challengeSlug | String | Fixed once published (P6-7); used by the history filter |
-| challengeSnapshot | `{challengeVersionId, versionNumber, difficulty, skillIds, limits}` | Taken at submit time (ADR-5). The submission will be judged against that version's tests, whatever is published later (P6-11) |
+| challengeSnapshot | `{challengeVersionId, versionNumber, difficulty, skillIds, limits: {timeLimitMs, memoryLimitMb}}` | Taken at submit time (ADR-5). The submission will be judged against that version's tests, whatever is published later (P6-11) |
 | language | enum `cpp17` | |
 | sourceCode | String | 1 byte to 64 KB of UTF-8, stored exactly as sent; `select: false`. Validation messages never quote it |
 | sourceHash | String | SHA-256; compares repeated requests, and supports later similarity analysis |
@@ -345,17 +346,19 @@ Model: `packages/shared/src/models/Submission.js`. Lifecycle: [submission-lifecy
 | retryOf | ObjectId → submissions \| null | The submission this one retries |
 | attempt | Number | 1, or the retried submission's + 1 |
 | createdAt | Date | From the service clock |
-| verdict | null | There are no verdicts before Phase 8; any other value is refused |
 
 **Processing** fields, changed only by the conditional updates in `@proofwork/shared/submissions`:
 
 | Field | Type | Notes |
 |---|---|---|
-| state | enum `QUEUED \| PROCESSING \| INTERNAL_ERROR` | |
-| claims | Number 0–3 | Only ever `+1` |
+| state | enum `QUEUED \| PROCESSING \| COMPLETED \| INTERNAL_ERROR` | |
+| claims | Number 0–10 | Only ever `+1` |
+| faults | Number 0–3 | Only ever `+1` (P8-5) |
 | lease | `{token, workerId, expiresAt}` \| null | Set while `PROCESSING` |
-| dispatch | `{nextAttemptAt, deliveries, lastDeliveredAt}` | The outbox (P7-3). `nextAttemptAt` is null once failed |
-| failure | `{reason: CLAIMS_EXHAUSTED, at}` \| null | |
+| dispatch | `{nextAttemptAt, deliveries, lastDeliveredAt}` | The outbox (P7-3). `nextAttemptAt` is null once final |
+| failure | `{reason: CLAIMS_EXHAUSTED \| EVALUATION_FAULTS, at}` \| null | |
+| verdict | enum, or null | Set once, by settling, with `COMPLETED` |
+| evaluationId | ObjectId → evaluations \| null | Set with the verdict |
 | stateChangedAt | Date | |
 
 Indexes:
@@ -367,33 +370,57 @@ Indexes:
 - `{state: 1, 'lease.expiresAt': 1}`: sweep, expired leases
 
 Immutability is enforced in three places:
-- Model hooks allow updates to the processing fields only (`$set` and `$inc`), require a state change to filter by the current state, allow `claims` only `+1`, and refuse upserts, replacements, pipeline updates, `save()` on an existing document and creation in any state but `QUEUED`. `bulkWrite`, `insertMany` and the raw driver skip hooks; nothing uses them here.
+- Model hooks allow updates to the processing fields only (`$set` and `$inc`), require a state change to filter by the current state, allow `claims` and `faults` only `+1`, allow `verdict`, `evaluationId` and `COMPLETED` only in a settling update (from `PROCESSING`, naming the lease token), and refuse upserts, replacements, pipeline updates, `save()` on an existing document and creation in any state but `QUEUED`. `bulkWrite`, `insertMany` and the raw driver skip hooks; nothing uses them here.
 - No API endpoint updates what was sent, or deletes a submission.
 - Tests assert the guards.
 
 Regrade and evidence will add indexes (for example by `challengeId`) when they are built.
 
-### 2.13 `evaluations` (owner: execution worker): append-only — **Phase 8, not built**
+### 2.13 `evaluations` (owner: execution worker): append-only — Phase 8
+
+Model: `packages/shared/src/models/Evaluation.js`. Written only by `settleSubmission`, in one transaction with the submission's `COMPLETED` state, conditional on the lease token. Model hooks refuse every update; deleting is possible for account deletion.
 
 | Field | Type | Notes |
 |---|---|---|
-| submissionId | ObjectId | |
+| submissionId | ObjectId → submissions | |
 | studentId, challengeId | ObjectId | Copied from the submission for evidence queries |
-| claim | Number | The coordination claim that produced it |
-| reason | enum `INITIAL \| RETRY \| REGRADE` | |
-| verdict | enum `ACCEPTED \| WRONG_ANSWER \| COMPILATION_ERROR \| TIME_LIMIT_EXCEEDED \| RUNTIME_ERROR \| MEMORY_LIMIT_EXCEEDED \| INTERNAL_ERROR` | |
-| countable | Boolean | false only for `INTERNAL_ERROR` |
+| challengeVersionId, versionNumber | ObjectId, Number | The version used: always the one submitted against |
+| claim | Number | The claim that produced it |
+| reason | enum `INITIAL \| RETRY` | `REGRADE` arrives in Phase 13 |
+| verdict | enum `ACCEPTED \| WRONG_ANSWER \| COMPILATION_ERROR \| TIME_LIMIT_EXCEEDED \| RUNTIME_ERROR \| MEMORY_LIMIT_EXCEEDED` | A platform failure has no record (P8-8), so every evaluation counts |
 | testsPassed, testsTotal | Number | |
-| score | Number 0–100 | `round(100 × passed / total)`; informational only (E4) |
-| maxCpuTimeMs, maxWallTimeMs, maxMemoryKb | Number | |
-| compileOutput | String | ≤ 16 KB; paths sanitized |
-| tests | [`{testCaseId, visibility, verdict, cpuTimeMs, memoryKb, stdoutPreview?}`] | `stdoutPreview` (≤ 2 KB) **for PUBLIC cases only** |
+| score | Number 0–100 | `floor(100 × passed / total)`; informational only (E4) |
+| maxCpuTimeMs, maxWallTimeMs, maxMemoryKb | Number \| null | Over all tests. Students see maxima over public tests only |
+| compileOutput | String \| null | ≤ 16 KB, filtered to the submitted file |
+| runtimeError | `{signal, exitCode}` \| null | Only when the first failing test is public |
 | firstFailure | `{visibility, verdict}` \| null | No index or details for hidden failures (S5) |
-| challengeVersionId | ObjectId → challengeVersions | The version actually used |
-| infra | `{workerId, sandboxRuntime, imageDigest, errorCode?, errorMessage?}` | `errorMessage` is admin-only |
-| startedAt, finishedAt | Date | |
+| tests | [`{testCaseId, visibility, verdict, cpuTimeMs, wallTimeMs, memoryKb, note, outputPreview, outputTruncated}`] | In the version's order. `outputPreview` (≤ 2 KB) **for public tests only** (the model refuses it otherwise). `note: OUTPUT_LIMIT` |
+| engine | `{evaluatorVersion, comparison, compiler, imageId, runtime, workerId}` | How it was produced; never sent to students except `compiler` |
+| startedAt, finishedAt | Date | No `createdAt` / `updatedAt` |
 
-Planned indexes: `{submissionId: 1, claim: 1}` **unique** (idempotent persistence; revisited with regrade) · `{studentId: 1, challengeId: 1}` · `{verdict: 1, finishedAt: -1}` · `{challengeId: 1, finishedAt: -1}`. The collection is created in Phase 8, with its own account-deletion step.
+It holds no source code, test data or reference solution.
+
+Indexes: `{submissionId: 1, claim: 1}` **unique** · `{studentId: 1, challengeId: 1}`.
+
+### 2.13a `challengeValidations` (owner: execution worker): append-only — Phase 8
+
+One check of a published version's reference solution (P8-6). Written by `recordValidation`.
+
+| Field | Type | Notes |
+|---|---|---|
+| challengeId, challengeVersionId, versionNumber | ObjectId, ObjectId, Number | |
+| status | enum `PASSED \| FAILED` | |
+| reason | enum `NO_REFERENCE_SOLUTION \| COMPILATION_FAILED \| TESTS_FAILED` \| null | |
+| tests | [`{visibility, verdict, cpuTimeMs, wallTimeMs, memoryKb}`] | In test order |
+| maxCpuTimeMs, maxMemoryKb | Number \| null | |
+| slow | Boolean | A test used more than half the time limit |
+| compileOutput | String \| null | ≤ 16 KB. Can quote the solution: administrators only |
+| imageId, runtime, compiler | String | |
+| finishedAt | Date | |
+
+It holds no user id and no test data, so account deletion has no step for it.
+
+Index: `{challengeVersionId: 1, finishedAt: -1}`.
 
 ### 2.14 `skillEvidence` (owner: evidence engine): read model
 
@@ -474,7 +501,7 @@ Notes are editable by their author and deletable by the author or an OWNER.
 
 | Field | Type | Notes |
 |---|---|---|
-| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5); `CHALLENGE_CREATED`, `CHALLENGE_VERSION_CREATED`, `CHALLENGE_DRAFT_DISCARDED`, `CHALLENGE_TESTS_CHANGED`, `CHALLENGE_PUBLISHED`, `CHALLENGE_ARCHIVED`, `CHALLENGE_DELETED` (Phase 6) |
+| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5); `CHALLENGE_CREATED`, `CHALLENGE_VERSION_CREATED`, `CHALLENGE_DRAFT_DISCARDED`, `CHALLENGE_TESTS_CHANGED`, `CHALLENGE_PUBLISHED`, `CHALLENGE_ARCHIVED`, `CHALLENGE_DELETED` (Phase 6); `CHALLENGE_VALIDATION_REQUESTED` (Phase 8) |
 | role | String | The actor's platform role |
 | actorId | ObjectId → users | Who did it (organization and challenge events). Absent for the content loader, whose `role` is `SYSTEM` |
 | targetType, targetId | `ORGANIZATION` \| `CHALLENGE`, ObjectId | What it was done to |
@@ -494,7 +521,7 @@ Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{ac
 | A person deletes their account | Their `actorId` and `subjectId` are removed. The event, time, role and other details stay. Reasons are **not** edited if the organization remains, so a reason that names them still does |
 | The organization is permanently deleted (its only member deletes their account) | Every `details.reason` for it is erased and `details.reasonRedacted: true` is set, in the same transaction. Action, time, role, `targetId`, `details.revision` and the `actorId` of people who still have accounts (including the reviewing admin) stay. If the deletion rolls back, nothing is redacted |
 
-**Challenge entries** are kept after a challenge is archived or deleted. **Edits to a draft's text, limits or reference solution leave no entry**: creation, test changes, publication, new versions, discards, archiving and deletion do.
+**Challenge entries** are kept after a challenge is archived or deleted. **Edits to a draft's text, limits or reference solution leave no entry**: creation, test changes, publication, new versions, discards, archiving, deletion and requested version checks do.
 
 Audit entries have no expiry.
 
@@ -520,7 +547,9 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Admin challenge list (cursor on `createdAt, _id`) | challenges | `createdAt` |
 | Versions of a challenge; is a test record still used | challengeVersions | `challengeId, number` |
 | Delete a never-published challenge's tests | challengeTestCases | `challengeId` |
-| Load tests for execution (Phase 8) | challengeVersions, challengeTestCases | `_id` |
+| Load tests for grading and validation | challengeVersions, challengeTestCases | `_id` |
+| A submission's result | evaluations | `_id` |
+| Newest check of a version; versions not yet checked by an image | challengeValidations | `challengeVersionId, finishedAt` (the sweep's lookup by `imageId` scans the collection) |
 | My organization; is the caller a member | organizationMembers | `userId` / `orgId, userId` |
 | Member list; owners of an organization | organizationMembers | `orgId, userId` / `orgId, role` |
 | Admin review queue (cursor on `submittedAt, _id`) | organizations | `status, submittedAt, _id` |
@@ -538,7 +567,7 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: skillEvidence, skillEvidenceEvents, candidateSearchIndex, savedCandidates and candidateNotes about the student; **evaluations are deleted** (Phase 8; submissions already are).<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: skillEvidence, skillEvidenceEvents, candidateSearchIndex, savedCandidates and candidateNotes about the student.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
 | User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. From Phase 12, notes they wrote stay with the organization with **`authorId` cleared** (shown as "Former member") |
 | User suspend | `status=SUSPENDED`; sessions revoked; candidateSearchIndex entry removed; profile hidden |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
@@ -547,13 +576,13 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Challenge | Only a never-published challenge can be deleted, with its draft and test cases; its audit entries stay. A published one can only be archived, one way, with no draft pending (P6-9). Archived challenges keep every version and keep counting toward evidence (E7) |
 | Challenge version | A draft can be discarded (never the only version). Published versions are never changed or deleted |
 | Test case | Never updated. Deleted only when no version refers to it (§2.11) |
-| Submission / Evaluation | What was sent is never changed, and nothing is deleted, **except** that account deletion hard-deletes all of the owner's submissions (and, from Phase 8, evaluations) (R5). A job or worker still holding an id then matches nothing |
+| Submission / Evaluation | What was sent is never changed, and nothing is deleted, **except** that account deletion hard-deletes all of the owner's submissions and evaluations (R5). A job or worker still holding an id then matches nothing |
 
 ## 5. Validation layers
 
 1. **zod at the API boundary:** shape, lengths, formats, enums. Unknown keys are rejected (`.strict()`).
 2. **Mongoose schema:** required fields, enums, `maxlength`, `min`/`max`. This is a second line of defense and covers worker writes.
-3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, challenge address, version number, one draft per challenge, submission request id, one retry per submission; later: evaluations, saved candidates).
-4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), the publish checklist and frozen published versions (§2.10a). Phase 8 adds: a reference solution must pass before a version counts as validated.
+3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, challenge address, version number, one draft per challenge, submission request id, one retry per submission, one evaluation per claim; later: saved candidates).
+4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), the publish checklist and frozen published versions (§2.10a). A reference solution must pass in the sandbox before a version counts as validated, and only validated versions are graded.
 
 **Run `npm run db:indexes` in production after any model change.** It also drops indexes the models no longer declare. Outside production the API creates missing indexes after connecting (P7-13): it only adds, and reports an index that exists differently instead of replacing it. In production it only reports missing indexes. Tests build indexes explicitly. Several guarantees above depend on the unique indexes.

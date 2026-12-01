@@ -102,6 +102,69 @@ describe('ChallengeVersion model', () => {
     await expect(version.deleteOne()).rejects.toThrow(/filter by state/);
   });
 
+  describe('the one change a published version allows: recording validation (P8-6)', () => {
+    const unvalidated = (_id) => ({ _id, state: 'PUBLISHED', validatedAt: null });
+    const record = (when) => ({ $set: { validatedAt: when } });
+    const noTimestamps = { timestamps: false };
+    const first = new Date('2026-05-01T10:00:00Z');
+
+    it('records it once, changing nothing else', async () => {
+      const { id } = await published();
+      const before = await ChallengeVersion.findById(id).lean();
+      const once = await ChallengeVersion.updateOne(unvalidated(id), record(first), noTimestamps);
+      expect(once.modifiedCount).toBe(1);
+      const again = await ChallengeVersion.updateOne(
+        unvalidated(id),
+        record(new Date()),
+        noTimestamps,
+      );
+      expect(again.matchedCount).toBe(0);
+      expect(await ChallengeVersion.findById(id).lean()).toEqual({
+        ...before,
+        validatedAt: first,
+      });
+    });
+
+    it.each([
+      [
+        'another field beside it',
+        (id) => [unvalidated(id), { $set: { validatedAt: first, title: 'x' } }],
+      ],
+      ['another field instead', (id) => [unvalidated(id), { $set: { title: 'x' } }]],
+      [
+        'another operator beside it',
+        (id) => [unvalidated(id), { ...record(first), $unset: { tests: 1 } }],
+      ],
+      ['clearing it', (id) => [unvalidated(id), record(null)]],
+      ['a value that isn’t a date', (id) => [unvalidated(id), record('2026-05-01')]],
+      ['overwriting an earlier one', (id) => [{ _id: id, state: 'PUBLISHED' }, record(first)]],
+      ['a filter for any state', (id) => [{ _id: id, validatedAt: null }, record(first)]],
+    ])('refuses %s', async (_name, build) => {
+      const { id } = await published();
+      const before = await ChallengeVersion.findById(id).lean();
+      const [filter, update] = build(id);
+      await expect(ChallengeVersion.updateOne(filter, update, noTimestamps)).rejects.toThrow(
+        /filter by state/,
+      );
+      expect(await ChallengeVersion.findById(id).lean()).toEqual(before);
+    });
+
+    it('refuses the same update by any other method, with upsert, or touching updatedAt', async () => {
+      const { id } = await published();
+      const filter = unvalidated(id);
+      for (const attempt of [
+        () => ChallengeVersion.updateMany(filter, record(first), noTimestamps),
+        () => ChallengeVersion.findOneAndUpdate(filter, record(first), noTimestamps),
+        () => ChallengeVersion.updateOne(filter, record(first), { ...noTimestamps, upsert: true }),
+        () => ChallengeVersion.updateOne(filter, record(first)),
+        () => ChallengeVersion.deleteOne(filter),
+      ]) {
+        await expect(attempt()).rejects.toThrow(/filter by state/);
+      }
+      expect((await ChallengeVersion.findById(id).lean()).validatedAt).toBeNull();
+    });
+  });
+
   it('a draft-only update matches nothing once published, and never moves a version', async () => {
     const { id } = await published();
     const result = await ChallengeVersion.updateOne({ _id: id, state: 'DRAFT' }, { title: 'x' });

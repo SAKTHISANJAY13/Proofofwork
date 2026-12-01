@@ -1,10 +1,11 @@
-import { Clock, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { CircleCheck, Clock, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { SUBMISSION_STATE_LABELS } from './submissionState.js';
 
 /** The single place that gives a submission state its icon and colour. */
 const LOOK = {
   QUEUED: { icon: Clock, className: 'text-accent-2' },
   PROCESSING: { icon: LoaderCircle, className: 'text-accent' },
+  COMPLETED: { icon: CircleCheck, className: 'text-success' },
   INTERNAL_ERROR: { icon: TriangleAlert, className: 'text-warning' },
 };
 

@@ -4,7 +4,7 @@ import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Spinner from '../../../components/Spinner.jsx';
-import SubmissionStateBadge from '../../../components/SubmissionStateBadge.jsx';
+import SubmissionOutcome from '../components/SubmissionOutcome.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
@@ -12,6 +12,7 @@ import { formatDateTime } from '../../../utils/formatDate.js';
 import { useAuth } from '../../auth/useAuth.js';
 import { LANGUAGE_LABELS, SLUG_PATTERN } from '../../challenges/constants.js';
 import { submissionsApi } from '../api.js';
+import { testsPassed } from '../results.js';
 
 function Results({ challenge }) {
   const load = useCallback((options) => submissionsApi.list({ challenge }, options), [challenge]);
@@ -78,7 +79,15 @@ function Results({ challenge }) {
                   {formatDateTime(submission.createdAt)}
                 </span>
               </span>
-              <SubmissionStateBadge state={submission.state} />
+              {/* Below the title on a narrow screen, so left-aligned there. */}
+              <span className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
+                <SubmissionOutcome submission={submission} />
+                {submission.testsTotal !== null && submission.testsTotal !== undefined && (
+                  <span className="text-xs text-muted">
+                    {testsPassed(submission.testsPassed, submission.testsTotal)}
+                  </span>
+                )}
+              </span>
             </Link>
           </li>
         ))}
@@ -101,9 +110,7 @@ function History() {
     <div className="mx-auto max-w-3xl space-y-6">
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Your submissions</h1>
-        <p className="text-sm text-muted">
-          Newest first. Evaluation isn’t available yet, so there are no results.
-        </p>
+        <p className="text-sm text-muted">Newest first. Open one to see its result.</p>
         {challenge && (
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <span className="break-all text-muted">Only “{challenge}”.</span>

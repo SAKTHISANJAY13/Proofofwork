@@ -1,173 +1,190 @@
 # Execution Security — Running Untrusted C++
 
-Student code is hostile until proven otherwise. This document defines how ProofWork compiles and runs it, what we defend against, and what must be true before code execution is exposed to the public.
+Student code is hostile until proven otherwise. This document describes how ProofWork compiles and runs it (built in Phase 8), what was verified, what wasn't, and what must be true before code execution is exposed to anyone but the developer.
+
+**Code execution is approved for local development only.** It is not a production security boundary: no dedicated machine, no independent review. The worker refuses to configure the sandbox when `NODE_ENV=production`.
 
 ## 1. Trust boundaries
 
 ```text
-┌──────────────── Worker host (dev: your Mac / prod: dedicated Linux VM) ─────────────────┐
-│  Execution worker (Node, trusted)                                                        │
-│   - holds: scoped Mongo user, Redis creds, Docker API access (≈ root on this host)       │
-│   - never: JWT secret, email key, admin creds                                            │
-│        │ Docker Engine API (no shell strings)                                            │
-│        ▼                                                                                 │
-│  ┌──────── Sandbox container (UNTRUSTED) ────────┐                                       │
-│  │ runner (trusted binary) → g++ → ./main        │  no network · no secrets · no mounts  │
-│  │ sees: source code, one test input at a time   │  never sees expected outputs          │
-│  └───────────────────────────────────────────────┘                                       │
-└──────────────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────── Developer's Mac (trusted) ─────────────────────────────┐
+│  API            never compiles, runs or talks to Docker                             │
+│  Worker         claims, loads source and tests, judges; speaks the Docker Engine    │
+│                 API over one Unix socket; holds MongoDB access and hidden tests     │
+│      │ node:http over ~/.lima/proofwork-sandbox/sock/docker.sock                    │
+│      ▼                                                                              │
+│  ┌──── Lima VM "proofwork-sandbox" (no host folders, no way out) ───────────────┐  │
+│  │  Docker 26 · gVisor (runsc) is the default runtime                            │  │
+│  │  ┌──── one container per compile and per test (UNTRUSTED) ───────────────┐   │  │
+│  │  │ runner (trusted, PID 1) → g++  or  ./prog                             │   │  │
+│  │  │ gets: source, or the binary and one test input, on stdin              │   │  │
+│  │  │ never gets: expected outputs, credentials, project files, a network   │   │  │
+│  │  └───────────────────────────────────────────────────────────────────────┘   │  │
+│  └──────────────────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The API server never compiles or runs student code. It never talks to Docker, and has no Docker client dependency.
+Only `worker/src/sandbox/` talks to Docker. `noExecution.test.js` checks that no runtime code anywhere starts a process or evaluates code, that no other module opens a socket, and that the API imports nothing of the worker.
 
-## 2. Sandbox design
+**Why a separate VM (P8-1).** The default Colima VM mounts the home directory writable, so an escape there would reach `.env` files, SSH keys and this repository. The sandbox VM mounts nothing.
 
-### 2.1 Image (`worker/sandbox/Dockerfile`)
+## 2. The sandbox
 
-- Base: `debian:bookworm-slim` **pinned by digest**, plus the `g++` package pinned to a version. Rebuilt monthly for security patches, with the new digest recorded in `.env` as `SANDBOX_IMAGE`.
-- A non-root user `sandbox` (uid/gid 10001). No sudo, no setuid binaries (they're removed at build time with `find / -perm -4000 -delete`).
-- Contains only: g++/libstdc++, coreutils and the `runner` binary.
-- No secrets, no SSH keys, no package-manager caches.
-- Image digest is recorded on every evaluation (`infra.imageDigest`).
+### 2.1 VM (`worker/sandbox/vm.yaml`)
 
-### 2.2 Container settings (one fresh container per submission)
+| Setting | Value |
+|---|---|
+| Machine | Lima ≥ 2.3, `vz`, arm64, 2 vCPU, 2 GiB, 12 GiB, no swap |
+| Image | Debian 13 cloud image `20261103-2651`, pinned by sha512 |
+| Packages | Debian snapshot `20261123T000000Z` only: Docker 26.1.5, containerd 1.7.24, nftables, and `rsync` `3.5.0+ds1-0+deb13u2` (which Lima needs) |
+| gVisor | `runsc` release `20261123.2`, pinned by sha256, `--network=none` |
+| Host access | `mounts: []`: no folder of the Mac is shared, and the VM has no folder-sharing device. It has its own virtual disk and a read-only disk Lima generates for each VM (boot scripts, settings, Lima’s guest agent, one SSH public key; no private key and no host path in the settings). `networkOpts.hostLoopback: false`; no SSH agent, and none of your own SSH keys |
+| Network | after set-up, nftables drops everything the VM starts (loopback, replies and DHCP excepted) |
+| Forwarding | only the Docker socket to the host; every guest port is ignored |
+| Docker | `default-runtime: runsc`, `log-driver: none`, no bridge network, no iptables, label `io.proofwork.sandbox-vm=1` |
+
+Lima's own package installation is switched off (`skipDefaultDependencyResolution`); a `dependency` step installs `rsync` from the snapshot before anything else, and set-up stops if that step failed.
+
+### 2.2 Image (`worker/sandbox/Dockerfile`)
+
+- `debian:trixie-slim` pinned by digest; `g++-14` 14.2.0-19 (GNU g++) and static libraries from the same snapshot the base image was built from.
+- The runner (`worker/sandbox/runner.c`), compiled in the image build.
+- User `10001`; setuid and setgid bits removed; nothing from the project.
+- Built on the ordinary Docker (which has network access) and copied into the VM with `docker save | docker load`. The worker accepts only the exact image id in `SANDBOX_IMAGE`; the id and the compiler are recorded on every evaluation and validation.
+
+### 2.3 Every container
 
 | Setting | Value | Defends against |
 |---|---|---|
-| Network | `NetworkMode: none` | exfiltration, attacks on internal services, crypto-mining pools |
-| User | `10001:10001` | root-only kernel paths, file ownership tricks |
-| Capabilities | `CapDrop: ALL` | privileged syscalls |
+| Runtime | `runsc` | kernel attack surface |
+| Network | `NetworkMode: none`, `NetworkDisabled` | exfiltration, attacks on services |
+| User | `10001:10001` | root-only paths |
+| Capabilities | `CapDrop: ALL` | privileged calls |
 | `no-new-privileges` | on | setuid escalation |
-| Seccomp | Docker default profile (MVP) → custom stricter profile before launch (denies `ptrace`, `keyctl`, `bpf`, `userfaultfd`, `perf_event_open`, `mount`, `unshare`, `clone3` namespace flags, …) | kernel attack surface |
-| Root filesystem | `ReadonlyRootfs: true` | persistence, tampering with the runner |
-| Writable dirs | tmpfs `/sandbox/work` (64 MB, `nosuid,nodev`, exec allowed for the binary), tmpfs `/tmp` (16 MB, `noexec`) | disk exhaustion, host writes |
-| Bind mounts | **none**. Source and test inputs are streamed through `docker exec` stdin | host filesystem exposure; also avoids macOS file-sharing quirks |
-| Docker socket | **never mounted** | trivial host takeover |
-| Memory | `Memory = MemorySwap = 512 MB` (no swap) | memory exhaustion |
-| CPU | `NanoCpus = 1 CPU`, `CpusetCpus` = dedicated slot | CPU starvation of other jobs |
-| PIDs | `PidsLimit: 64` | fork bombs |
-| Ulimits | `nofile=64`, `core=0` | fd exhaustion, core dumps |
-| Env | empty (explicit `Env: []`) | secret leakage |
-| Privileged / devices / IPC host / PID host | never | everything |
-| Runtime | `SANDBOX_RUNTIME`: `runc` (dev) / **`runsc` gVisor (prod, required)** | kernel exploits (see §5) |
-| Labels | `proofwork.sandbox=1`, `proofwork.submission=<id>` | orphan cleanup |
-| Lifetime | removed in `finally`; sweeper removes anything older than 2× the max wall time | leaked containers |
+| Root filesystem | read-only | persistence, tampering |
+| Writable | tmpfs `/work` (compile 128 MiB, test 32 MiB, `nosuid,nodev`); `/tmp` mounted read-only | disk exhaustion |
+| Mounts, devices, Docker socket | none | host access |
+| IPC / cgroup namespaces | `none` / private; PID namespace private | interference |
+| CPU / memory / swap | 1 CPU; memory limit + 256 MiB; no swap | exhaustion |
+| PIDs (host side) | 256 (gVisor's own threads count here) | runaway sandbox |
+| Core dumps | ulimit 0 | data on disk |
+| Environment | `Env: []`; the runner starts programs with its own | secrets |
+| Logging | `none` | output on disk |
+| Name and labels | random name; `io.proofwork.sandbox`, `io.proofwork.deadline` | cleanup; nothing from a submission is in a name or argument |
 
-### 2.3 Execution steps
+Docker's default seccomp profile is applied inside gVisor (`--oci-seccomp`, on by default). A custom profile is not used; the runner adds its own filter (below).
 
-1. `create` + `start` the container. The command is `runner idle`, a sleep loop as PID 1 with a hard self-kill at 90 s.
-2. `exec runner put /sandbox/work/main.cpp`. The source is streamed in on stdin (≤ 64 KB).
-3. `exec runner compile`, which runs `g++ -std=c++17 -O2 -pipe -o /sandbox/work/main /sandbox/work/main.cpp`.
-   - Limits: 10 s wall, 512 MB (container cap), compile output capped at 16 KB.
-   - Paths are removed from the output before it is stored.
-4. For each test of the submission's pinned version, **PUBLIC first, then HIDDEN** (each in the version's order): `exec runner run --cpu-ms <TL> --wall-ms <2·TL+1000> --mem-mb <ML> --out-max <cap>`, with the test input on stdin.
-   - The runner forks the child and, **before `exec` of `./main`**, applies:
-     - `RLIMIT_CPU`, `RLIMIT_AS = ML + 64 MB`, `RLIMIT_STACK = ML`
-     - `RLIMIT_FSIZE = 16 MB`, `RLIMIT_CORE = 0`
-     - `prctl(PR_SET_DUMPABLE, 0)` on the runner itself
-   - It enforces the wall timeout with `SIGKILL` and collects `wait4` rusage (CPU time, max RSS).
-   - The child's stdout goes straight to the exec stdout. Its stderr goes to a capped file that is thrown away.
-   - The runner's own JSON report `{exitCode, signal, cpuMs, wallMs, maxRssKb, timedOut}` goes to the exec stderr.
-5. The worker reads stdout up to the output cap (8 MB). If the cap is exceeded, it kills the exec and records `OUTPUT_LIMIT` (judged as WA).
-6. The worker also applies its **own** wall timer around each exec and around the whole submission (60 s). This does not depend on the runner.
-7. `kill` + `remove` the container.
+### 2.4 The runner
 
-**Why the order "public first, then hidden" is a security requirement:** within one container, a program could save a hidden input to `/tmp` and print it during a later test. Public-test stdout is shown to the student. Running all public tests before any hidden test means nothing from a hidden test can ever reach visible output.
+PID 1 of every container. It reads one job from stdin (a header line, then the source, or the binary and the input), starts one program with limits, and reports on stderr.
 
-### 2.4 Judging (worker side, outside the sandbox)
+- **Limits on the program:** CPU (`RLIMIT_CPU` as a backstop, and the runner's own measurement), wall time, memory (sampled every 10 ms and peak RSS), processes (`RLIMIT_NPROC`), file size 16 MiB, 64 open files, no core dumps, stack up to the memory limit.
+- **Protecting itself.** Unlike Linux, **gVisor lets a process kill or stop PID 1 of its container** (found in testing). So everything the runner starts gets a seccomp filter, inherited and impossible to remove, that refuses every route found to signal or change process 1: `kill`, `tkill`, `tgkill`, signal queueing, `prlimit`, scheduling and priority calls, file-signal ownership, `ptrace`, `process_vm_*`, pidfd calls, `clone3`, and `clone` with `CLONE_PARENT`, `CLONE_PTRACE` or a signal other than `SIGCHLD`. The runner is also non-dumpable, so its memory and files can't be opened.
+- **The report** carries a random secret that only the runner receives; a program's error output goes to `/dev/null`. The worker validates the report and accepts no other fields.
+- **Compile stalls.** Including a terminal device (`#include "/dev/ptmx"`) makes the compiler wait for ever. When the runner stops a compile for wall time, it checks whether a process holds such a device; if so the result is the code's (`COMPILATION_ERROR`), otherwise the platform's. gVisor ignores Docker's masked paths, so the device can't be removed.
 
-- Expected outputs are loaded only in the worker process and never sent into the container.
-- **Comparison (D5):** split into lines, strip trailing whitespace from each line, drop trailing empty lines, then compare for an exact match.
-- **The runner report is treated as untrusted input.** It is validated with zod and checked against limits.
-  - A forged report can at most under-report time or memory. Those are still limited by the worker's external wall timer and the container's cgroup.
-  - A missing or malformed report is judged `RUNTIME_ERROR`, flagged as an anomaly, and alerts an admin if it repeats.
-  - Correctness (ACCEPTED vs WA) always comes from comparing stdout in the worker, so it can't be forged.
+### 2.5 Lifecycle and cleanup
 
-## 3. Default limits
+`create → attach → start → write the job → read bounded output → wait → inspect → force remove`. Removal is in `finally`: success, failure, abort and shutdown. A container that outlives its wall limit plus 20 s is removed and reported as a platform failure. Containers left by a killed worker are removed by a sweep (at start and every minute) once their deadline label has passed; containers without the label are never touched. **One container runs at a time per worker process**, so run exactly one execution worker (P8-9).
 
-**Proposed, pending approval R3.** Phase 6 already stores and validates each version's `timeLimitMs` (100–5000 ms) and `memoryLimitMb` (16–512 MB); R3 confirms them before they are enforced.
+The worker waits up to 5 s for a stopped evaluation to remove its container before exiting.
 
-| Limit | Default | Scope |
+### 2.6 Judging (worker, outside the sandbox)
+
+- Expected outputs are read only by the worker and never sent to the VM.
+- **Comparison `v1` (D5):** split into lines at LF; remove spaces, tabs, CR, VT and FF at the end of each line; drop empty lines at the end; compare bytes. Everything else counts.
+- **Correctness can't be forged:** `ACCEPTED` comes only from comparing the output in the worker.
+- **Compiler messages** keep only what is said about `main.cpp`, with container paths replaced, at most 16 KiB. Source can make g++ quote other files; those lines are dropped.
+- A program's error output is never kept. Output previews (2 KiB) are kept for public tests only. How a program crashed (signal, exit code) is kept only if the first failing test is public: the program chooses its exit code, which on a hidden test could carry data out. For the same reason students see time and memory from public tests only.
+
+### 2.7 Memory verdicts (P8-9)
+
+A program that allocates very fast with many threads or processes can get its container killed by the VM's kernel before the runner measures it, and Docker's out-of-memory flag is then often missing. So each container has 256 MiB above the limit. If one still dies without a report, killed (exit 137), the step runs once more: a measured excess, or the same death followed by a passing health check, is the memory verdict. Anything else is a platform failure. Accepted risk: two outside kills of the same step would be reported as memory.
+
+## 3. Limits (P8-4, P8-9, P8-10)
+
+| | Compile | Each test |
 |---|---|---|
-| Source size | 64 KB | API + worker |
-| Compile wall time | 10 s | per submission |
-| Run CPU time | challenge `timeLimitMs` (default 1000 ms, max 5000 ms) | per test |
-| Run wall time | 2 × CPU limit + 1000 ms | per test |
-| Run memory | challenge `memoryLimitMb` (default 256, max 512) | per test |
-| Container memory | 512 MB, no swap | per container |
-| PIDs | 64 | per container |
-| stdout cap | 8 MB | per test |
-| stderr | 64 KB, discarded | per test |
-| Writable disk | 64 MB + 16 MB tmpfs | per container |
-| Total wall time | 60 s | per submission |
-| Tests per version | ≤ 50 (≤ 10 public, ≤ 16 KB per public field); input and output ≤ 1 MB each; ≤ 20 MB of input | per challenge version (enforced since Phase 6) |
-| Concurrency | `EXECUTION_CONCURRENCY` (dev 1; prod = cores − 1, pinned with cpuset) | per host |
-| Submission rate | 5/min, 100/day per student (S6) | API |
+| CPU time | 10 s | the version's `timeLimitMs` (100–5000, default 1000) |
+| Wall time | 30 s | 2 × time limit + 1 s |
+| Memory (judged) | 512 MiB | the version's `memoryLimitMb` (16–512, default 256) |
+| Container memory, no swap | 768 MiB | limit + 256 MiB |
+| CPUs | 1 | 1 |
+| Processes and threads | 64 | 32 |
+| Writable space | 128 MiB | 32 MiB |
+| Output | binary ≤ 16 MiB | stdout ≤ 4 MiB; stderr discarded |
+| Stack | 64 MiB | the smaller of the memory limit and 128 MiB |
 
-Time limits must be **recalibrated under gVisor**, which is slower for syscall-heavy code and for compilation. The challenge validation step (`POST /admin/challenges/:id/validate`, Phase 8) records the reference solution's time on the target runtime and sets the version's `validatedAt`. Publishing warns if that time exceeds 50 % of the limit.
-
-**Phase 8 must validate what Phase 6 published (P6-1).** No reference solution has been run by the platform. The sample and demo solutions were compiled and checked by hand with **Apple clang** on macOS, not GNU `g++`, and their time limits aren't calibrated. Before real submissions are judged, compile every published version's reference solution with the sandbox's `g++`, run it against that version's tests, and calibrate the limits.
+Per submission: source ≤ 64 KiB; ≤ 50 tests; 60 s of program run time in total (remaining tests fail as too slow); 5 minutes for the whole evaluation (platform failure). One evaluation at a time.
 
 ## 4. Threat model
 
-| # | Threat | Example | Mitigations | Residual risk |
-|---|---|---|---|---|
-| T1 | Kernel / container escape | runc CVEs (e.g. CVE-2019-5736, CVE-2024-21626), kernel privilege escalation | non-root, cap-drop, no-new-privs, seccomp, read-only rootfs, **gVisor in prod**, dedicated VM, patched kernel | Low with gVisor; **material on runc**. This is why public launch requires gVisor |
-| T2 | Fork bomb | `while(1) fork();` | `PidsLimit 64`, wall timeout | none significant |
-| T3 | Memory exhaustion | `vector<int>(1e10)` | RLIMIT_AS, cgroup memory, no swap | none |
-| T4 | CPU exhaustion / infinite loop | `for(;;);` | RLIMIT_CPU, runner wall kill, worker wall kill, 1 CPU, cpuset | none |
-| T5 | Disk / output flood | print forever, write huge files | stdout cap, RLIMIT_FSIZE, tmpfs size limits | none |
-| T6 | Network access | `socket()` to an internal service, exfiltration | `network none` (no interface besides `lo`) | none |
-| T7 | Reading expected answers | open files looking for outputs | expected outputs never in the container | none |
-| T8 | Leaking hidden inputs | save the input, print it in visible output | hidden tests run after all public tests; hidden stdout never shown; only counts and a verdict returned | Bit-by-bit probing with verdict oracles is possible but limited by the rate limit (100/day). Accepted |
-| T9 | Secret theft | read env vars, `/proc/1/environ`, mounted credentials | empty env, no mounts, no credentials in the image, worker secrets live outside the container | none |
-| T10 | Cross-submission interference | read another student's code | fresh container per submission, no shared volumes | none |
-| T11 | Tampering with the runner or report | ptrace the runner, overwrite the binary | read-only rootfs, `PR_SET_DUMPABLE 0`, seccomp denies ptrace (prod profile), report validated as untrusted, correctness decided outside the container | under-reported time/memory, limited by external limits |
-| T12 | Compile-time abuse | `#include </dev/zero>`, template bombs, including system files to print them in errors | compile wall time + memory, output cap, the image contains nothing secret | an included file's contents can appear in errors, but they're only public image files |
-| T13 | Worker compromise through parsing | huge or binary output, malformed JSON | streaming caps, bytes-only handling, zod validation, Docker API instead of shell commands | low |
-| T14 | Queue poisoning | inject a job into Redis | Redis not reachable from outside, requires a password (TLS in prod), payload carries only IDs and the worker re-reads MongoDB | low |
-| T15 | Submission DoS | flood submissions | rate limits, source size limit, queue depth alert, bounded concurrency | moderate under a distributed attack. Mitigated in prod by verified-email gating + rate limits |
-| T16 | Lateral movement from the worker host | attacker escapes to the VM | VM runs only the worker; scoped DB user (read challenges/tests/submissions, insert evaluations, update submission state); no inbound ports; outbound allowed only to MongoDB and Redis | an escape could read hidden tests and submissions. **Hidden tests are not treated as high-value secrets** |
-| T17 | Image supply chain | malicious base image | pinned digest, minimal packages, monthly rebuild + scan (e.g. `trivy`) | low |
-| T18 | Leftover containers | the worker crashes mid-run | labels + sweeper + self-kill timer in PID 1 | none |
+| # | Threat | Mitigations | Residual risk |
+|---|---|---|---|
+| T1 | Kernel / container escape | gVisor, non-root, no capabilities, no-new-privileges, read-only root, dedicated VM with no host folders and no outbound network | gVisor, hypervisor and Docker bugs. Not acceptable for the public without §8 |
+| T2 | Fork or thread bomb | process limit 32, PID limit, wall time | none found |
+| T3 | Memory exhaustion | runner sampling, container limit, no swap, one container at a time | §2.7 |
+| T4 | Infinite loop | CPU and wall limits in the runner, worker deadline, sweep | none found |
+| T5 | Disk or output flood | tmpfs sizes, file size limit, output caps, no logs | none found |
+| T6 | Network access | no network in the container; VM can't reach the host or the internet | none found |
+| T7 | Reading expected answers | never in the VM | none |
+| T8 | Leaking hidden data | fresh container per test; only counts and the verdict for hidden tests; no hidden measurements or exit codes shown | verdicts and counts let a determined student probe slowly (100 submissions a day) |
+| T9 | Secret theft | nothing secret in the VM, image or environment | none found |
+| T10 | Cross-submission interference | fresh container per step, no volumes | none found |
+| T11 | Tampering with the runner or report | seccomp filter, non-dumpable runner, report secret, validation, judging outside | a route to signal the runner that was missed could turn a verdict into a platform failure |
+| T12 | Compile-time abuse | compile limits, message filtering, device check | an unknown file that never ends would give "Not processed" instead of an error |
+| T13 | Worker compromise through output | bounded streams, bytes only, strict report schema, no shell | low |
+| T14 | Queue poisoning | payload is one id; MongoDB is re-read; Redis needs a password | low |
+| T15 | Flooding | rate limits, one evaluation at a time | the queue backs up |
+| T16 | Escape from the VM to the Mac | Apple's hypervisor; no shared folders | an escape would reach the developer's machine |
+| T17 | Supply chain | pinned image, packages and gVisor | updates are manual; **no vulnerability scan has been run** |
 
 ## 5. Why Docker alone is not enough
 
-- Containers **share the host kernel**. Every syscall the sandbox makes reaches the real kernel, and the default seccomp profile still allows around 300 syscalls. A single kernel or runc vulnerability can turn untrusted code into host root.
-- The Docker daemon runs as root. Anything that controls it (here, the execution worker) is effectively root on that host.
-- **gVisor (`runsc`)** places a user-space kernel (the Sentry) between the sandbox and the host kernel. That shrinks the host-kernel attack surface dramatically. The costs: slower syscalls, slower compiles, and Linux only.
-- Stronger options for later: Firecracker microVMs (a separate kernel per sandbox) or a managed sandbox service. These come with more operational work. Revisit if usage grows or the threat profile changes.
+Containers share a kernel, and the Docker daemon runs as root: whoever controls its socket controls that machine (here, the sandbox VM). gVisor puts a user-space kernel between the program and the VM's kernel, and the VM separates both from the Mac. Each layer has had vulnerabilities, which is why this setup is for development only. Stronger options for a public deployment include a dedicated host with Firecracker microVMs or a managed sandbox service.
 
-## 6. Development vs. production
+## 6. What was verified, and how
 
-| Aspect | Local dev (macOS, ₹0) | Production |
-|---|---|---|
-| Docker | Docker Desktop (free for personal use) or Colima | Docker Engine on a dedicated Linux VM |
-| Runtime | `runc` + every other control in §2.2 | **`runsc` required** |
-| Seccomp | Docker default | custom profile (§2.2) |
-| Who submits | you, locally | the public, only after the checklist below |
-| Evaluator installed (Phase 8) | yes | not until the checklist passes |
+Real tests run against the VM: `npm run sandbox:verify` (`worker/test/exec/`, programs in `worker/test/attacks/`). Tests with a fake Docker daemon (`worker/src/sandbox/sandbox.test.js`) show only what the adapter asks for and prove nothing about isolation.
 
-Running untrusted code locally carries a risk to your own machine. Docker Desktop/Colima runs containers inside a Linux VM, which adds a layer of separation from macOS. In development, only you (and the attack test suite) submit code.
+| Control | Evidence |
+|---|---|
+| No host folder in the VM; no swap; no volumes | real test |
+| VM can't reach the host, the internet or DNS | real test (both layers together). `hostLoopback` alone was checked once by hand with the firewall removed |
+| Container sees only loopback; nothing connects | real test |
+| gVisor runtime, user, empty capabilities, no-new-privileges, seccomp active, empty environment, only fds 0–2 | real test |
+| Only `/work` writable; sizes; file size and open-file limits; nothing survives a run; no setuid file | real test |
+| CPU, wall, memory (four allocation styles × three limits × five), process, output and stack limits | real test |
+| Runner can't be signalled, traced or forged | real test |
+| Hostile compiles end as compilation errors and quote no other file | real test |
+| Cleanup after success, abort, shutdown, a killed worker | real test |
+| Cleanup when removal itself fails; a container outliving its deadline | fake daemon only |
+| Docker stopped before and during evaluation | real test |
+| Redis data loss mid-evaluation | real Redis, scripted sandbox |
+| MongoDB failing while storing | simulated |
+| Only the Docker socket forwarded | VM configuration inspected |
+| Container settings as listed | inspected on a running container; PID limit 256, one-CPU quota and core-dump limit are not separately exercised |
+| Image and VM vulnerabilities; side channels; gVisor or hypervisor flaws | **not verified** |
 
-## 7. Production launch checklist for code execution
+## 7. Known limitations
 
-All of these must be true before an execution worker runs in any environment reachable from the internet:
+- Memory: untouched reservations aren't counted; up to 32 MiB kept in workspace files is outside the judged limit; peaks are sampled.
+- CPU time is measured in steps of 10 ms and varies under virtualisation; limits close to a solution's real time give unstable verdicts.
+- Stack is limited to 128 MiB by gVisor.
+- The worker holds MongoDB access and hidden tests in a process on the developer's Mac; the local MongoDB has no authentication.
+- If a worker is told to stop while Docker is still creating a container, the sweep removes it later.
+- Images are not reproducible bit for bit: rebuilding gives a new id, and published versions are checked again.
 
-- [ ] Dedicated Linux VM (cgroup v2, automatic security updates) that runs **only** the execution worker
-- [ ] gVisor installed and `SANDBOX_RUNTIME=runsc`; the attack suite passes under `runsc`
-- [ ] Custom seccomp profile applied and tested
-- [ ] No inbound ports except SSH (key-only, IP-restricted); egress firewall allows only MongoDB and Redis endpoints
-- [ ] Scoped MongoDB user for the execution worker; TLS to MongoDB and Redis
-- [ ] Sandbox image pinned by digest, scanned, no high or critical CVEs
-- [ ] Every published challenge version validated with the sandbox's GNU `g++`, and time limits recalibrated under `runsc`
-- [ ] Monitoring: queue depth, INTERNAL_ERROR rate, container count, host CPU/memory, plus alerts
-- [ ] Logs contain no source code or test data
-- [ ] Runbook: how to drain the queue, stop the execution worker (submissions then wait), rotate credentials and rebuild the VM
-- [ ] Verified-email gating and rate limits confirmed in production config
+## 8. Before code execution is exposed to anyone else
 
-## 8. Security tests (see testing-strategy.md)
+All of these:
 
-A corpus in `worker/test/attacks/*.cpp`. Each program has an expected verdict, and none of them may be able to affect the host:
-
-fork bomb · infinite loop · memory hog · stack overflow · output flood · large file write · network connect · read `/etc/shadow` · read env/`/proc/1/environ` · write outside tmpfs · `ptrace` the runner · `#include </dev/zero>` · template bomb · sleep beyond the wall time · close stdout early · binary garbage output · attempts to keep running after the main process exits (via `fork` + `setsid`).
+- [ ] A dedicated Linux host that runs only the execution worker and sandbox, with automatic security updates
+- [ ] gVisor there, and the whole exec suite passing on it
+- [ ] An independent security review; image and host scanned, no high or critical findings
+- [ ] No inbound ports except restricted SSH; egress only to MongoDB and Redis; TLS to both
+- [ ] A scoped MongoDB user for the execution worker
+- [ ] Time limits recalibrated and every published version validated there
+- [ ] Monitoring and alerts: queue depth, `INTERNAL_ERROR` rate, containers, host resources
+- [ ] A runbook: drain the queue, stop evaluation, rotate credentials, rebuild the host
+- [ ] The `NODE_ENV=production` refusal removed only together with the above, as an approved decision

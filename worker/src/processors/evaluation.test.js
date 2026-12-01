@@ -5,6 +5,7 @@ import {
   releaseExpiredLeases,
   releaseSubmission,
   renewLease,
+  settleSubmission,
 } from '@proofwork/shared/submissions';
 import {
   SOURCE_MARKER,
@@ -37,6 +38,7 @@ function setup(handler = scriptedHandler(), options = {}) {
     workerId: 'worker-under-test',
     clock: systemClock,
     logger,
+    cleanupGraceMs: 20,
     ...options,
   });
   return { processor, handler, lines };
@@ -46,6 +48,24 @@ function setup(handler = scriptedHandler(), options = {}) {
 const QUICK = { leaseMs: 600, heartbeatMs: 100 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const started = (handler) => vi.waitFor(() => expect(handler.calls).toHaveLength(1));
+
+/** A result as the evaluator hands it to `settleSubmission`. */
+const settledResult = () => ({
+  verdict: 'ACCEPTED',
+  testsPassed: 1,
+  testsTotal: 1,
+  score: 100,
+  engine: {
+    evaluatorVersion: 1,
+    comparison: 'v1',
+    compiler: 'g++',
+    imageId: 'sha256:x',
+    runtime: 'runsc',
+    workerId: 'w',
+  },
+  startedAt: new Date(),
+  finishedAt: new Date(),
+});
 
 describe('claiming', () => {
   it('can’t be built without a handler', () => {
@@ -100,7 +120,7 @@ describe('claiming', () => {
     const failed = await createSubmission();
     for (let i = 0; i < 3; i += 1) {
       const { token } = await claimSubmission(failed._id, { workerId: 'w', now: new Date() });
-      await releaseSubmission(failed._id, { token, now: new Date() });
+      await releaseSubmission(failed._id, { token, now: new Date(), fault: true });
     }
     const before = [await stored(held._id), await stored(failed._id)];
     const { processor, handler } = setup();
@@ -125,6 +145,162 @@ describe('claiming', () => {
   });
 });
 
+describe('before claiming', () => {
+  it('claims nothing while not admitted, and later does', async () => {
+    const doc = await createSubmission();
+    const admit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const { processor, handler } = setup(scriptedHandler(), { admit });
+
+    expect(await processor.process(jobFor(doc))).toBe('waiting');
+    expect(handler.calls).toEqual([]);
+    expect(await stored(doc._id)).toMatchObject({ state: 'QUEUED', claims: 0 });
+
+    await processor.process(jobFor(doc));
+    expect(handler.calls).toHaveLength(1);
+    expect(admit).toHaveBeenCalledWith(String(doc._id));
+  });
+
+  it('claims nothing if admission can’t be decided', async () => {
+    const doc = await createSubmission();
+    const { processor, handler } = setup(scriptedHandler(), {
+      admit: () => Promise.reject(new Error('database away')),
+    });
+    await expect(processor.process(jobFor(doc))).rejects.toThrow('database away');
+    expect(handler.calls).toEqual([]);
+    expect(await stored(doc._id)).toMatchObject({ claims: 0 });
+  });
+});
+
+describe('faults', () => {
+  const failure = new Error('the runner didn’t report');
+  const throwing = () =>
+    scriptedHandler(async () => {
+      throw failure;
+    });
+
+  it('count when the platform was working, and give up after three', async () => {
+    const doc = await createSubmission();
+    const assess = vi.fn(async () => true);
+    const { processor, handler } = setup(throwing(), { assess });
+    const results = [];
+    for (let i = 0; i < 4; i += 1) results.push(await processor.process(jobFor(doc)));
+
+    expect(results).toEqual(['QUEUED', 'QUEUED', 'INTERNAL_ERROR', 'ignored']);
+    expect(handler.calls).toHaveLength(3);
+    expect(assess).toHaveBeenCalledTimes(3);
+    expect(assess).toHaveBeenCalledWith(failure);
+    expect(await stored(doc._id)).toMatchObject({
+      state: 'INTERNAL_ERROR',
+      claims: 3,
+      faults: 3,
+      verdict: null,
+      failure: { reason: 'EVALUATION_FAULTS' },
+    });
+  });
+
+  it.each([
+    ['the platform wasn’t working', async () => false],
+    [
+      'that can’t be told',
+      async () => {
+        throw new Error('check failed');
+      },
+    ],
+  ])('don’t count when %s', async (_name, assess) => {
+    const doc = await createSubmission();
+    const { processor } = setup(throwing(), { assess });
+    for (let i = 0; i < 4; i += 1) await processor.process(jobFor(doc));
+    expect(await stored(doc._id)).toMatchObject({ state: 'QUEUED', claims: 4, faults: 0 });
+  });
+
+  it('are considered when the handler returns without a result', async () => {
+    const doc = await createSubmission();
+    const assess = vi.fn(async () => true);
+    const { processor } = setup(scriptedHandler(), { assess });
+    await processor.process(jobFor(doc));
+    expect(assess).toHaveBeenCalledOnce();
+    expect(await stored(doc._id)).toMatchObject({ faults: 1 });
+  });
+
+  it('aren’t considered for a settled submission', async () => {
+    const doc = await createSubmission();
+    const assess = vi.fn(async () => true);
+    const handler = scriptedHandler(async ({ submission, token }) => {
+      await settleSubmission(submission._id, {
+        token,
+        now: new Date(),
+        evaluation: settledResult(),
+      });
+    });
+    const { processor } = setup(handler, { assess });
+    expect(await processor.process(jobFor(doc))).toBe('settled');
+    expect(assess).not.toHaveBeenCalled();
+    expect(await stored(doc._id)).toMatchObject({ state: 'COMPLETED', faults: 0 });
+  });
+
+  it('waits, within limits, for a stopped handler to clean up', async () => {
+    const doc = await createSubmission();
+    let cleaned = false;
+    let during;
+    const handler = scriptedHandler(
+      ({ signal }) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', async () => {
+            await sleep(150);
+            during = await stored(doc._id);
+            cleaned = true;
+            resolve();
+          });
+        }),
+    );
+    const { processor } = setup(handler, { cleanupGraceMs: 2000 });
+    const running = processor.process(jobFor(doc));
+    await started(handler);
+    processor.stop();
+
+    expect(await running).toBe('QUEUED');
+    expect(cleaned).toBe(true);
+    // The claim was freed first.
+    expect(during).toMatchObject({ state: 'QUEUED', lease: null });
+  });
+
+  it('doesn’t wait for ever for one that never cleans up', async () => {
+    const doc = await createSubmission();
+    const { processor, handler } = setup(hangs(), { cleanupGraceMs: 100 });
+    const running = processor.process(jobFor(doc));
+    await started(handler);
+    const began = Date.now();
+    processor.stop();
+    await running;
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
+
+  it('are never added by a shutdown', async () => {
+    const doc = await createSubmission();
+    const assess = vi.fn(async () => true);
+    const { processor, handler } = setup(hangs(), { assess });
+    const running = processor.process(jobFor(doc));
+    await started(handler);
+    processor.stop();
+    expect(await running).toBe('QUEUED');
+    expect(assess).not.toHaveBeenCalled();
+    expect(await stored(doc._id)).toMatchObject({ claims: 1, faults: 0 });
+  });
+
+  it('are never added when the lease was lost', async () => {
+    const doc = await createSubmission();
+    const assess = vi.fn(async () => true);
+    const handler = hangs();
+    const { processor } = setup(handler, { assess, ...QUICK });
+    const running = processor.process(jobFor(doc));
+    await started(handler);
+    await Submission.collection.updateOne({ _id: doc._id }, { $set: { 'lease.token': 'other' } });
+    expect(await running).toBe('settled');
+    expect(assess).not.toHaveBeenCalled();
+    expect(await stored(doc._id)).toMatchObject({ state: 'PROCESSING', faults: 0 });
+  });
+});
+
 describe('when the handler doesn’t settle the submission', () => {
   it.each([
     ['throws', fails()],
@@ -141,17 +317,17 @@ describe('when the handler doesn’t settle the submission', () => {
     });
   });
 
-  it('ends in INTERNAL_ERROR after the third claim, without a verdict', async () => {
+  it('ends in INTERNAL_ERROR after the tenth claim, without a verdict', async () => {
     const doc = await createSubmission();
     const handler = fails();
     const { processor } = setup(handler);
     const results = [];
-    for (let i = 0; i < 5; i += 1) results.push(await processor.process(jobFor(doc)));
-    expect(results).toEqual(['QUEUED', 'QUEUED', 'INTERNAL_ERROR', 'ignored', 'ignored']);
-    expect(handler.calls).toHaveLength(3);
+    for (let i = 0; i < 12; i += 1) results.push(await processor.process(jobFor(doc)));
+    expect(results).toEqual([...Array(9).fill('QUEUED'), 'INTERNAL_ERROR', 'ignored', 'ignored']);
+    expect(handler.calls).toHaveLength(10);
     expect(await stored(doc._id)).toMatchObject({
       state: 'INTERNAL_ERROR',
-      claims: 3,
+      claims: 10,
       verdict: null,
       failure: { reason: 'CLAIMS_EXHAUSTED' },
     });

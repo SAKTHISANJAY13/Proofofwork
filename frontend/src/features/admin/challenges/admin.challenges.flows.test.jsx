@@ -606,6 +606,94 @@ describe('test case form', () => {
   });
 });
 
+describe('checking a published version', () => {
+  const check = (over = {}) => ({
+    status: 'FAILED',
+    reason: 'COMPILATION_FAILED',
+    compileOutput: 'main.cpp:1:1: error: <b>nope</b>',
+    tests: [],
+    maxCpuTimeMs: null,
+    maxMemoryKb: null,
+    slow: false,
+    compiler: 'GNU g++ 14.2.0',
+    finishedAt: '2026-11-21T10:00:00Z',
+    ...over,
+  });
+  const published = (over) => {
+    const challenge = adminChallenge('published');
+    return { ...challenge, current: { ...challenge.current, ...over } };
+  };
+  const section = () => screen.findByRole('region', { name: 'Validation of version 1' });
+  const VALIDATE = 'POST /admin/challenges/c1/versions/1/validate';
+
+  it('says submissions wait until the solution passes, and asks for a check', async () => {
+    const { fake } = await overview({
+      challenge: published({}),
+      routes: { [VALIDATE]: () => ({ status: 202, data: { data: { requested: true } } }) },
+    });
+    expect(await section()).toHaveTextContent('Not validated yet: submissions stay queued');
+    expect(await section()).toHaveTextContent('It hasn’t been checked.');
+    click('Check now');
+    expect(await screen.findByText('Check requested')).toBeInTheDocument();
+    expect(fake.count(VALIDATE)).toBe(1);
+    expect(fake.calls.find((c) => c.method === 'POST').csrf).toBeTruthy();
+  });
+
+  it('says when a check can’t be requested', async () => {
+    await overview({
+      challenge: published({}),
+      routes: {
+        [VALIDATE]: () => fail(503, 'SERVICE_UNAVAILABLE', 'The check couldn’t be requested.'),
+      },
+    });
+    await section();
+    click('Check now');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Check requested')).toBeNull();
+  });
+
+  it('shows why a check failed, with the compiler’s messages as text', async () => {
+    await overview({ challenge: published({ validation: check() }) });
+    expect(await section()).toHaveTextContent('didn’t compile with GNU g++');
+    expect(screen.getByLabelText('Compiler messages').textContent).toBe(
+      'main.cpp:1:1: error: <b>nope</b>',
+    );
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it('shows a pass with each test, warning when it is close to the limit', async () => {
+    await overview({
+      challenge: published({
+        validatedAt: '2026-11-21T10:00:00Z',
+        validation: check({
+          status: 'PASSED',
+          reason: null,
+          compileOutput: null,
+          tests: [
+            { number: 1, visibility: 'PUBLIC', verdict: 'ACCEPTED', cpuTimeMs: 0, memoryKb: 900 },
+            { number: 2, visibility: 'HIDDEN', verdict: 'ACCEPTED', cpuTimeMs: 700, memoryKb: 950 },
+          ],
+          maxCpuTimeMs: 700,
+          maxMemoryKb: 950,
+          slow: true,
+        }),
+      }),
+    });
+    expect(await section()).toHaveTextContent('The last check passed.');
+    expect(await section()).toHaveTextContent('Submissions are graded against it.');
+    expect(await section()).toHaveTextContent('more than half the time limit');
+    const rows = within(
+      screen.getByRole('list', { name: 'Reference solution results' }),
+    ).getAllByRole('listitem');
+    expect(rows[1]).toHaveTextContent(/Test 2.*Hidden.*Accepted.*700 ms/);
+  });
+
+  it('isn’t offered for a challenge that was never published', async () => {
+    await overview();
+    expect(screen.queryByRole('region', { name: /Validation of version/ })).toBeNull();
+  });
+});
+
 describe('a version', () => {
   it('shows its text and settings, and test data only when asked', async () => {
     const { fake } = await open(`${OVERVIEW}/versions/1`, {

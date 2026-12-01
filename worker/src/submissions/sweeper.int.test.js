@@ -219,18 +219,18 @@ describe('recovery through the sweeper', () => {
   it('never gives a recreated job more claims than MongoDB allows', async () => {
     const { sweep, add, queue, waiting, jobId, clock } = await setup();
     const doc = await add();
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await sweep();
       expect(await waiting()).toEqual([jobId(doc)]);
       const { token } = await claimSubmission(doc._id, { workerId: 'w', now: clock.now() });
       await releaseSubmission(doc._id, { token, now: clock.now() });
       await queue.obliterate({ force: true }); // lose the job each time
-      clock.advance(MINUTE);
+      clock.advance(5 * MINUTE); // the longest backoff
     }
     await sweep();
     expect(await waiting()).toEqual([]);
     expect(await claimSubmission(doc._id, { workerId: 'w', now: clock.now() })).toBeNull();
-    expect(await stored(doc._id)).toMatchObject({ state: 'INTERNAL_ERROR', claims: 3 });
+    expect(await stored(doc._id)).toMatchObject({ state: 'INTERNAL_ERROR', claims: 10 });
   });
 
   it('gives exactly one job per submission with concurrent sweepers', async () => {

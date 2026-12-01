@@ -41,6 +41,8 @@ export const AUDIT_ACTIONS = Object.freeze({
   CHALLENGE_PUBLISHED: 'CHALLENGE_PUBLISHED',
   CHALLENGE_ARCHIVED: 'CHALLENGE_ARCHIVED',
   CHALLENGE_DELETED: 'CHALLENGE_DELETED',
+  // Phase 8: an administrator asked for a version's reference solution to be checked.
+  CHALLENGE_VALIDATION_REQUESTED: 'CHALLENGE_VALIDATION_REQUESTED',
 });
 
 /** What an audit entry is about (auditLogs.targetType). */
@@ -163,11 +165,13 @@ export const LANGUAGES = Object.freeze(['cpp17']);
 /** The umbrella skill the server tags on every challenge (P6-8). */
 export const UMBRELLA_SKILL_SLUG = 'dsa';
 
-/** Limits (P6-13). The execution limits are confirmed with R3, before Phase 8. */
+/** Limits (P6-13). How tests are executed within them: docs/execution-security.md §3. */
 export const CHALLENGE_LIMITS = Object.freeze({
   TITLE_MIN: 3,
   TITLE_MAX: 120,
   SLUG_MAX: 80,
+  /** The most stack a program has: the sandbox runtime's limit (P8-10). */
+  STACK_MB_MAX: 128,
   STATEMENT_MAX: 20_000,
   SECTION_MAX: 5_000,
   EXPLANATION_MAX: 2_000,
@@ -194,20 +198,59 @@ export const CHALLENGE_LIMITS = Object.freeze({
 // ---------------------------------------------------------------------------
 
 /**
- * Where a submission is in processing. Not a verdict: nothing is evaluated before
- * Phase 8, which adds COMPLETED.
+ * Where a submission is in processing. Not a verdict.
  *   QUEUED          waiting for a worker (also between claims)
- *   PROCESSING      a worker holds a valid lease on it; says nothing about execution
+ *   PROCESSING      a worker holds a lease on it; says nothing about execution
+ *   COMPLETED       evaluated: it has a verdict. Final
  *   INTERNAL_ERROR  the platform gave up on this record; never the student's fault
  */
 export const SUBMISSION_STATE = Object.freeze({
   QUEUED: 'QUEUED',
   PROCESSING: 'PROCESSING',
+  COMPLETED: 'COMPLETED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 });
 
 /** Why a submission is INTERNAL_ERROR. */
-export const SUBMISSION_FAILURE = Object.freeze({ CLAIMS_EXHAUSTED: 'CLAIMS_EXHAUSTED' });
+export const SUBMISSION_FAILURE = Object.freeze({
+  /** Taken too many times without a result. */
+  CLAIMS_EXHAUSTED: 'CLAIMS_EXHAUSTED',
+  /** Evaluation failed repeatedly although the sandbox was healthy. */
+  EVALUATION_FAULTS: 'EVALUATION_FAULTS',
+});
+
+/**
+ * The result of judging a student's code. A platform failure is never a verdict: it
+ * is the INTERNAL_ERROR state, with no verdict (P8-8).
+ */
+export const VERDICT = Object.freeze({
+  ACCEPTED: 'ACCEPTED',
+  WRONG_ANSWER: 'WRONG_ANSWER',
+  COMPILATION_ERROR: 'COMPILATION_ERROR',
+  TIME_LIMIT_EXCEEDED: 'TIME_LIMIT_EXCEEDED',
+  RUNTIME_ERROR: 'RUNTIME_ERROR',
+  MEMORY_LIMIT_EXCEEDED: 'MEMORY_LIMIT_EXCEEDED',
+});
+
+/** Why an evaluation exists. Regrading arrives in Phase 13. */
+export const EVALUATION_REASON = Object.freeze({ INITIAL: 'INITIAL', RETRY: 'RETRY' });
+
+/** What is kept of an evaluation. */
+export const EVALUATION_LIMITS = Object.freeze({
+  /** Sanitized compiler messages. */
+  COMPILE_OUTPUT_BYTES_MAX: 16 * 1024,
+  /** What the program printed, kept for PUBLIC tests only. */
+  OUTPUT_PREVIEW_BYTES_MAX: 2 * 1024,
+});
+
+/** The result of checking a published version's reference solution (P8-6). */
+export const VALIDATION_STATUS = Object.freeze({ PASSED: 'PASSED', FAILED: 'FAILED' });
+/** Why a version couldn't be validated. */
+export const VALIDATION_FAILURES = Object.freeze([
+  'NO_REFERENCE_SOLUTION',
+  'COMPILATION_FAILED',
+  'TESTS_FAILED',
+]);
 
 export const SUBMISSION_LIMITS = Object.freeze({
   /** Encoded as UTF-8. */
@@ -217,8 +260,14 @@ export const SUBMISSION_LIMITS = Object.freeze({
   PER_DAY: 100,
   PAGE_DEFAULT: 20,
   PAGE_MAX: 50,
-  /** Worker claims per record (P7-4). Counted when claimed, never reset. */
-  CLAIMS_MAX: 3,
+  /**
+   * Worker claims per record (P7-4, P8-5). Counted when claimed, never reset. A hard
+   * stop against endless loops; outages don't use claims, because an unhealthy
+   * worker doesn't take work.
+   */
+  CLAIMS_MAX: 10,
+  /** Evaluations that failed on a healthy sandbox, possibly because of the submission. */
+  FAULTS_MAX: 3,
 });
 
 export const SUBMISSION_TIMING = Object.freeze({
@@ -227,6 +276,7 @@ export const SUBMISSION_TIMING = Object.freeze({
   HEARTBEAT_MS: 30_000,
   /** Wait before a released submission is offered again; doubles per claim used. */
   RELEASE_BACKOFF_MS: 15_000,
+  RELEASE_BACKOFF_MAX_MS: 5 * 60_000,
   /** After a delivery, when to check the job still exists; doubles up to the maximum. */
   REDELIVERY_MS: 60_000,
   REDELIVERY_MAX_MS: 5 * 60_000,

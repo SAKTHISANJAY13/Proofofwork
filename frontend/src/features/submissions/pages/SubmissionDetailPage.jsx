@@ -8,7 +8,7 @@ import Detail from '../../../components/Detail.jsx';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Section from '../../../components/Section.jsx';
 import Spinner from '../../../components/Spinner.jsx';
-import SubmissionStateBadge from '../../../components/SubmissionStateBadge.jsx';
+import SubmissionOutcome from '../components/SubmissionOutcome.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
@@ -16,13 +16,14 @@ import { formatDateTime } from '../../../utils/formatDate.js';
 import { useAuth } from '../../auth/useAuth.js';
 import { LANGUAGE_LABELS } from '../../challenges/constants.js';
 import { submissionsApi } from '../api.js';
+import EvaluationResult from '../components/EvaluationResult.jsx';
 import { ACTIVE_STATES } from '../constants.js';
+import { VERDICT_EXPLANATIONS } from '../results.js';
 import { useSubmissionPolling } from '../useSubmissionPolling.js';
 
 const EXPLANATIONS = {
-  QUEUED:
-    'Saved and waiting to be evaluated. Evaluation isn’t available yet, so it stays queued for now. Nothing has been run or graded.',
-  PROCESSING: 'It is being processed.',
+  QUEUED: 'Saved and waiting to be evaluated. Nothing has been judged yet.',
+  PROCESSING: 'It is being compiled and tested.',
   INTERNAL_ERROR:
     'We couldn’t process this submission because of a problem on our side. It doesn’t count against you.',
 };
@@ -61,8 +62,12 @@ function Submission({ id }) {
   const load = useCallback((options) => submissionsApi.get(id, options), [id]);
   const { data: submission, error, loading, reload, setData } = useResource(load);
   const onStatus = useCallback(
-    (status) => setData((current) => ({ ...current, ...status })),
-    [setData],
+    (status) => {
+      setData((current) => ({ ...current, ...status }));
+      // The status says it is done; the result comes with the details.
+      if (status.state === 'COMPLETED') reload();
+    },
+    [setData, reload],
   );
   const polling = useSubmissionPolling({
     id,
@@ -132,8 +137,12 @@ function Submission({ id }) {
       <Section title="Status">
         <div className="space-y-3">
           <div aria-live="polite" className="space-y-2">
-            <SubmissionStateBadge state={submission.state} />
-            <p className="text-sm text-muted">{EXPLANATIONS[submission.state]}</p>
+            <SubmissionOutcome submission={submission} />
+            <p className="text-sm text-muted">
+              {submission.state === 'COMPLETED'
+                ? VERDICT_EXPLANATIONS[submission.verdict]
+                : EXPLANATIONS[submission.state]}
+            </p>
           </div>
           {polling.problem && (
             <Alert tone="warning" title="Can't check the status right now">
@@ -171,6 +180,17 @@ function Submission({ id }) {
           {submission.canRetry && <Retry submission={submission} onStale={reload} />}
         </div>
       </Section>
+
+      {submission.evaluation && <EvaluationResult submission={submission} />}
+      {submission.state === 'COMPLETED' && !submission.evaluation && (
+        <Section title="Result">
+          {loading ? (
+            <Spinner label="Loading the result…" />
+          ) : (
+            <ErrorState title="Couldn't load the result" error={error} onRetry={reload} />
+          )}
+        </Section>
+      )}
 
       <Section title="Your code" description="Only you can see it.">
         <CodeBlock label="Source code">{submission.sourceCode}</CodeBlock>

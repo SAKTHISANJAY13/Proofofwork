@@ -130,7 +130,7 @@ export default function SubmitPanel({ challenge, onReload }) {
   return (
     <Section
       title="Your solution"
-      description="Submissions are saved and queued. Evaluation isn’t available yet, so nothing is run or graded for now."
+      description="Your submission is saved and queued, then compiled with GNU g++ (C++17) and run against the tests."
     >
       <div className="space-y-4">
         {user.emailVerified ? (

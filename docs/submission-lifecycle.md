@@ -1,6 +1,6 @@
 # Submission → Evaluation → Evidence Lifecycle
 
-**Implementation status:** §1–§7 describe the running system (Phase 7): submissions are stored, queued and coordinated. **Nothing compiles, runs or grades code yet.** §8 is the approved design for Phase 8 and later.
+**Implementation status:** §1–§8 describe the running system (Phases 7 and 8). Code is compiled, run and judged only by a worker with a sandbox configured, which is for local development only (execution-security.md); without one, submissions stay queued. §9 is the approved design for later phases.
 
 ```text
 Browser ─> API ─> MongoDB (the truth) ─> Redis / BullMQ ("look now") ─> worker ─> MongoDB ─> Browser
@@ -14,20 +14,21 @@ MongoDB holds every submission and everything needed to process it. Redis only c
 stateDiagram-v2
   [*] --> QUEUED: stored by the API
   QUEUED --> PROCESSING: a worker claims it (claims + 1)
-  PROCESSING --> QUEUED: released, or the lease expired (claims left)
-  PROCESSING --> INTERNAL_ERROR: the same, with no claim left
+  PROCESSING --> COMPLETED: settled with a verdict
+  PROCESSING --> QUEUED: released, or the lease expired
+  PROCESSING --> INTERNAL_ERROR: the same, with no claim or no fault left
+  COMPLETED --> [*]
   INTERNAL_ERROR --> [*]
 ```
 
 | State | Meaning |
 |---|---|
 | `QUEUED` | Waiting for a worker, including between claims. A retry wait is `QUEUED` with `claims > 0`; there is no separate state for it |
-| `PROCESSING` | A worker holds a valid lease. It says nothing about code being executed |
+| `PROCESSING` | A worker holds a valid lease and is compiling or testing |
+| `COMPLETED` | Judged. Has a verdict and one evaluation. Final |
 | `INTERNAL_ERROR` | The platform gave up on this record. Final for it. Never the student's fault, and never counted against them. The student may retry (§5) |
 
-**A state is not a verdict.** `verdict` is `null` on every submission: the model refuses any other value, and no update may touch it. Phase 8 adds the state `COMPLETED` and stores verdicts on evaluations (§8).
-
-**In Phase 7 a submission stays `QUEUED`.** The product ships no evaluation handler, so nothing claims it (P7-1). `PROCESSING` and `INTERNAL_ERROR` are reachable only in tests.
+**A state is not a verdict.** Verdicts are `ACCEPTED`, `WRONG_ANSWER`, `COMPILATION_ERROR`, `TIME_LIMIT_EXCEEDED`, `RUNTIME_ERROR` and `MEMORY_LIMIT_EXCEEDED`. A platform failure is never one: it ends as the state `INTERNAL_ERROR` with a `null` verdict and no evaluation (P8-8). `verdict` and `evaluationId` are written only by settling, together with `COMPLETED`.
 
 ### Transitions
 
@@ -36,13 +37,14 @@ All of them are defined once, in `packages/shared/src/submissions/`, and used by
 | From → to | Function | Only if |
 |---|---|---|
 | new → `QUEUED` | API insert (`initialProcessing`) | the version is eligible (§2) |
-| `QUEUED` → `PROCESSING` | `claimSubmission` | `claims < 3`; stores a lease with a fresh random token |
+| `QUEUED` → `PROCESSING` | `claimSubmission` | `claims < 10`; stores a lease with a fresh random token |
 | `PROCESSING` (renew) | `renewLease` | the token matches **and** the lease hasn't expired |
-| `PROCESSING` → `QUEUED` | `releaseSubmission` | the token matches; `claims < 3` |
-| `PROCESSING` → `QUEUED` | `releaseExpiredLeases` | the lease has expired (checked again in the write); `claims < 3` |
-| `PROCESSING` → `INTERNAL_ERROR` | either of the two above | `claims = 3`; sets `failure {reason: CLAIMS_EXHAUSTED, at}` |
+| `PROCESSING` → `COMPLETED` | `settleSubmission` | one transaction: the token matches, and the evaluation is inserted. Both or neither |
+| `PROCESSING` → `QUEUED` | `releaseSubmission` | the token matches; claims and faults left |
+| `PROCESSING` → `QUEUED` | `releaseExpiredLeases` | the lease has expired (checked again in the write); claims left |
+| `PROCESSING` → `INTERNAL_ERROR` | either of the two above | the third fault (`EVALUATION_FAULTS`) or the tenth claim (`CLAIMS_EXHAUSTED`) |
 
-The model backs this up: fields that were sent can't be updated at all; `claims` can only be incremented by one; a state change must filter by the current state; upserts, replacements, `save()` on an existing document and pipeline updates are refused. `bulkWrite`, `insertMany` and the raw driver would skip these hooks, and nothing uses them on submissions.
+The model backs this up: fields that were sent can't be updated at all; `claims` and `faults` can only be incremented by one; a result can be written only by an update that settles; a state change must filter by the current state; upserts, replacements, `save()` on an existing document and pipeline updates are refused. `bulkWrite`, `insertMany` and the raw driver would skip these hooks, and nothing uses them on submissions.
 
 ## 2. Accepting a submission (API)
 
@@ -102,7 +104,8 @@ BullMQ also prepares each `Queue` instance once and keeps the outcome: if Redis 
 |---|---|
 | A delivery | 1, 2, 4, then every 5 minutes (to notice a lost job) |
 | A failed delivery | 15 s |
-| A released claim | 15 s, then 30 s |
+| A released claim | 15 s, doubling with each claim, at most 5 minutes |
+| A version becomes validated | At once, for its queued submissions |
 
 **Delivery never uses a claim.** However long Redis is away, no submission moves towards failure.
 
@@ -110,7 +113,7 @@ BullMQ also prepares each `Queue` instance once and keeps the outcome: if Redis 
 
 Every `SWEEP_INTERVAL_MS` (default 15 s), without overlapping runs:
 
-1. Release expired leases, oldest first, up to 100 per run (→ `QUEUED`, or `INTERNAL_ERROR` on the last claim).
+1. Release expired leases, oldest first, up to 100 per run (→ `QUEUED`, or `INTERNAL_ERROR` on the last claim). Expiry adds no fault.
 2. For queued submissions that are due, longest waiting first: **hold** (a conditional update, so only one sweeper delivers it) → deliver → record. It stops at the first failed delivery and tries again next time; the failed one moves behind those already waiting. Up to 1,000 per run.
 
 **Order and capacity.** Whatever has been due longest goes first, and everything handled moves its due time into the future, so newer work can't push older work back for ever. With the default interval about 15,000 deliveries fit in 5 minutes. A larger backlog is still worked through in turn, with longer gaps than the table in §3.
@@ -126,70 +129,73 @@ It is stateless, safe in several processes at once, and driven entirely by Mongo
 | The same job delivered twice, or a stale job | The claim matches nothing; the job is consumed |
 | A sweeper dies while holding a submission | Due again after 1 minute |
 | A worker crashes | BullMQ may offer the job again; the claim is refused while the lease lives. The sweep releases it after expiry |
-| A worker restarts or shuts down | It aborts its work and releases the claim. **The claim stays counted** |
-| A worker finishes late | Its token no longer matches: it can't change anything |
+| A worker restarts or shuts down | It aborts its work, releases the claim and removes its container. **The claim stays counted**; no fault |
+| A worker finishes late | Its token no longer matches: it can't change anything, and no evaluation is stored |
+| A worker is killed mid-run | The lease expires and another claim judges it; the abandoned container is swept |
+| The sandbox VM, Docker or the image is unavailable | The consumer pauses before claiming. An evaluation in progress is released without a fault. No claim is used while it lasts |
+| An evaluation fails while the sandbox works | A fault; after three, `INTERNAL_ERROR` |
+| The version isn't validated | Left queued without a claim until it is (§7) |
 | MongoDB unreachable during a claim | The job fails and is removed; the sweep delivers again |
 | MongoDB unreachable during release | The lease expires; the sweep releases it |
 | Account deleted at any point | The records are gone; late writes match nothing and can't recreate them |
 
-## 5. Claims, leases and retries
-
-Three different counts, kept apart:
+## 5. Claims, faults, leases and retries
 
 | Count | Owner | Limit |
 |---|---|---|
 | BullMQ delivery attempts | BullMQ | 1 per job; jobs are recreated freely |
-| **Coordination claims** | MongoDB, `claims` | 3 per record, counted at claim time, never reset (P7-4) |
+| **Claims** | MongoDB, `claims` | 10 per record, counted at claim time, never reset (P8-5) |
+| **Faults** | MongoDB, `faults` | 3 per record: evaluations that failed although the sandbox passed a full check afterwards, and not because of the database |
 | `attempt` | MongoDB | Position in a retry chain; 1 for an original |
 
-A lease lasts 120 s and is renewed every 30 s. The processor aborts its handler as soon as a renewal is refused, or the lease may have expired because renewals keep failing.
+Shutting down, losing the lease and outages add no fault. A lease lasts 120 s and is renewed every 30 s. The processor aborts its handler as soon as a renewal is refused, or the lease may have expired because renewals keep failing.
 
 **Student retry** (only from `INTERNAL_ERROR`) creates a **new submission** (`retryOf`, `attempt + 1`, `claims = 0`) with the same code and the same pinned version. The original is not modified. At most one retry per submission (unique index); asking again returns it. It needs a verified email, counts towards the rate limits, and works after the challenge was archived or republished (P7-11).
 
-## 6. The coordinator (execution role)
+## 6. Evaluation (execution role)
 
-`worker/src/processors/evaluation.js` claims, renews, releases and shuts down. It never reads source code or tests.
+`worker/src/processors/evaluation.js` coordinates: it asks whether the submission may be claimed, claims, renews, releases and shuts down. It never reads source code or tests. The handler is `worker/src/evaluation/`:
 
-It is built only when the worker is given a **handler**: `evaluate({submission, token, signal})`. The handler must record its own outcome in a write conditional on the token, and stop when the signal aborts. If it throws, or returns without settling the submission, that is an infrastructure failure.
+1. **Before claiming:** the sandbox is the right daemon with the pinned image, and the pinned version is validated.
+2. Load the **pinned** version (never the latest), its test records and, under the claim, the source.
+3. Compile in a fresh container. A failure is `COMPILATION_ERROR`: no test is run.
+4. Run **every** test, public ones first, each in a fresh container. Once 60 s of program run time are used, the rest fail as `TIME_LIMIT_EXCEEDED`.
+5. Judge each test: platform failure (no verdict) → `MEMORY_LIMIT_EXCEEDED` → `TIME_LIMIT_EXCEEDED` → output too large (`WRONG_ANSWER`, noted) → `RUNTIME_ERROR` → comparison. The overall verdict is `ACCEPTED`, or that of the first failing test in the order run.
+6. `settleSubmission` with the token. A deleted submission or a lost claim stores nothing.
 
-**The product passes no handler**, so the `evaluation` queue has no consumer: jobs wait in Redis, and the worker logs that no evaluator is installed. Scripted handlers exist only under `worker/src/test/`, and `noExecution.test.js` checks that runtime code can't run processes, evaluate code, load test data or import test code.
+The handler gets a deadline of 5 minutes; reaching it is a platform failure. Limits, comparison and what is kept: execution-security.md.
 
-## 7. What each party sees
+Without `SANDBOX_DOCKER_SOCKET` and `SANDBOX_IMAGE` no handler is built, the queue has no consumer and the worker logs that no sandbox is configured.
+
+## 7. Validating challenge versions (P8-6)
+
+Publishing needs structural checks only (P6-1). Before any submission is graded, the worker checks the published version: it compiles the reference solution with the same compiler and runs every test with the same limits and comparison (`worker/src/validation/`).
+
+- All pass: `validatedAt` is set, once, and waiting submissions become due. It is the only change a published version allows.
+- Otherwise the reason (no solution, didn't compile, tests failed) is recorded and shown to administrators; submissions stay queued. Fixing it means publishing a new version.
+- Every published version not yet checked by the current image is queued by a sweep (each minute); an administrator can also ask (`POST …/versions/:number/validate`). A later failure never removes `validatedAt`.
+
+## 8. What each party sees
 
 | Data | Student (owner) | Anyone else, employers and admins included |
 |---|---|---|
-| A submission's state and history | yes | no (`404` for another student, `403` for other roles) |
+| State, verdict, tests passed of a submission | yes | no (`404` for another student, `403` for other roles) |
 | Source code | in the detail view only | **no** |
+| Compiler messages; per public test: verdict, time, memory, output preview | in the detail view | **no** |
+| Hidden tests | how many there are and how many passed (S5) | administrators see the test data itself, never results |
 | Pinned version, public parts | yes, even after replacement or archiving | other students only through the current challenge page |
-| Claims, leases, delivery data, failure reason | no | no |
+| Claims, faults, leases, delivery data, failure reason, test record ids, worker, image | no | no |
 
-The student's page polls `GET /api/submissions/:id/status` while the state can change: 1 s, then ×1.5 up to 5 s. It stops at a final state, after 2 minutes ("Check again"), while the tab is hidden and when the session ends; errors double the wait (up to 30 s), and a `429` waits 30 s.
+The student's page polls `GET /api/submissions/:id/status` while the state can change: 1 s, then ×1.5 up to 5 s. It loads the details once the state is `COMPLETED` and stops at any final state, after 2 minutes ("Check again"), while the tab is hidden and when the session ends; errors double the wait (up to 30 s), and a `429` waits 30 s.
 
 Source code that hasn't been submitted exists only in the browser tab's memory (P7-15).
 
-## 8. Later phases (approved design, not built)
+## 9. Later phases (approved design, not built)
 
-### 8.1 What Phase 8 must add
+### 9.1 Regrade and requeue (Phase 13)
 
-1. A handler for the coordinator: load source code and the pinned version's tests, run them in the sandbox (execution-security.md), judge outside it.
-2. An `evaluations` collection (database-design §2.13), the state `COMPLETED`, and `verdict` becoming writable by that handler only, **in one transaction conditional on the lease token**: insert the evaluation (unique `{submissionId, claim}` or equivalent) and settle the submission.
-3. A non-countable evaluation record when claims are exhausted, if evidence or monitoring needs one.
-4. A MongoDB connection and a scoped database user for the execution role.
-5. Reconsider claim limits and lease length against real run times; a claim ended by a restart counts.
-6. Pass the handler in `worker/src/index.js`, and change `noExecution.test.js` deliberately.
-7. The backlog: every submission queued since Phase 7 is delivered and graded against its pinned version. Validate those versions first (P6-1).
+Admin actions, audited. How they relate to the claim count, and which version a regrade judges against, are decided then. A regrade adds an evaluation; it changes none.
 
-### 8.2 Judging
+### 9.2 Evidence (Phase 9)
 
-- **Compile failure** → `COMPILATION_ERROR`, tests `0/total`.
-- **Per test:** memory over the limit → `MEMORY_LIMIT_EXCEEDED`; CPU or wall time over → `TIME_LIMIT_EXCEEDED`; non-zero exit or signal → `RUNTIME_ERROR`; output mismatch → `WRONG_ANSWER`.
-- **Overall:** `ACCEPTED` if all pass, otherwise the first failing test's verdict. All tests run; an overall budget of 60 s fails the rest with `TIME_LIMIT_EXCEEDED`.
-- **Infrastructure errors** (Docker unreachable, image missing, runner fault, database unreadable, unexpected worker errors) are never student verdicts: the claim is released, and after the last one the submission is `INTERNAL_ERROR`.
-
-### 8.3 Regrade and requeue (Phase 13)
-
-Admin actions, audited. How they relate to the claim count, and which version a regrade judges against, are decided then.
-
-### 8.4 Evidence (Phase 9)
-
-After an evaluation is stored, `evidenceQueue` gets `recompute-student`; a sweep re-enqueues any that were lost (`evidenceEnqueuedAt`). The recalculation is complete and guarded by a sequence number (evidence-rules §6).
+After an evaluation is stored, `evidenceQueue` gets `recompute-student`; a sweep re-enqueues any that were lost. The recalculation is complete and guarded by a sequence number (evidence-rules §6). A scoped database user for the execution role comes with the production deployment.

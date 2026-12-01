@@ -52,7 +52,7 @@
 ### Architecture choices made while finalizing (within approved scope; call out if you disagree)
 - npm workspaces with `packages/shared` (models + evidence engine) — ADR-3.
 - Worker split into `execution` and `jobs` roles; one process in dev — ADR-2.
-- No bind mounts in the sandbox; source and inputs are streamed through `docker exec` stdin; public tests always run before hidden tests (execution-security §2.3).
+- No bind mounts in the sandbox; source and inputs are streamed through the container's stdin (first planned as `docker exec`; one container per step since P8-3); public tests always run before hidden tests.
 - Evidence writes protected by a per-student seq + transaction (evidence-rules §6).
 - `candidateSearchIndex` read model for discovery — ADR-6.
 - Vitest across all workspaces; Playwright for E2E; mongodb-memory-server replica set.
@@ -231,12 +231,48 @@
 | Reading submissions is limited to 240/min per student, allowed if Redis is down | Status polling stays well below it |
 | Another account signing in, signing out or deleting the account discards unsubmitted code; an expired session keeps it | Nobody sees another person's code, and a timeout loses nothing |
 
+## Approved for Phase 8 (code execution), 2026-11-30, implemented
+
+Local development only. Nothing here approves public code execution.
+
+| ID | Decision |
+|---|---|
+| P8-1 | Student code runs in a dedicated Lima VM (`proofwork-sandbox`): no host mounts, no access to the host's loopback services, outbound network blocked, only the Docker socket forwarded. The default Colima VM is not used, because it mounts the home directory writable |
+| P8-2 | gVisor (`runsc`) is the only container runtime. If it can't enforce a required control, work stops for a decision |
+| P8-3 | A fresh container for the compile and for every test (replaces one container per submission) |
+| P8-4 | **R3 settled.** Compile: 10 s CPU, 30 s wall, 512 MiB without swap, 1 CPU, 64 processes, 128 MiB workspace, binary ≤ 16 MiB, stored diagnostics ≤ 16 KiB. Per test: CPU = the version's time limit, wall = 2 × limit + 1 s, container memory = memory limit + 64 MiB (judged against the limit), 1 CPU, 32 processes, 32 MiB workspace, output ≤ 4 MiB. Per submission: 60 s of program run time, 5 min platform deadline, 1 evaluation at a time (at most 2) |
+| P8-5 | Replaces P7-4's limit of 3 claims: at most **10 claims**, and at most **3 faults**, counted only when an evaluation fails while the sandbox is healthy. An unhealthy sandbox pauses the consumer, so outages use no claims. Shutdown and lease expiry add no fault. The wait before a retry doubles from 15 s, up to 5 min |
+| P8-6 | Grading is gated, not publishing: the worker checks each published version's reference solution in the sandbox, and a submission is graded only against a validated version. Otherwise it stays queued. Recording `validatedAt`, once, is the only change a published version allows |
+| P8-7 | S5 is unchanged: for hidden tests a student sees only passed/total and the overall verdict |
+| P8-8 | `INTERNAL_ERROR` stays a processing state with a null verdict. No evaluation record is stored for it |
+
+### From testing the real sandbox (2026-11-30)
+
+| ID | Decision |
+|---|---|
+| P8-9 | Replaces parts of P8-4. Under gVisor a fast-allocating program can get its whole container killed before anything measures it, and Docker's out-of-memory flag is often missing. So a container gets **256 MiB** above the memory limit (a program is still judged against the limit), for a test and for the compile (limit 512 MiB). If a container still dies without a report from such a kill (exit 137), that step runs **once more**: a measured excess, or the same death followed by a passing health check, is the memory verdict (`MEMORY_LIMIT_EXCEEDED`; for the compiler, `COMPILATION_ERROR`). Anything else is a platform failure. Accepted risk: two outside kills of the same step would be reported as memory. **One evaluation at a time**, so the 2 GiB VM can't run short; there is no concurrency setting |
+| P8-10 | gVisor limits a program's main stack to 128 MiB. The stack limit is the smaller of the memory limit and 128 MiB; deeper recursion is a `RUNTIME_ERROR`. Shown with a challenge's limits |
+
+### Implementation decisions made during Phase 8 (within the approved scope)
+
+| Decision | Why |
+|---|---|
+| The runner filters the program's system calls so it can't signal or change process 1 | Testing showed gVisor, unlike Linux, lets a program kill or stop it, erasing its own result. This only adds a restriction |
+| A compile stopped for wall time while holding a terminal device is a `COMPILATION_ERROR` | `#include "/dev/ptmx"` stalls the compiler for ever; without this the code could avoid a verdict. Other stalls stay platform failures |
+| Students see time and memory from public tests only, and exit code or signal only when the first failure is public | A program chooses them, so on a hidden test they could carry hidden data out (S5) |
+| The sandbox runs one container at a time per worker process, whoever asks | Grading and validation share the VM's memory (P8-9) |
+| Published versions are checked once per sandbox image; a failed one isn't retried by itself | A new image is verified; a broken version doesn't loop. Administrators can ask again (audited) |
+| Validation records keep the compiler's messages (administrators only) | A solution accepted by another compiler can't be fixed without them |
+| Compiler stack 64 MiB; submission stack as P8-10 | Deep template or constant evaluation stays bounded |
+| The sandbox VM and image take packages from the snapshot the base image was built from (`20261123T000000Z`) | The earlier snapshot didn't match the base image |
+| A stopping worker waits up to 5 s for its container to be removed | A process exit could otherwise leave it until the next sweep |
+| The grading browser tests are a separate command (`test:e2e:exec`) | The ordinary E2E run needs no sandbox VM |
+
 ## Open — need your approval before the relevant phase
 
 | ID | Decision | Proposal | Needed by |
 |---|---|---|---|
 | **R2** | Breadth rule for UMBRELLA/LANGUAGE skills | DSA and C++ reach DEMONSTRATED only if the passes cover **≥ 3 distinct topics** | Phase 9 |
-| **R3** | Sandbox resource limits | execution-security §3 (challenge limit ranges are already validated, P6-13) | Phase 8 |
 
 ## Deferred (decided at Phase 14, no action now)
 - D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.

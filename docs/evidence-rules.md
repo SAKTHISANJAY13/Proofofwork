@@ -14,7 +14,7 @@ The engine lives in `packages/shared/src/evidence/`: a pure `computeStudentEvide
 | Term | Meaning |
 |---|---|
 | Claim | Student self-declares a skill (`studentSkills`). Never evidence on its own |
-| Countable evaluation | For a submission: its **latest evaluation whose verdict is not `INTERNAL_ERROR`** (by `attempt`). If a regrade fails because of infrastructure, the previous countable evaluation still applies. A submission with no countable evaluation contributes nothing |
+| Countable evaluation | A submission's evaluation (database-design §2.13). Every stored evaluation has a verdict about the code: a platform failure stores none (P8-8). Today a submission has at most one, written when it becomes `COMPLETED`. A submission without one (`QUEUED`, `PROCESSING` or `INTERNAL_ERROR`) contributes nothing. If regrading (Phase 13) adds more, the latest counts, and a regrade that fails leaves the previous one in place; how they are ordered is decided then |
 | Attempted challenge (for skill S) | A challenge with ≥ 1 submission that has a countable evaluation and whose effective skills include S |
 | Passed challenge (for skill S) | An attempted challenge where ≥ 1 of those countable evaluations is `ACCEPTED` |
 | Unique | Counted per **challenge**, never per submission or version. Ten submissions to one challenge, even across versions, = 1 attempted, at most 1 passed |
@@ -137,7 +137,7 @@ Phase 9 work. The `evidenceSeq` / `evidenceAppliedSeq` fields and the claim trig
 1. seq ← studentProfiles.findOneAndUpdate({userId}, {$inc: {evidenceSeq: 1}}).evidenceSeq
 2. READ (all after step 1):
      claims, submissions(studentId) + snapshot,
-     evaluations(studentId) → latest countable per submission,
+     evaluations(studentId) → the countable one of each submission,
      referenced challenges (retroTag), skills (kind, languageKey, status),
      coverage for every skill involved
 3. result ← computeStudentEvidence(inputs, ACTIVE_RULES)     # pure
@@ -160,8 +160,8 @@ Phase 9 work. The `evidenceSeq` / `evidenceAppliedSeq` fields and the claim trig
 | Duplicate job | Same inputs → same hashes → no writes, no events. A guard bump is the only side effect |
 | Two runs at once | Each gets a distinct `seq`. Every data change happens *before* the trigger that calls `$inc`, so the highest seq has read every change. The guard lets only a higher seq write; transactions serialize on the guard document. A lower seq that finishes later aborts |
 | Repeated submissions | Counted per unique challenge |
-| Regrade | The new attempt's evaluation replaces the old one as "latest countable"; the old evaluation stays stored and the event records `REGRADE` |
-| Infrastructure failure | `INTERNAL_ERROR` is never countable; a failed regrade falls back to the previous countable evaluation |
+| Regrade | The new evaluation replaces the old one as the countable one; the old evaluation stays stored and the event records `REGRADE` |
+| Infrastructure failure | No evaluation is stored, so there is nothing to count and nothing triggers a recalculation. A failed regrade leaves the previous evaluation counting |
 | Tag change | Default: no effect (snapshot). Retroactive: an explicit `retroTag` + recalculation, audited |
 | Archived challenge | Still counts toward evidence and coverage (E7) |
 | Threshold change | New `rules/vN.js`, then `ACTIVE_RULES_VERSION=vN` and a backfill; every row and event names its version; old rule files stay in the repo so historical events can still be explained |
@@ -177,7 +177,7 @@ Skills: **C++** (LANGUAGE), **DSA** (UMBRELLA), **Sorting & Binary Search** (TOP
 2. **Retries don't inflate.** Four WA then one AC on the same challenge → uniqueAttempted 1, uniquePassed 1, totalAttempts 5, passRate 1.0.
 3. **Easy-only.** Three EASY passes on Sorting & BS → uniquePassed 3, passedMediumOrHard 0 → **PARTIALLY_DEMONSTRATED**. The requirement "≥1 Medium/Hard" is shown unmet.
 4. **Demonstrated.** Passes on Ch-07 (E), Ch-08 (M), Ch-10 (E) → 3 unique, 1 medium, coverage 4 → **DEMONSTRATED** for Sorting & BS.
-5. **Infrastructure failure.** The next submission ends in INTERNAL_ERROR → no countable evaluation → hashes unchanged → no writes.
+5. **Infrastructure failure.** The next submission ends in the state `INTERNAL_ERROR` → it has no evaluation → a recalculation finds the same inputs → hashes unchanged → no writes.
 6. **Duplicate job.** The same `recompute-student` runs twice → the second run writes nothing.
 7. **Regrade downgrade.** An admin adds a hidden edge case to Ch-08 and regrades. The student's only Ch-08 submission becomes WA. Sorting & BS drops to 2 unique passed → **PARTIALLY_DEMONSTRATED**; the event is recorded with trigger REGRADE.
 8. **Coverage cap.** A topic with 3 published challenges, all passed (one MEDIUM) → **PARTIALLY_DEMONSTRATED**, `coverageCapped=true`, shown as "This skill doesn't yet have enough challenges on ProofWork to be demonstrated".

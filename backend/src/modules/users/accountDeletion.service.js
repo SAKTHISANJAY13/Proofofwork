@@ -17,7 +17,7 @@ import {
   removeMembership,
   removeReferences,
 } from '../organizations/organizations.deletion.js';
-import { removeSubmissions } from '../submissions/submissions.deletion.js';
+import { removeEvaluations, removeSubmissions } from '../submissions/submissions.deletion.js';
 
 /**
  * @typedef {object} DeletionContext
@@ -81,7 +81,8 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
     name: 'authTokens',
     run: ({ userId, session }) => AuthToken.deleteMany({ userId }, { session }),
   },
-  // Phase 7: submissions and their source code.
+  // Phases 7 and 8: results first, then the submissions and their source code.
+  { name: 'evaluations', run: removeEvaluations },
   { name: 'submissions', run: removeSubmissions },
   // Phase 4: claims and profile (incl. the public-link token hash).
   {

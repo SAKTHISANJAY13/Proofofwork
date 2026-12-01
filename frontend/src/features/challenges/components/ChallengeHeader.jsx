@@ -1,6 +1,6 @@
 import Detail from '../../../components/Detail.jsx';
 import DifficultyBadge from '../../../components/DifficultyBadge.jsx';
-import { LANGUAGE_LABELS } from '../constants.js';
+import { LANGUAGE_LABELS, STACK_LIMIT_MB } from '../constants.js';
 
 /** Title, difficulty, topics and limits of one version of a challenge. */
 export default function ChallengeHeader({ challenge }) {
@@ -18,7 +18,12 @@ export default function ChallengeHeader({ challenge }) {
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Detail label="Version">{challenge.version}</Detail>
         <Detail label="Time limit">{challenge.limits.timeLimitMs} ms per test</Detail>
-        <Detail label="Memory limit">{challenge.limits.memoryLimitMb} MB</Detail>
+        <Detail label="Memory limit">
+          {challenge.limits.memoryLimitMb} MB
+          <span className="block text-xs text-muted">
+            Stack up to {Math.min(challenge.limits.memoryLimitMb, STACK_LIMIT_MB)} MB
+          </span>
+        </Detail>
         <Detail label="Languages">
           {challenge.languages.map((l) => LANGUAGE_LABELS[l] ?? l).join(', ')}
         </Detail>

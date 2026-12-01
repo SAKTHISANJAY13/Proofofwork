@@ -33,7 +33,7 @@ import { createSweeper } from '../submissions/sweeper.js';
 
 /**
  * Coordination through real BullMQ and Redis (redis-test, :6380), with scripted
- * handlers; and the real worker process, which has none.
+ * handlers; and the real worker process with no sandbox configured, which has none.
  */
 const cleanups = [];
 let admin;
@@ -61,7 +61,7 @@ afterEach(async () => {
   await queue.close().catch(() => {});
 });
 
-/** The worker's consumers for the execution role, as Phase 8 would install them. */
+/** The worker's consumers for the execution role, with a scripted handler. */
 async function startConsumers(evaluate, evaluation) {
   const consumers = createQueueConsumers({
     roles: ['execution'],
@@ -103,27 +103,31 @@ describe('coordination through BullMQ', () => {
     expect(await stored(doc._id)).toMatchObject({ state: 'QUEUED', claims: 0, lease: null });
   });
 
-  it('retries only as MongoDB allows, then INTERNAL_ERROR, and no job is left', async () => {
-    const clock = createTestClock();
-    const handler = fails();
-    await startConsumers(handler, { clock });
-    const doc = await createSubmission({ now: clock.now() });
-    const sweep = sweeper(clock);
+  it(
+    'retries only as MongoDB allows, then INTERNAL_ERROR, and no job is left',
+    { timeout: 30_000 },
+    async () => {
+      const clock = createTestClock();
+      const handler = fails();
+      await startConsumers(handler, { clock });
+      const doc = await createSubmission({ now: clock.now() });
+      const sweep = sweeper(clock);
 
-    await vi.waitFor(
-      async () => {
-        await sweep();
-        clock.advance(60_000);
-        expect((await stored(doc._id)).state).toBe('INTERNAL_ERROR');
-      },
-      { timeout: 10_000, interval: 100 },
-    );
-    await sweep();
+      await vi.waitFor(
+        async () => {
+          await sweep();
+          clock.advance(5 * 60_000); // the longest backoff
+          expect((await stored(doc._id)).state).toBe('INTERNAL_ERROR');
+        },
+        { timeout: 20_000, interval: 100 },
+      );
+      await sweep();
 
-    expect(handler.calls).toHaveLength(3);
-    expect(await stored(doc._id)).toMatchObject({ claims: 3, verdict: null });
-    expect(await jobCount()).toBe(0);
-  });
+      expect(handler.calls).toHaveLength(10);
+      expect(await stored(doc._id)).toMatchObject({ claims: 10, verdict: null });
+      expect(await jobCount()).toBe(0);
+    },
+  );
 
   it('gives one claim to one of two workers for the same job', async () => {
     const handler = scriptedHandler(() => new Promise((resolve) => setTimeout(resolve, 200)));
@@ -144,7 +148,8 @@ describe('coordination through BullMQ', () => {
   it('shutting down releases what it holds, and the next worker takes it', async () => {
     const clock = createTestClock();
     const first = hangs();
-    const consumers = await startConsumers(first, { clock });
+    // This handler never finishes, so shutting down waits only the grace period.
+    const consumers = await startConsumers(first, { clock, cleanupGraceMs: 200 });
     const doc = await createSubmission({ now: clock.now() });
     await ensureEvaluationJob(queue, String(doc._id));
     await vi.waitFor(() => expect(first.calls).toHaveLength(1), { timeout: 5000 });
@@ -195,7 +200,7 @@ describe('coordination through BullMQ', () => {
   });
 });
 
-describe('the real worker process (Phase 7)', () => {
+describe('the real worker process without a sandbox', () => {
   it('delivers submissions but never claims, judges or consumes them', async () => {
     const url = new URL(inject('mongoUri'));
     url.pathname = `/${mongoose.connection.name}`;
@@ -212,6 +217,9 @@ describe('the real worker process (Phase 7)', () => {
         JOB_PAYLOAD_KEY: randomBytes(32).toString('base64'),
         APP_BASE_URL: 'http://localhost:5173',
         SWEEP_INTERVAL_MS: '1000',
+        // Unset, whatever worker/.env says.
+        SANDBOX_DOCKER_SOCKET: '',
+        SANDBOX_IMAGE: '',
       },
     });
     let output = '';
@@ -243,7 +251,7 @@ describe('the real worker process (Phase 7)', () => {
         verdict: null,
       });
     }
-    expect(output).toContain('no evaluator installed');
+    expect(output).toContain('no sandbox configured');
     expect(output).not.toContain('zqWORKERSOURCEzq');
 
     child.kill('SIGTERM');

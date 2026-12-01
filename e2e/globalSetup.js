@@ -1,9 +1,24 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import mongoose from 'mongoose';
 import { Redis } from 'ioredis';
-import { E2E } from './config.js';
+import { createEngine } from '../worker/src/sandbox/engine.js';
+import { E2E, WITH_SANDBOX } from './config.js';
+
+/**
+ * The worker's sandbox settings. Set either way, so that worker/.env can't change
+ * what these tests do.
+ */
+async function sandboxEnv() {
+  if (!WITH_SANDBOX) return { SANDBOX_DOCKER_SOCKET: '', SANDBOX_IMAGE: '' };
+  const socketPath = join(homedir(), '.lima', 'proofwork-sandbox', 'sock', 'docker.sock');
+  const image = await createEngine({ socketPath }).inspectImage('proofwork-sandbox:build');
+  if (!image) throw new Error('No sandbox image: npm run sandbox:up && npm run sandbox:build');
+  return { SANDBOX_DOCKER_SOCKET: socketPath, SANDBOX_IMAGE: image.Id };
+}
 
 /**
  * 1. Reset the E2E database and Redis db 1 (never the development ones).
@@ -40,9 +55,10 @@ export default async function globalSetup() {
     env: {
       ...process.env,
       NODE_ENV: 'development',
-      LOG_LEVEL: 'warn',
-      // As in development. The execution role has no evaluator, so consumes nothing.
+      LOG_LEVEL: WITH_SANDBOX ? 'info' : 'warn',
+      // As in development. Without a sandbox the execution role consumes nothing.
       WORKER_ROLES: 'execution,jobs',
+      ...(await sandboxEnv()),
       SWEEP_INTERVAL_MS: '1000',
       MONGODB_URI: E2E.mongoUri,
       REDIS_URL: E2E.redisUrl,

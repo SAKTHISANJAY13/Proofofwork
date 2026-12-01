@@ -11,8 +11,8 @@ flowchart LR
   API -->|BullMQ enqueue| R[(Redis<br/>queues only)]
   R --> EW[Execution worker<br/>evaluation queue]
   R --> JW[Jobs worker<br/>evidence / email / maintenance]
-  EW -->|Docker Engine API| SB[[Sandbox container<br/>g++ + runner<br/>no network, no secrets]]
-  EW -->|scoped DB user| M
+  EW -->|Docker Engine API| SB[[One gVisor container per step<br/>in a dedicated VM<br/>g++ + runner, no network]]
+  EW --> M
   JW --> M
   JW -->|console or Resend| E[Email]
 ```
@@ -21,13 +21,13 @@ flowchart LR
 |---|---|---|
 | Frontend | UI, routing, forms, API calls, polling | Nothing; all authorization is on the server |
 | API | Auth, authorization, business logic, validation, enqueueing jobs, discovery queries | JWT secret, DB credentials, Redis credentials |
-| Execution worker | Claim evaluation jobs, run sandbox, persist evaluations | Docker access, a **least-privilege** DB user, Redis |
+| Execution worker | Claim evaluation jobs, run them in the sandbox, judge, persist evaluations; validate published versions | The sandbox VM’s Docker socket, DB, Redis (a scoped DB user in production) |
 | Jobs worker | Evidence recalculation, candidate search-index rebuild, email delivery, recovery sweeps | DB, Redis, email API key |
-| Sandbox | Compile and run one submission | **Nothing**: no network, no env secrets, no mounts beyond that submission's inputs |
+| Sandbox | One compile, or one run on one input | **Nothing**: no network, no secrets, no mounts |
 | MongoDB | All persistent records | — |
 | Redis | BullMQ queues, rate-limit counters | Temporary state only; losing it loses no records |
 
-**Why split the worker into two roles:** the execution worker is the most exposed process, because it controls Docker and is effectively root on its host. It should hold as few secrets as possible. Evidence, email and maintenance jobs need neither Docker nor isolation. In development both roles run in one process. In production the execution role runs alone on an isolated Linux VM (see [deployment.md](deployment.md)).
+**Why split the worker into two roles:** the execution worker is the most exposed process, because it controls the Docker daemon that runs untrusted code. It should hold as few secrets as possible. Evidence, email and maintenance jobs need neither Docker nor isolation. In development both roles run in one process. In production the execution role runs alone on an isolated Linux VM (see [deployment.md](deployment.md)).
 
 ## 2. Repository layout
 
@@ -50,6 +50,8 @@ proofwork/
 │           ├── constants/       # enums and limits: roles, statuses, skill kinds
 │           ├── text/            # normalizeKey, slugify, escapeRegExp
 │           ├── queues/          # queue names, job payload schemas (zod)
+│           ├── submissions/     # processing transitions, settling, source rules
+│           ├── validation/      # recording a version check
 │           ├── crypto/          # random tokens, hashing, HMAC, AES-GCM
 │           └── evidence/        # Phase 9: pure rules engine (rules/v1.js, compute.js)
 ├── backend/                     # own package.json + .env.example (C1: one env template per app)
@@ -73,17 +75,19 @@ proofwork/
 │       ├── app.js               # builds the Express app (no listen; testable)
 │       └── server.js            # listen + graceful shutdown
 ├── worker/
-│   ├── sandbox/
-│   │   ├── Dockerfile           # pinned gcc image + non-root user + runner
-│   │   └── runner/              # small trusted C program: rlimits, wait4 stats
+│   ├── sandbox/                 # ✅ vm.yaml, Dockerfile, runner.c (trusted, PID 1)
+│   ├── test/                    # ✅ attacks/*.cpp and exec/ tests against the real VM
 │   └── src/
 │       ├── config/
 │       ├── processors/
-│       │   ├── evaluation.js    # ✅ execution role: claims and leases only (no handler yet)
+│       │   ├── evaluation.js    # ✅ execution role: admission, claims, leases, faults
 │       │   ├── evidence.js      # jobs role (Phase 9)
 │       │   └── email.js         # ✅ jobs role
 │       ├── submissions/         # ✅ jobs role: the recovery sweep and its timer
-│       ├── execution/           # Phase 8: executor.js, dockerExecutor.js, compare.js
+│       ├── sandbox/             # ✅ the only code that talks to Docker
+│       ├── execution/           # ✅ compile and run, classification, compiler messages
+│       ├── evaluation/          # ✅ judging, comparison, health gate, wiring
+│       ├── validation/          # ✅ checking published versions
 │       └── index.js             # starts roles from WORKER_ROLES=execution,jobs
 └── frontend/
     └── src/ …                   # see §4
@@ -95,7 +99,7 @@ proofwork/
 
 **Node.js 26 LTS** across all apps (`.nvmrc`, `engines` in every `package.json`).
 
-`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./text`, `./queues` (queue names, job schemas and delivery), `./submissions` (state transitions and source rules) and `./crypto` (token, HMAC and AES-GCM helpers). The worker entries above marked for later phases (execution, sandbox, evidence) don't exist yet.
+`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./text`, `./queues` (queue names, job schemas and delivery), `./submissions` (state transitions and source rules), `./validation` (recording a version check) and `./crypto` (token, HMAC and AES-GCM helpers). The entries above marked for later phases (evidence) don't exist yet.
 
 `e2e/` (root) holds the Playwright end-to-end suite. It runs the whole stack on separate ports, a separate database (`proofwork_e2e`) and Redis database 1 (testing-strategy §5).
 
@@ -109,13 +113,13 @@ proofwork/
 | Frontend | Vite dev server `localhost:5173`; `/api` proxied to `:4000` | Static hosting on `app.<domain>` |
 | Cookies | Same origin through the Vite proxy; `COOKIE_SECURE=false` | `api.<domain>` + `app.<domain>`, `Secure`, `SameSite=Lax` |
 | Email | `EMAIL_TRANSPORT=console`: the full email is printed to the jobs-worker log | `EMAIL_TRANSPORT=resend` |
-| Execution worker | Node process on the host, talking to local Docker (Docker Desktop or Colima on macOS); `runc` runtime with all hardening flags | Dedicated Linux VM, Docker + **gVisor (`runsc`)**, nothing else on the box |
-| Code execution (Phase 8) | Local Docker | Only after the isolated VM passes the launch checklist |
+| Execution worker | Node process on the host; code runs in gVisor containers in a dedicated Lima VM (execution-security §2) | Dedicated Linux host with gVisor, nothing else on it |
+| Code execution | The local sandbox VM, for the developer only | Only after the checklist in execution-security §8 |
 | Secrets | `.env` (git-ignored) | Platform secret stores |
 
-**Code execution is off until it is built.** Phase 7 stores and queues submissions but installs no evaluation handler, so there is no setting that could switch execution on (P7-12). Deploying the product without an execution worker leaves submissions queued. Whether a public deployment before Phase 8's checklist should accept submissions at all is decided at Phase 14.
+**Code execution is off unless configured.** Without `SANDBOX_DOCKER_SOCKET` and `SANDBOX_IMAGE` the worker builds no evaluator and submissions stay queued; with `NODE_ENV=production` it refuses those settings (P8-1). There is no separate switch (P7-12). Whether a public deployment should accept submissions at all is decided at Phase 14.
 
-**macOS caveat:** gVisor is not available on Docker Desktop or Colima on macOS. Local development uses the same hardened container flags as production, minus gVisor. Every flag except the runtime is identical, and the runtime is chosen by the `SANDBOX_RUNTIME` variable. The security test suite has a `linux-gvisor` profile that runs only on the Linux target.
+**gVisor on macOS.** It runs inside the Linux sandbox VM (arm64), so local development uses the same runtime a production host would. The earlier plan to develop with `runc` was dropped (P8-2).
 
 ## 4. Frontend architecture
 
@@ -129,7 +133,7 @@ frontend/src/
 │                   # Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner,
 │                   # ErrorState, Avatar, EvidenceStatusBadge, OrgStatusBadge,
 │                   # Markdown, CodeBlock, DifficultyBadge, ChallengeStatusBadge,
-│                   # SubmissionStateBadge
+│                   # SubmissionStateBadge, VerdictBadge
 ├── features/
 │   ├── auth/          # pages, AuthProvider, guards, auth API
 │   ├── account/       # security settings (password, deletion)
@@ -190,7 +194,7 @@ Each feature folder keeps its API calls in an `api.js` and its pages and compone
 - **Challenge text** is turned into markup in one place, `components/Markdown.jsx` (`react-markdown`): raw HTML shows as text, images are left out, and only http(s) links work.
 - **Challenge editing** sends the revision on screen. After `STALE_REVISION` the editor keeps this person's edits on top of the latest draft, names fields both changed, and saves only when asked again.
 - **Pages on demand.** Challenge and submission pages (`app/challengePages.jsx`, `app/submissionPages.jsx`) load when first opened, with the Markdown library; a failed download shows the error page, which can reload.
-- **Polling** (`features/submissions/useSubmissionPolling.js`): waits 1 s, then 1.5×, capped at 5 s. It stops at a final state, after 2 minutes of waiting, when the session ends or the page closes; pauses while the tab is hidden; doubles the wait on errors (≤ 30 s) and waits 30 s on a `429`.
+- **Polling** (`features/submissions/useSubmissionPolling.js`): waits 1 s, then 1.5×, capped at 5 s. It stops at a final state (loading the result once it is `COMPLETED`), after 2 minutes of waiting, when the session ends or the page closes; pauses while the tab is hidden; doubles the wait on errors (≤ 30 s) and waits 30 s on a `429`.
 - **Unsubmitted code** (`features/submissions/draftStore.js`): memory only, keyed by user and challenge. It survives moving around and signing in again after an expired session; sign-out (in any tab), account deletion or another account discards it; closing the tab asks first (P7-15).
 - **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
 - **Design tokens.** Tailwind v4 is configured in CSS: the palette from the spec is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `fg`, `muted`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter.
@@ -211,7 +215,7 @@ x.serializers.js  # role-specific output shaping (e.g., student vs employer view
 x.test.js         # integration tests (supertest)
 ```
 
-**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `challenges` owns `challenges`, `challengeVersions`, `challengeTestCases` and its audit entries; it serves `/api/challenges` and `/api/admin/challenges`, reads skills, writes only `skills.claimVersion` (the skill guard), and includes the content loader (`npm run seed:challenges`). It stores no user ids, so it has no account-deletion step. `submissions` owns `submissions`, serves `/api/submissions`, writes only `users.dataVersion` (the account guard), reads challenges through the challenges module (`submissionAccess.js`) and exports its account-deletion step. The worker changes only a submission's processing fields, through `@proofwork/shared/submissions`. `users` owns account deletion, which runs each module's deletion step in one transaction.
+**Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `challenges` owns `challenges`, `challengeVersions`, `challengeTestCases` and its audit entries; it serves `/api/challenges` and `/api/admin/challenges`, reads skills, writes only `skills.claimVersion` (the skill guard), and includes the content loader (`npm run seed:challenges`). It stores no user ids, so it has no account-deletion step. `submissions` owns `submissions`, reads `evaluations` (written by the worker) and deletes them with the account, serves `/api/submissions`, writes only `users.dataVersion` (the account guard), reads challenges through the challenges module (`submissionAccess.js`) and exports its account-deletion step. The worker changes a submission's processing fields and result through `@proofwork/shared/submissions`, adds `evaluations` and `challengeValidations`, and sets a version's `validatedAt` through `@proofwork/shared/validation`. `users` owns account deletion, which runs each module's deletion step in one transaction.
 
 **Request pipeline**
 
@@ -241,13 +245,15 @@ worker/src/index.js
   jobs      → Worker('email', emailProcessor, {concurrency: 2})                 ✅
               recovery sweep on a timer (SWEEP_INTERVAL_MS)                     ✅
               later: Worker('evidence') (Phase 9)
-  execution → Worker('evaluation', coordinator) only when given a handler.
-              The product gives none until Phase 8, so nothing is consumed.
+  execution → only with a sandbox configured:
+              Worker('evaluation') and Worker('validation'), paused while the sandbox
+              can't be used; validation sweep and container cleanup on timers      ✅
 ```
 
 | Queue | Job | Producer | Payload | Job ID (deduplication) |
 |---|---|---|---|---|
 | `evaluation` | `evaluate` | API (submit, retry), recovery sweep | `{submissionId}` | `submission-<submissionId>`; `attempts: 1`, finished jobs removed |
+| `validation` | `validate` | API (admin request), the worker's validation sweep | `{challengeVersionId}` | `version-<id>`; `attempts: 1`, finished jobs removed |
 | `evidence` (Phase 9) | `recompute-student` | execution worker, API (claims, retag), sweeps | `{studentId, trigger}` | none (safe to repeat; see evidence-rules §6) |
 | `evidence` (later) | `rebuild-candidate` | API (profile change) | `{studentId}` | none |
 | `evidence` (later) | `backfill` | admin | `{rulesVersion \| skillId \| challengeId}` | decided then (no `:` in custom ids) |
@@ -259,17 +265,7 @@ worker/src/index.js
 
 **One exception: email links.** A link needs the raw single-use token, and the database stores only its hash. Email jobs therefore carry the token **encrypted** (AES-256-GCM with `JOB_PAYLOAD_KEY`, which only the API and the jobs worker hold). Redis sees ciphertext only, and jobs are removed once finished (decision E). The shared zod schema rejects any other field, including a plaintext email address or token.
 
-**Executor interface (Phase 8)**
-
-```js
-// execution/executor.js
-/** @returns {Promise<ExecutionResult>} */
-execute({ sourceCode, language, tests: [{ id, input }], limits })
-// ExecutionResult = { compile: {ok, output, timeMs}, runs: [{id, exitCode, signal,
-//   cpuTimeMs, wallTimeMs, peakMemoryKb, stdout, stdoutTruncated, stderr, oomKilled}], infraError? }
-```
-
-Comparing output against expected output and deciding the verdict happens **outside** the executor, in the worker process (`compare.js` + `verdict.js`). The sandbox never sees expected outputs. The executor is used by the handler Phase 8 gives the coordinator; no stand-in executor ships in the product (P7-1). Sandbox details are in [execution-security.md](execution-security.md).
+**Execution layers.** `sandbox/` states what happened in one container (report, output, exit); `execution/` turns that into a classified result and throws on platform failures; `evaluation/` and `validation/` load data, compare outputs and record results. Expected outputs are compared **outside** the sandbox, which never sees them. No stand-in executor ships in the product. Details: [execution-security.md](execution-security.md).
 
 ## 7. Data flow summary
 
@@ -277,8 +273,12 @@ Comparing output against expected output and deciding the verdict happens **outs
 Submit:   Browser → API (validate, rate limit) → transaction: user guard → current version →
           insert Submission QUEUED → queue job {submissionId} (≤ 2 s) → 202
 Recover:  Jobs worker, every 15 s: release expired leases → deliver due submissions
-Execute:  (Phase 8) Exec worker claims (QUEUED→PROCESSING, lease) → loads tests → sandbox →
-          compare → insert Evaluation and settle the submission → enqueue evidence
+Validate: Exec worker compiles a published version's reference solution → runs its tests →
+          records the result; if all pass, sets validatedAt and makes submissions due
+Execute:  Exec worker: sandbox ready and version validated → claims (QUEUED→PROCESSING,
+          lease) → pinned version, tests, source → sandbox → compare → one transaction:
+          insert Evaluation, settle the submission COMPLETED
+          (Phase 9 adds: enqueue evidence)
 Evidence: (Phase 9) Jobs worker → bump student.evidenceSeq → recalculate all affected skills from DB →
           conditional upsert SkillEvidence (seq guard) → append status-change events →
           rebuild CandidateSearchIndex entry (if discoverable)
@@ -309,7 +309,7 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-10 | Load the user from the database on every authenticated request | Trust JWT claims | Suspension and role changes take effect immediately | One indexed lookup per request |
 | ADR-11 | Status polling | SSE/WebSocket | Simple, works through any proxy (D8) | Small request overhead |
 | ADR-12 | Offset-free cursor pagination | `skip`/`limit` | Stable, efficient at depth | Cursor encoding per sort |
-| ADR-13 | ~~`EXECUTION_ENABLED` kill switch~~ Withdrawn in Phase 7 (P7-12): no evaluator ships, so there is nothing to switch | A flag that only refuses submissions | A setting shouldn't imply an executor exists | Deploying before Phase 8 needs another answer if submissions must be refused (Phase 14) |
+| ADR-13 | ~~`EXECUTION_ENABLED` kill switch~~ Withdrawn in Phase 7 (P7-12): evaluation exists only when a sandbox is configured, and never in production (P8-1) | A flag that only refuses submissions | A setting shouldn't imply an executor exists | A public deployment that must refuse submissions needs another answer (Phase 14) |
 | ADR-14 | Refresh tokens: `sessions` + `refreshTokens`, successor derived by HMAC (auth-design §2.4) | One token per session record; storing raw tokens to replay them | Duplicate refreshes get the same token (Q5) while only hashes are stored | A 10 s replay window, documented and accepted |
 | ADR-15 | Account deletion as an ordered list of steps in one transaction, after a committed session revocation | Background cleanup jobs; soft delete | A hard delete with no partial states (R5); later modules plug in a step + test | Each module must remember to register its step, which the no-leftovers test enforces |
 | ADR-16 | Public profile link: 256-bit token, only its hash stored, carried in the URL fragment and then the `X-Profile-Token` header | A stored slug; the token in the API path | A database leak yields no usable links; the token stays out of web-server and request-path logs; revocable | The link can be shown only once; the browser's own history may keep it |
@@ -325,3 +325,7 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-26 | MongoDB counts coordination claims; BullMQ doesn't retry | BullMQ `attempts` | Recreating a job can't reset a limit | The worker implements release and backoff itself |
 | ADR-27 | Submitting reads the challenge without writing it; acceptance is decided by the transaction's snapshot (P7-7, submission-lifecycle §2) | A write guard on the challenge document | Submissions to one challenge never queue behind each other; the result is still serializable | A submission overlapping an archive is accepted and may commit after it |
 | ADR-28 | A retry is a new submission that points at the failed one (P7-11) | Resetting the failed record | History stays exact and claim counts are never reset | Two records for one piece of work |
+| ADR-29 | A dedicated VM with no host folders, and gVisor, for code execution (P8-1, P8-2) | The default Colima VM; `runc` | An escape from a container reaches neither the Mac's files nor a shared kernel | A second VM to set up; slower system calls |
+| ADR-30 | A fresh container for the compile and for each test (P8-3) | One container per submission | Nothing carries over between tests; a memory kill belongs to one step | About 60–100 ms per test of container overhead |
+| ADR-31 | Claims and faults counted separately; an unusable sandbox pauses the consumer (P8-5) | One claim limit | Outages never fail a student's submission | Two counters, and a health check |
+| ADR-32 | Grading waits for validation; publishing doesn't require it (P8-6) | Require validation to publish | Authoring and the content loader are unchanged | A broken version leaves submissions queued until a new one is published |

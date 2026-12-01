@@ -95,6 +95,7 @@ export const editDraftSchema = z
   .refine((body) => Object.keys(body).length > 1, { message: 'Nothing to update.' });
 
 export const revisionSchema = z.object({ revision }).strict();
+export const emptySchema = z.strictObject({});
 
 export const publishSchema = z
   .object({

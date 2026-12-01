@@ -17,6 +17,7 @@ import { formatDate } from '../../../../utils/formatDate.js';
 import ChallengeContent from '../../../challenges/components/ChallengeContent.jsx';
 import { LANGUAGE_LABELS } from '../../../challenges/constants.js';
 import { adminChallengesApi } from '../api.js';
+import ValidationSection from '../components/ValidationSection.jsx';
 import { VISIBILITY_LABELS } from '../labels.js';
 import { formatBytes } from '../rules.js';
 
@@ -113,6 +114,9 @@ function Version({ id, number }) {
           {version.changeNote && <Detail label="What changed">{version.changeNote}</Detail>}
         </dl>
       </Section>
+      {version.state === 'PUBLISHED' && (
+        <ValidationSection challengeId={id} version={version} onRefresh={reload} />
+      )}
       <ChallengeContent challenge={version} />
       <Section title="Test cases">
         {version.tests.length === 0 ? (

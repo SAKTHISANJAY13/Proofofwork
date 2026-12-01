@@ -1,4 +1,10 @@
-import { AuditLog, Challenge, ChallengeTestCase, ChallengeVersion } from '@proofwork/shared/models';
+import {
+  AuditLog,
+  Challenge,
+  ChallengeTestCase,
+  ChallengeValidation,
+  ChallengeVersion,
+} from '@proofwork/shared/models';
 import { AUDIT_TARGET_TYPES, CHALLENGE_LIMITS } from '@proofwork/shared/constants';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { challengeNotFound, testCaseNotFound } from './challengeStore.js';
@@ -31,12 +37,31 @@ async function testPreviews(versions) {
   return new Map(rows.map((r) => [String(r._id), r]));
 }
 
+/** The newest check of each version, by version id. */
+async function latestValidations(versions) {
+  const latest = await Promise.all(
+    versions.map((v) =>
+      ChallengeValidation.findOne({ challengeVersionId: v._id }).sort({ finishedAt: -1 }).lean(),
+    ),
+  );
+  return new Map(latest.filter(Boolean).map((r) => [String(r.challengeVersionId), r]));
+}
+
 async function versionViews(versions) {
-  const [skills, previews] = await Promise.all([
+  const [skills, previews, validations] = await Promise.all([
     skillsById(versions.flatMap((v) => v.skillIds)),
     testPreviews(versions),
+    latestValidations(versions),
   ]);
-  return { skills, view: (v) => toAdminVersion(v, { skillsById: skills, previews }) };
+  return {
+    skills,
+    view: (v) =>
+      toAdminVersion(v, {
+        skillsById: skills,
+        previews,
+        validation: validations.get(String(v._id)),
+      }),
+  };
 }
 
 /** What administrators read. Includes hidden data, so only admin routes use it. */

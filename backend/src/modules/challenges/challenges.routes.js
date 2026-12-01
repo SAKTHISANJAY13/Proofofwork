@@ -9,6 +9,7 @@ import {
   createChallengeSchema,
   draftTestParams,
   editDraftSchema,
+  emptySchema,
   publishSchema,
   revisionSchema,
   studentListQuery,
@@ -73,6 +74,13 @@ export function createAdminChallengesRouter({ controller: c, authenticate }) {
   router.put('/:id/draft/tests/:testId', testParams, body(testCaseSchema), c.replaceTest);
   router.delete('/:id/draft/tests/:testId', testParams, body(revisionSchema), c.removeTest);
   router.put('/:id/draft/test-order', params, body(testOrderSchema), c.reorderTests);
+
+  // Asks the worker to check a published version; nothing runs here.
+  router.post(
+    '/:id/versions/:number/validate',
+    validate({ params: versionParams, body: emptySchema }),
+    c.requestValidation,
+  );
 
   router.post('/:id/publish', params, body(publishSchema), c.publish);
   router.post('/:id/archive', params, body(revisionSchema), c.archive);

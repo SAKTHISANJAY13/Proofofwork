@@ -37,11 +37,15 @@ export function guardNeverUpdated(schema) {
  * Only drafts may change: every update or delete must name `state: draftState` in
  * its filter, so it can't match a frozen document. Existing documents can't be
  * re-saved either.
+ *
+ * @param {object} [options]
+ * @param {(hook: string, query: import('mongoose').Query) => boolean} [options.allow]
+ *   the one narrow exception a model may make
  */
-export function guardDraftOnly(schema, draftState) {
+export function guardDraftOnly(schema, draftState, { allow = () => false } = {}) {
   for (const hook of [...UPDATE_HOOKS, ...DELETE_HOOKS, 'findOneAndReplace']) {
     schema.pre(hook, function () {
-      if (this.getFilter().state !== draftState) {
+      if (this.getFilter().state !== draftState && !allow(hook, this)) {
         throw new Error(`Only ${draftState} documents can be changed: filter by state`);
       }
     });

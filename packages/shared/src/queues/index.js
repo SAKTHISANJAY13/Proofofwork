@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 /** Queue names. One definition so producer (API) and consumer (worker) can't drift. */
-export const QUEUES = Object.freeze({ EMAIL: 'email', EVALUATION: 'evaluation' });
+export const QUEUES = Object.freeze({
+  EMAIL: 'email',
+  EVALUATION: 'evaluation',
+  VALIDATION: 'validation',
+});
 
 export const EMAIL_TEMPLATES = Object.freeze({
   VERIFY_EMAIL: 'VERIFY_EMAIL',
@@ -127,27 +131,58 @@ const DEAD_JOB_STATES = new Set(['completed', 'failed', 'unknown']);
 export async function ensureEvaluationJob(queue, submissionId) {
   const data = evaluationJobSchema.parse({ submissionId });
   const jobId = evaluationJobId(submissionId);
-  const existing = await queue.getJob(jobId);
+  return ensureJob(queue, EVALUATION_JOB_NAME, data, { ...EVALUATION_JOB_OPTIONS, jobId });
+}
+
+/** Add a job under its fixed id, replacing a copy that will never run. */
+async function ensureJob(queue, name, data, options) {
+  const existing = await queue.getJob(options.jobId);
   if (existing) {
     if (!DEAD_JOB_STATES.has(await existing.getState())) return 'present';
     await existing.remove();
   }
-  await queue.add(EVALUATION_JOB_NAME, data, { ...EVALUATION_JOB_OPTIONS, jobId });
+  await queue.add(name, data, options);
   return 'added';
 }
 
+// ---------------------------------------------------------------------------
+// Validation of a published challenge version (P8-6)
+// ---------------------------------------------------------------------------
+
+export const VALIDATION_JOB_NAME = 'validate';
+
+/** Only which version to check. The worker reads everything else from MongoDB. */
+export const validationJobSchema = z.strictObject({ challengeVersionId: objectId });
+
+export const validationJobId = (challengeVersionId) => `version-${challengeVersionId}`;
+
+/** Queue a check of one version; one waiting job per version. */
+export async function ensureValidationJob(queue, challengeVersionId) {
+  const data = validationJobSchema.parse({ challengeVersionId });
+  const jobId = validationJobId(challengeVersionId);
+  return ensureJob(queue, VALIDATION_JOB_NAME, data, { ...EVALUATION_JOB_OPTIONS, jobId });
+}
+
 /**
- * `ensureEvaluationJob` with a ceiling: rejects if the queue doesn't answer in time.
- * An attempt that outlives it may still succeed, which is harmless.
+ * Give a queue operation a ceiling: rejects if the queue doesn't answer in time. An
+ * attempt that outlives it may still succeed, which is harmless.
  */
-export async function deliverEvaluationJob(queue, submissionId, { timeoutMs }) {
+async function answeredWithin(timeoutMs, operation) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('The queue did not answer in time')), timeoutMs);
   });
   try {
-    return await Promise.race([ensureEvaluationJob(queue, submissionId), timeout]);
+    return await Promise.race([operation(), timeout]);
   } finally {
     clearTimeout(timer);
   }
 }
+
+/** `ensureEvaluationJob` with a ceiling. */
+export const deliverEvaluationJob = (queue, submissionId, { timeoutMs }) =>
+  answeredWithin(timeoutMs, () => ensureEvaluationJob(queue, submissionId));
+
+/** `ensureValidationJob` with a ceiling. */
+export const deliverValidationJob = (queue, challengeVersionId, { timeoutMs }) =>
+  answeredWithin(timeoutMs, () => ensureValidationJob(queue, challengeVersionId));

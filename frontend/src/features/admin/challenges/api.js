@@ -51,4 +51,8 @@ export const adminChallengesApi = {
   remove: async (id, revision) => {
     await remove(challenge(id), revision);
   },
+  /** Ask for a published version's reference solution to be checked. */
+  validate: async (id, number) => {
+    await http.post(`${version(id, number)}/validate`, {});
+  },
 };

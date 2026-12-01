@@ -8,6 +8,8 @@ export const summary = (over = {}) => ({
   id: SUB_ID,
   state: 'QUEUED',
   verdict: null,
+  testsPassed: null,
+  testsTotal: null,
   attempt: 1,
   retryOf: null,
   retryId: null,
@@ -24,14 +26,79 @@ export const detail = (over = {}) => ({
   ...summary(),
   sourceCode: 'int main() {\n\treturn 0;\n}\n',
   sourceBytes: 27,
+  evaluation: null,
   ...over,
 });
 
 export const failed = (over = {}) => detail({ state: 'INTERNAL_ERROR', canRetry: true, ...over });
 
+const example = (number, verdict, over = {}) => ({
+  number,
+  verdict,
+  cpuTimeMs: 12,
+  memoryKb: 1536,
+  outputTooLarge: false,
+  output: '3\n',
+  outputTruncated: false,
+  ...over,
+});
+
+/** An evaluated submission: one of two examples wrong, two of three hidden right. */
+export const evaluated = (evaluation = {}, over = {}) =>
+  detail({
+    state: 'COMPLETED',
+    verdict: 'WRONG_ANSWER',
+    testsPassed: 3,
+    testsTotal: 5,
+    evaluation: {
+      compiler: 'GNU g++ 14.2.0 -std=c++17 -O2 -static',
+      evaluatedAt: '2026-11-28T10:00:05Z',
+      compileOutput: null,
+      firstFailure: { visibility: 'PUBLIC', verdict: 'WRONG_ANSWER' },
+      runtimeError: null,
+      cpuTimeMs: 12,
+      memoryKb: 1536,
+      publicTests: [
+        example(1, 'ACCEPTED', { cpuTimeMs: 0, memoryKb: 1024 }),
+        example(2, 'WRONG_ANSWER', { output: '41\n' }),
+      ],
+      hiddenTests: { total: 3, passed: 2 },
+      ...evaluation,
+    },
+    ...over,
+  });
+
+export const notCompiled = (compileOutput) =>
+  evaluated(
+    {
+      compileOutput,
+      firstFailure: null,
+      cpuTimeMs: null,
+      memoryKb: null,
+      publicTests: [
+        example(1, null, { cpuTimeMs: null, memoryKb: null, output: null }),
+        example(2, null, { cpuTimeMs: null, memoryKb: null, output: null }),
+      ],
+      hiddenTests: { total: 3, passed: 0 },
+    },
+    { verdict: 'COMPILATION_ERROR', testsPassed: 0 },
+  );
+
+/** What the status route returns for a record. */
 export const statusOf = (submission) => {
-  const { id, state, verdict, attempt, retryId, canRetry, stateChangedAt } = submission;
-  return { id, state, verdict, attempt, retryId, canRetry, stateChangedAt };
+  const { id, state, verdict, testsPassed, testsTotal } = submission;
+  const { attempt, retryId, canRetry, stateChangedAt } = submission;
+  return {
+    id,
+    state,
+    verdict,
+    testsPassed,
+    testsTotal,
+    attempt,
+    retryId,
+    canRetry,
+    stateChangedAt,
+  };
 };
 
 /**
@@ -71,7 +138,7 @@ export function installStudentSubmissions({
     const next = from + pageSize < matching.length ? String(from + pageSize) : null;
     const items = matching
       .slice(from, from + pageSize)
-      .map(({ sourceCode: _code, sourceBytes: _bytes, ...row }) => row);
+      .map(({ sourceCode: _code, sourceBytes: _bytes, evaluation: _result, ...row }) => row);
     return { status: 200, data: { data: items, meta: { limit: pageSize, nextCursor: next } } };
   };
 

@@ -1,6 +1,6 @@
 # CLAUDE.md — working rules for ProofWork
 
-Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4/P5/P6 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
+Read [docs/README.md](docs/README.md) first. The docs are the approved source of truth and describe what is built; sections for later phases are marked as such. [docs/open-decisions.md](docs/open-decisions.md) records every approved decision (E/P/S/D/R/Q/P4–P8 IDs). Don't re-ask decided questions, and don't change approved decisions silently.
 
 ## Status
 
@@ -10,7 +10,7 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | 5 Organizations                                                                | ✅ done                                                           |
 | 6 Challenge management                                                         | ✅ done                                                           |
 | 7 Submissions and queue                                                        | ✅ done                                                           |
-| **8 Code execution**                                                           | next; needs an approved plan (R3 first)                           |
+| 8 Code execution and evaluation                                                | ✅ done (local development only)                                  |
 | 9–14                                                                           | not started (docs/roadmap.md). Open decision: R2 (before Phase 9) |
 
 ## How we work
@@ -27,18 +27,18 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 
 **Module boundaries** (`backend/src/modules/`):
 
-| Module          | Owns                                                    | Notes                                                                           |
-| --------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `auth`          | users (credentials), sessions, refresh and email tokens |                                                                                 |
-| `users`         | account deletion                                        | runs every module's deletion step                                               |
-| `students`      | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public`   |
-| `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                              |
-| `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                       |
-| `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader |
-| `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`           |
-| `health`        | —                                                       |                                                                                 |
+| Module          | Owns                                                    | Notes                                                                                                                                |
+| --------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth`          | users (credentials), sessions, refresh and email tokens |                                                                                                                                      |
+| `users`         | account deletion                                        | runs every module's deletion step                                                                                                    |
+| `students`      | studentProfiles, studentSkills                          | writes only `users.fullName` / `users.dataVersion`; also serves `/api/public`                                                        |
+| `skills`        | skills                                                  | search, categories, seeding; exports `toSkillView`                                                                                   |
+| `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                                                                            |
+| `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader                                                      |
+| `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`; reads (and deletes with the account) the worker's evaluations |
+| `health`        | —                                                       |                                                                                                                                      |
 
-A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/crypto`, `/text`).
+A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
 
 ## Hard rules (from the spec and docs)
 
@@ -87,7 +87,7 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ## Challenges (docs/database-design.md §2.10–2.11)
 
 - Published versions are frozen and test records are never updated: change a draft, which inserts new records. Model hooks enforce both.
-- Only `challengeStore.js` writes the three challenge collections. Every admin write on an existing challenge calls `guardChallenge` first with the `revision` the caller sent.
+- Only `challengeStore.js` writes the three challenge collections, with one exception: the worker sets `validatedAt` once, through `recordValidation` (`@proofwork/shared/validation`, P8-6). Every admin write on an existing challenge calls `guardChallenge` first with the `revision` the caller sent.
 - Non-admins get test data only through `publicExamples()`, and responses only from `studentSerializers.js`. **Add every new student or employer endpoint to `hiddenData.leak.test.js`.**
 - Publishing writes each tagged skill with `lockActiveSkill` (last), as claiming does.
 - Challenge collections hold no user ids. Audit entries carry ids and numbers, never challenge text or test data.
@@ -95,12 +95,22 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 
 ## Submissions (docs/submission-lifecycle.md)
 
-- **Nothing compiles, runs or grades code before Phase 8.** The worker passes no evaluation handler; `noExecution.test.js` enforces the boundary and changes only with Phase 8's approved plan. Scripted handlers stay in `worker/src/test/`.
-- What was sent never changes. Processing fields change only through the conditional updates in `@proofwork/shared/submissions`; never reset `claims`, never upsert, never write a verdict outside a lease-fenced transaction.
-- MongoDB is the truth, Redis a wake-up. Job payload is `{submissionId}` only; deliver with `ensureEvaluationJob` / `deliverEvaluationJob`, Every BullMQ producer `Queue`, the email one included, comes from `createRecoveringQueue` (one whose set-up failed stays broken).
+- What was sent never changes. Processing fields change only through the conditional updates in `@proofwork/shared/submissions`; never reset `claims` or `faults`, never upsert. A verdict is written only by `settleSubmission`, with its evaluation, in one lease-fenced transaction.
+- MongoDB is the truth, Redis a wake-up. Job payload is `{submissionId}` only; deliver with `ensureEvaluationJob` / `deliverEvaluationJob`. Every BullMQ producer `Queue`, the email one included, comes from `createRecoveringQueue` (one whose set-up failed stays broken).
+- At most 10 claims and 3 faults (P8-5). A fault counts only if the sandbox passes a full check afterwards; shutdown, lease loss and outages add none.
 - Source code goes to its owner's detail view and nowhere else: not logs, Redis, errors, history, or any other role. Sanitize database errors around writes.
 - Submitting pins the version the student named and guards the account, not the challenge. An overlapping archive doesn't invalidate it, by decision (P7-7, pinned in `submissions.races.test.js`): add no challenge write guard.
-- Unsubmitted code lives in `draftStore.js` (memory only). The state badge is `SubmissionStateBadge`.
+- Unsubmitted code lives in `draftStore.js` (memory only). The state badge is `SubmissionStateBadge`, the verdict badge `VerdictBadge`.
+
+## Code execution (docs/execution-security.md)
+
+- **Local development only** (P8-1). Never remove the `NODE_ENV=production` refusal, expose execution, or run student code anywhere but a gVisor container in the `proofwork-sandbox` VM. No `child_process`, `eval` or `vm` in runtime code; only `worker/src/sandbox/` talks to Docker. `noExecution.test.js` enforces this.
+- Layers: `sandbox/` states facts → `execution/` classifies (throws on platform failures) → `evaluation/` and `validation/` judge and record. Only the last two may read source, test data or solutions.
+- A platform failure is never a verdict. A new classification needs positive evidence that the submission caused it.
+- Changing a limit, a container setting, the runner, the image or the VM is a security change: it needs approval, `npm run sandbox:verify`, and an updated execution-security.md. Rebuilding the image changes `SANDBOX_IMAGE`.
+- Hidden tests: students get counts and the verdict only. Never show a hidden test's output, timing, memory or exit code (a program chooses them).
+- Changing the comparison or anything that could judge a program differently: new `COMPARISON` name or `EVALUATOR_VERSION`.
+- One execution worker, one container at a time (P8-9).
 
 ## Transaction and data invariants
 
@@ -125,7 +135,7 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ## UI design system
 
 - Tailwind v4 tokens in `src/styles/index.css`: `canvas` #171E26, `surface` #202A35, `elevated` #293642, `line` #3A4753, `fg` #E8EDF0, `muted` #A7B3BC, `accent` #4F9D91, `accent-2` #D6A45D, `success`, `warning`, `danger`. Use the names, never hex values. Font: Inter. Icons: Lucide.
-- Reuse `components/`: Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status), ChallengeStatusBadge, DifficultyBadge, Markdown, CodeBlock.
+- Reuse `components/`: VerdictBadge (the only place a verdict gets a label and colour), Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status), ChallengeStatusBadge, DifficultyBadge, Markdown, CodeBlock.
 - Professional and calm: no gradients, neon, glassmorphism, decorative charts, empty cards or pill clutter. Every screen has loading, empty and error states, works at 390 px, and is keyboard-usable with accessible names.
 
 ## Testing requirements
@@ -134,6 +144,7 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Backend: `buildTestApp()` / `createClient()` / `signUp()` (`backend/src/test/helpers.js`): in-memory replica set, fake email queue, controllable clock. `app.js` takes injected dependencies; `server.js` wires real ones. Integration tests (`*.int.test.js`) use the `redis-test` container.
 - Frontend: `installFakeBackend()` / `installStudentBackend()` / `installOrganizationBackend()` / `installStudentChallenges()` / `installAdminChallenges()` + `renderApp()` (`src/test/`).
 - Races: force the order with `interleave()` (`backend/src/test/interleave.js`) rather than relying on repeated runs.
+- Sandbox behaviour is proven only against the real VM (`worker/test/exec/`); the fake Docker daemon and scripted sandbox in `worker/src/test/` prove nothing about isolation.
 - End-to-end: Playwright in `e2e/` against the real stack.
 
 ## Commands
@@ -150,6 +161,9 @@ npm run dev:backend | dev:worker | dev:frontend
 npm run lint && npm run format:check && npm test && npm run build -w frontend
 docker compose --profile test up -d redis-test && npm run test:integration
 npm run test:e2e                               # real stack on :4100/:5174, db proofwork_e2e
+npm run sandbox:up | sandbox:build | sandbox:verify | sandbox:down   # the code-execution VM
+npm run test:exec                              # real sandbox tests (VM, image, redis-test)
+npm run test:e2e:exec                          # grading journeys with the real sandbox
 ```
 
 Node 26, ES modules, JavaScript + JSDoc. Install with `npm install <pkg> -w <app>`. npm 11 blocks dependency install scripts by default; `fsevents`, `argon2`, `msgpackr-extract` and `mongodb-memory-server` are denied on purpose (their prebuilt binaries work). Review new entries with `npm install-scripts ls` before approving any.
