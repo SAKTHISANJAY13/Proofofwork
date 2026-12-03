@@ -52,6 +52,16 @@ import {
 import { createSubmissionsService } from './modules/submissions/submissions.service.js';
 import { createSubmissionsController } from './modules/submissions/submissions.controller.js';
 import { createSubmissionsRouter } from './modules/submissions/submissions.routes.js';
+import { createEvidenceService } from './modules/evidence/evidence.service.js';
+import { createEvidenceController } from './modules/evidence/evidence.controller.js';
+import { createEvidenceRouter } from './modules/evidence/evidence.routes.js';
+import { createEvidenceAdmin } from './modules/evidence/admin.service.js';
+import { createEvidenceRebuild } from './modules/evidence/rebuild.service.js';
+import { createEvidenceAdminController } from './modules/evidence/admin.controller.js';
+import { createEvidenceAdminRouter } from './modules/evidence/admin.routes.js';
+import { createCandidatesService } from './modules/candidates/candidates.service.js';
+import { createCandidatesController } from './modules/candidates/candidates.controller.js';
+import { createCandidatesRouter } from './modules/candidates/candidates.routes.js';
 
 /** Routes under this path parse their own, larger bodies, after authorization. */
 const ADMIN_CHALLENGES = '/api/admin/challenges';
@@ -220,6 +230,32 @@ export function createApp({
       controller: createSubmissionsController({
         service: createSubmissionsService({ env, logger, clock, submissionQueue }),
       }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    '/api/evidence',
+    createEvidenceRouter({
+      controller: createEvidenceController({ service: createEvidenceService({ env, clock }) }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    '/api/admin/evidence',
+    createEvidenceAdminRouter({
+      controller: createEvidenceAdminController({
+        queries: createEvidenceAdmin(),
+        rebuild: createEvidenceRebuild({ clock }),
+      }),
+      authenticate,
+    }),
+  );
+  app.use(
+    '/api/candidates',
+    createCandidatesRouter({
+      controller: createCandidatesController({ service: createCandidatesService({ env, clock }) }),
       authenticate,
       limits,
     }),

@@ -32,9 +32,8 @@ erDiagram
   users ||--o{ submissions : makes
   submissions ||--o{ evaluations : "graded by (append-only)"
   users ||--o{ skillEvidence : has
+  users ||--o| evidenceStates : due
   skills ||--o{ skillEvidence : for
-  skillEvidence ||--o{ skillEvidenceEvents : history
-  users ||--o| candidateSearchIndex : "read model"
   organizations ||--o{ savedCandidates : shortlists
   organizations ||--o{ candidateNotes : writes
 ```
@@ -117,7 +116,7 @@ One per student, **created on first write** (profile save, turning discoverabili
 | claimedSkillsCount | Number = 0, min 0 | Number of the student's claims; maintained only by the claim transactions (§2.6a) |
 | publicLink | `{tokenHash, createdAt}` \| null | SHA-256 of the public-link token (P4-8). `null` = no link. The raw token is never stored |
 
-There is no `fullName` here (see `users`). Phase 9 adds `evidenceSeq` and `evidenceAppliedSeq` (evidence-rules §6).
+There is no `fullName` here (see `users`).
 
 Indexes: `{userId: 1}` unique · `{'publicLink.tokenHash': 1}` unique, partial (only documents where it is a string).
 
@@ -158,7 +157,7 @@ A claim is **self-declared, not evidence**. It has no status field.
 
 Indexes: `{studentId: 1, skillId: 1}` **unique** · `{studentId: 1, createdAt: -1}` · `{skillId: 1}`.
 
-**Evidence status** is never stored on a claim or accepted from a client. Until Phase 9 the API reports every claim as `CLAIMED`. Phase 9 also triggers an evidence recalculation on claim and removal.
+**Evidence status** is never stored on a claim or accepted from a client: it is derived on read (evidence-rules §4).
 
 #### 2.6a Claim transactions and the counter
 
@@ -422,60 +421,27 @@ It holds no user id and no test data, so account deletion has no step for it.
 
 Index: `{challengeVersionId: 1, finishedAt: -1}`.
 
-### 2.14 `skillEvidence` (owner: evidence engine): read model
+### 2.14 `skillEvidence` (owner: evidence): read model — Phase 9
 
-One document per (student, skill) where the student has a claim **or** countable evidence.
+One per (student, skill) with at least one eligible assessment (evidence-rules §1). Stores facts, never a status or a claim.
 
-| Field | Type | Notes |
-|---|---|---|
-| studentId, skillId | ObjectId | |
-| claimed | Boolean | E2: separate from evidence |
-| status | enum `CLAIMED \| ASSESSED \| PARTIALLY_DEMONSTRATED \| DEMONSTRATED` | |
-| metrics | `{uniqueAttempted, uniquePassed, totalAttempts, passRate, byDifficulty: {EASY:{attempted,passed}, MEDIUM:{…}, HARD:{…}}, passedTopicCount?, firstAssessedAt, lastAssessedAt}` | |
-| ruleProgress | `{coverage, coverageCapped, requirements: [{key, required, actual, met}]}` | Drives the explanation shown in the UI |
-| contributions | [`{challengeId, difficulty, attempts, passed, bestEvaluationId, bestSubmissionId, bestVerdict, bestScore, firstPassedAt, lastAttemptAt}`] | One entry per unique challenge, so it's bounded by the number of challenges |
-| rulesVersion | String | e.g. `v1` |
-| basedOnSeq | Number | seq of the recalculation that wrote this row (for debugging; the guard lives on studentProfiles, fields added in Phase 9) |
-| inputsHash | String | SHA-256 of the canonical inputs |
-| computedAt | Date | |
+| Field | Notes |
+|---|---|
+| studentId, skillId, rulesVersion | |
+| uniqueAssessed, uniquePassed, passedMediumOrHard, byDifficulty | counts of unique challenges |
+| level | 1 assessed · 2 passed · 3 pass counts met |
+| lastAssessedAt, countsMetAt, computedAt | |
+| contributions[] | one per challenge: challengeId, challengeVersionId, versionNumber, difficulty, passed, verdict, attempts, submissionId, evaluationId, submittedAt, completedAt, firstPassedAt. Bounded by the number of challenges |
 
-Indexes: `{studentId: 1, skillId: 1}` **unique** · `{skillId: 1, status: 1}` (admin stats) · `{rulesVersion: 1}` (backfill progress).
+Indexes: `{studentId, skillId}` **unique** (one row per skill; a student's rows) · `{skillId, uniquePassed: -1, studentId, level}` (discovery: filter by skill and level, already in the result order).
 
-### 2.15 `skillEvidenceEvents` (owner: evidence engine): append-only history
+### 2.15 `evidenceStates` (owner: evidence): what is due — Phase 9
 
-| Field | Type | Notes |
-|---|---|---|
-| studentId, skillId | ObjectId | |
-| fromStatus, toStatus | enum \| null | |
-| rulesVersion | String | |
-| trigger | `{type: EVALUATION \| CLAIM \| RETAG \| COVERAGE \| BACKFILL \| REGRADE, refId}` | |
-| at | Date | |
+One per student with a stored result: `studentId` (unique), `revision`, `appliedRevision`, `dueAt` (null when up to date), `rulesVersion`, `calculatedAt`, `failures`, `lastError {name, code, at}`. Partial index on `dueAt`. It is also the document that recalculation, new results and account deletion all write, so they serialize.
 
-Written only when the status changes. Index: `{studentId: 1, skillId: 1, at: -1}`.
+### 2.16 Not built: status history and `candidateSearchIndex`
 
-### 2.16 `candidateSearchIndex` (owner: evidence engine): discovery read model
-
-One document per student with `visibility.discoverable = true` and user status `ACTIVE`.
-
-| Field | Type | Notes |
-|---|---|---|
-| studentId | ObjectId | **unique** |
-| fullName, headline | String | display |
-| institutionNorm, degreeNorm, graduationYear | | filters, copied from `studentProfiles.educationKeys` and `education` |
-| skills | [`{skillId, status, statusRank, uniquePassed, lastAssessedAt}`] | statusRank: CLAIMED=0, ASSESSED=1, PARTIAL=2, DEMONSTRATED=3 |
-| demonstratedSkillIds | [ObjectId] | fast path for the most common filter |
-| totals | `{demonstratedCount, uniquePassed, passedByDifficulty: {EASY, MEDIUM, HARD}}` | sort and filter |
-| lastAssessedAt | Date | |
-| basedOnSeq | Number | seq of the recalculation that wrote it |
-
-Indexes (chosen from the actual discovery queries in api-contracts §8):
-- `{studentId: 1}` unique
-- `{demonstratedSkillIds: 1, 'totals.demonstratedCount': -1, _id: 1}`
-- `{'skills.skillId': 1, 'skills.statusRank': 1}` (multikey, for `$elemMatch`)
-- `{graduationYear: 1}` · `{institutionNorm: 1}`
-- `{lastAssessedAt: -1, _id: 1}` · `{'totals.uniquePassed': -1, _id: 1}`: sort + cursor
-
-**Privacy invariant:** when a student turns off `discoverable`, is suspended or deletes their account, the API deletes this document **synchronously** in the same request. Candidate endpoints also re-check live visibility, so the index alone never grants access.
+Discovery reads `skillEvidence` and checks `studentProfiles.visibility` and `users.status` live (A3). A history (Phase 10) or a search index (Phase 11) is added only when needed.
 
 ### 2.17 `savedCandidates` (owner: candidates)
 
@@ -527,6 +493,8 @@ Audit entries have no expiry.
 
 Phase 13 will add further admin actions (suspend a user, retag, regrade, backfill, view source code). Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
 
+**Phase 9 additions:** `skills` has `retiredAt` and `availabilityAtRetirement` (set by seeding); the audit action `EVIDENCE_RECALCULATION_REQUESTED` with target type `STUDENT`. Account deletion hard-deletes `skillEvidence` and `evidenceStates` and removes the student from audit targets.
+
 ## 3. Query patterns → index map
 
 | Query | Collection | Index used |
@@ -541,7 +509,7 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Student's submission history (cursor on `createdAt, _id`) | submissions | `studentId, createdAt` |
 | History of one challenge | submissions | `studentId, challengeSlug, createdAt` |
 | A repeated request; the retry of a submission | submissions | `studentId, requestId` / `retryOf` |
-| Evidence recalculation input (Phase 9) | evaluations + submissions | `studentId, challengeId` |
+| Evidence recalculation input | submissions + evaluations | `{studentId, createdAt}` prefix; evaluations by `_id` |
 | Challenge explorer and its filters (cursor on `publishedAt, _id`) | challenges | `status, publishedAt` / `status, listing.difficulty` / `status, listing.skillIds`; a title search filters within the status index |
 | Challenge page | challenges, then challengeVersions and challengeTestCases | `slug`, then `_id` |
 | Admin challenge list (cursor on `createdAt, _id`) | challenges | `createdAt` |
@@ -559,7 +527,7 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Review history; reason redaction | auditLogs | `targetType, targetId, at` |
 | Audit entries by actor (account deletion) | auditLogs | `actorId, at` |
 | **Not indexed**, account deletion only | auditLogs `subjectId`; organizationInvites `invitedBy`, `acceptedBy`; organizations `createdBy` | Full collection scan. Fine at MVP size; add indexes before `auditLogs` grows large |
-| Discovery | candidateSearchIndex | see §2.16 |
+| Discovery | skillEvidence | see §2.14 |
 | Organization shortlist | savedCandidates | `orgId, createdAt` |
 | Recovery sweep | submissions | `state, dispatch.nextAttemptAt` / `state, lease.expiresAt` |
 
@@ -567,9 +535,9 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: skillEvidence, skillEvidenceEvents, candidateSearchIndex, savedCandidates and candidateNotes about the student.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: savedCandidates and candidateNotes about the student.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
 | User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. From Phase 12, notes they wrote stay with the organization with **`authorId` cleared** (shown as "Former member") |
-| User suspend | `status=SUSPENDED`; sessions revoked; candidateSearchIndex entry removed; profile hidden |
+| User suspend | `status=SUSPENDED`; sessions revoked; profile hidden |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
 | Organization delete | Only when its only member deletes their account: the organization (including the current review note) and its invitations are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
 | Skill | Set `INACTIVE`, never deleted. Inactive skills can't be newly claimed or tagged; existing claims and evidence stay intact and readable |

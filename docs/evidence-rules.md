@@ -1,197 +1,113 @@
 # Skill Evidence Engine — Rules v1
 
-The evidence engine turns stored evaluations into a per-skill **evidence status** that can be explained. It is:
+The evidence engine turns stored evaluations into a per-skill **evidence status** that can be explained (implemented in Phase 9). It is:
 
-- **Deterministic.** The same stored inputs always give the same output. No clock, no randomness, no ML.
+- **Deterministic.** The same stored inputs always give the same output. No randomness, no ML.
 - **Fully recalculated.** It is never built up with running counters (ADR-4).
-- **Versioned.** Every result records the `rulesVersion` that produced it (E10).
+- **Versioned.** Every stored row records the `rulesVersion` that produced it (E10).
 - **Traceable.** Every status links to the challenges, submissions and evaluations behind it.
 
-The engine lives in `packages/shared/src/evidence/`: a pure `computeStudentEvidence(inputs, rules)`, plus `rules/v1.js`. The jobs worker loads the inputs, calls the pure function, and writes the result.
+The engine lives in `packages/shared/src/evidence/`: the pure functions `eligibleAssessments` and `computeSkillEvidence` (facts), `deriveStatus` and `requirementsFor` (status), `rules/v1.js`, and the two transactions that mark a student as due and recalculate them.
+
+**Stored facts, derived status.** Only facts are stored. The status is worked out on every read from the facts, the claim and how many challenges are available now, so claiming, publishing, validating and archiving need no recalculation.
 
 ## 1. Concepts
 
 | Term | Meaning |
 |---|---|
 | Claim | Student self-declares a skill (`studentSkills`). Never evidence on its own |
-| Countable evaluation | A submission's evaluation (database-design §2.13). Every stored evaluation has a verdict about the code: a platform failure stores none (P8-8). Today a submission has at most one, written when it becomes `COMPLETED`. A submission without one (`QUEUED`, `PROCESSING` or `INTERNAL_ERROR`) contributes nothing. If regrading (Phase 13) adds more, the latest counts, and a regrade that fails leaves the previous one in place; how they are ordered is decided then |
-| Attempted challenge (for skill S) | A challenge with ≥ 1 submission that has a countable evaluation and whose effective skills include S |
-| Passed challenge (for skill S) | An attempted challenge where ≥ 1 of those countable evaluations is `ACCEPTED` |
-| Unique | Counted per **challenge**, never per submission or version. Ten submissions to one challenge, even across versions, = 1 attempted, at most 1 passed |
-| Coverage (of S) | Number of challenges with status `PUBLISHED` or `ARCHIVED` whose published version is tagged with S (for LANGUAGE skills: challenges supporting that language) |
+| Eligible assessment | **All** of: the submission is `COMPLETED`; the evaluation is its `evaluationId` and agrees on submission, student, challenge and version; that version has `validatedAt`; the skill is an effective skill of the submission; the skill is not claim-only; if the skill is retired, the submission was made before the retirement. A platform failure stores no evaluation (P8-8), so it never counts |
+| Assessed challenge (for skill S) | A challenge with ≥ 1 eligible assessment for S |
+| Passed challenge | An assessed challenge with ≥ 1 `ACCEPTED` eligible assessment |
+| Unique | Counted per **challenge**, never per submission or version |
+| Available (for S) | Challenges that are `PUBLISHED`, whose **current version is validated** and tagged with S (for C++: supports `cpp17`). Archived challenges don't count; passes on them stay |
 
-`COMPILATION_ERROR`, `WRONG_ANSWER`, `TIME_LIMIT_EXCEEDED`, `RUNTIME_ERROR` and `MEMORY_LIMIT_EXCEEDED` are all countable. They show the student attempted the challenge. Only `ACCEPTED` counts as a pass (E4). `score` is shown but never used for status.
+Every other verdict (`WRONG_ANSWER`, `COMPILATION_ERROR`, `TIME_LIMIT_EXCEEDED`, `RUNTIME_ERROR`, `MEMORY_LIMIT_EXCEEDED`) counts as assessed. Only `ACCEPTED` is a pass (E4). `score` never decides a status.
 
 ## 2. Effective skills of a submission
 
-```text
-effectiveSkills(sub) =
-    tagSkills(sub)  ∪  languageSkill(sub.language)            # E3
+The tags in the submission's snapshot (the version it was sent for) plus the language's skill (`cpp17` → C++, E3). A new version changes nothing for earlier submissions. Difficulty also comes from the snapshot. Retroactive re-tags (E6) arrive with Phase 13.
 
-tagSkills(sub) =
-    if challenge.retroTag && sub.challengeSnapshot.versionNumber < challenge.retroTag.versionNumber
-        → challenge.retroTag.skillIds                           # explicit retroactive re-tag (E6)
-    else
-        → sub.challengeSnapshot.skillIds                        # default: tags at submit time
+## 3. Stored facts per (student, skill)
 
-languageSkill('cpp17') = skills.findOne({ languageKey: 'cpp17' })   # "C++"
-```
-
-A submission pins one challenge version; its snapshot holds that version's number, tags, difficulty and limits (database-design §2.12). A new version changes nothing for earlier submissions. `retroTag` is added in Phase 13.
-
-Difficulty always comes from `sub.challengeSnapshot.difficulty`, and is the same in every published version of a challenge (P6-7). Retroactive changes apply to tags only. If a difficulty is wrong, the challenge should be archived and replaced.
-
-Inactive (retired) skills keep their claims and evidence and appear with a "retired" label.
-
-## 3. Metrics per (student, skill)
-
-| Metric | Definition |
-|---|---|
-| `uniqueAttempted` | count of attempted challenges |
-| `uniquePassed` | count of passed challenges |
-| `totalAttempts` | count of submissions with a countable evaluation |
-| `passRate` | `uniquePassed / uniqueAttempted` (per challenge, so retrying is never penalized) |
-| `byDifficulty` | `{EASY, MEDIUM, HARD} × {attempted, passed}` (unique challenges) |
-| `passedMediumOrHard` | `byDifficulty.MEDIUM.passed + byDifficulty.HARD.passed` |
-| `passedTopicCount` | UMBRELLA/LANGUAGE skills only: number of distinct TOPIC skills among the passed challenges' effective skills |
-| `firstAssessedAt` / `lastAssessedAt` | min / max `submission.createdAt` over countable submissions. The time of the work, not the time of grading, so a regrade doesn't make evidence look recent |
+`uniqueAssessed`, `uniquePassed`, `passedMediumOrHard`, `byDifficulty {EASY, MEDIUM, HARD} × {assessed, passed}`, `level` (1 assessed · 2 passed · 3 both pass counts met), `lastAssessedAt`, `countsMetAt`, and one contribution per challenge (§5).
 
 ## 4. Status rules v1
-
-Thresholds live in `rules/v1.js`:
 
 ```js
 export const RULES_V1 = {
   version: 'v1',
-  demonstrated: { minUniquePassed: 3, minPassedMediumOrHard: 1, minPassedTopics: 3 /* UMBRELLA & LANGUAGE only — pending R2 */ },
-  partial:      { minUniquePassed: 1 },
-  assessed:     { minUniqueAttempted: 1 },
-  minCoverageForDemonstrated: 4,          // E8
-  staleAfterDays: 365,                    // E5 — applied at read time only
+  demonstrated: { minUniquePassed: 3, minPassedMediumOrHard: 1, minAvailable: 4 },
+  staleAfterDays: 365, // E5: a label applied when reading
 };
 ```
 
-Decision procedure for one skill:
+| Claimed | Assessed | Passed | Medium/Hard passed | Available | Status |
+|---|---|---|---|---|---|
+| no | 0 | – | – | any | no entry |
+| yes | 0 | – | – | any | `CLAIMED` |
+| any | ≥ 1 | 0 | 0 | any | `ASSESSED` |
+| any | ≥ 1 | 1–2 | any | any | `PARTIALLY_DEMONSTRATED` |
+| any | ≥ 1 | ≥ 3 | 0 | any | `PARTIALLY_DEMONSTRATED` |
+| any | ≥ 1 | ≥ 3 | ≥ 1 | < 4 | `PARTIALLY_DEMONSTRATED` |
+| any | ≥ 1 | ≥ 3 | ≥ 1 | ≥ 4 | `DEMONSTRATED` |
 
-```text
-if uniqueAttempted == 0:
-    status = claimed ? CLAIMED : (no row)
-else:
-    meetsDemo = uniquePassed >= 3
-             && passedMediumOrHard >= 1
-             && (kind not in {UMBRELLA, LANGUAGE} || passedTopicCount >= 3)
-    if meetsDemo && coverage >= 4:           status = DEMONSTRATED
-    elif uniquePassed >= 1:                  status = PARTIALLY_DEMONSTRATED
-                                             coverageCapped = meetsDemo && coverage < 4
-    else:                                    status = ASSESSED
-```
-
-- **CLAIMED vs evidence (E2).** `claimed` is stored as its own field. A skill with evidence shows its evidence status whether or not it's claimed. The UI shows "Claimed" as an extra marker. Unclaiming never deletes evidence.
-- **Claim-only skills** (kind `CLAIM_ONLY`, e.g. React, DBMS) have no challenges, so they can only ever be CLAIMED. The UI labels them "Not yet assessable on ProofWork".
-- **Recency (E5).** Status doesn't decay. `isStale = lastAssessedAt < now − 365d` is computed when the data is read, which keeps the stored result deterministic.
-
-### Explanation shown to users
-
-The UI renders `ruleProgress.requirements`, for example:
-
-| Requirement | Required | Actual | |
-|---|---|---|---|
-| Unique challenges passed | 3 | 2 | ✗ |
-| Passed at Medium or Hard | 1 | 1 | ✓ |
-| Skill has enough challenges on ProofWork | 4 | 4 | ✓ |
-
-> **Partially demonstrated** — passed 2 of 3 attempted challenges tagged *Dynamic Programming*. Pass one more unique challenge to reach *Demonstrated*. Rules v1.
-
-Every contribution row links to its challenge and its best submission. Students get the submission link; employers get no submission links (P2/P4).
+- **No breadth rule** for C++ or Data Structures & Algorithms (R2): the same three conditions apply to every skill.
+- A skill with evidence shows its status whether or not it is claimed (E2). Unclaiming never removes evidence.
+- Claim-only skills can only be `CLAIMED`; the UI says "Not yet assessable".
+- **Recency (E5).** Status doesn't decay. `stale` is computed when reading.
+- **Retired skills.** Only work submitted before the retirement counts, and the availability number is frozen at what it was then. Reactivating removes both limits.
+- A status can **drop** when challenges are archived or a new current version is not yet validated.
 
 ## 5. Contributions (traceability)
 
-For each attempted challenge, the engine stores one contribution:
-
-| Field | Selection rule (deterministic) |
+| Field | Selection rule |
 |---|---|
-| `passed` | any countable evaluation ACCEPTED |
-| `bestSubmissionId` / `bestEvaluationId` | if passed: the **earliest** ACCEPTED submission (`createdAt`, then `_id`); otherwise the highest score, ties broken by the latest submission |
-| `attempts` | countable submissions for this challenge |
-| `firstPassedAt`, `lastAttemptAt` | from submissions |
+| `passed` | any eligible `ACCEPTED` |
+| `submissionId`, `evaluationId`, version, difficulty | if passed: the **earliest** accepted submission (`createdAt`, then id); otherwise the highest score, ties to the latest |
+| `attempts` | eligible submissions for the challenge |
+| `firstPassedAt`, `submittedAt`, `completedAt` | from those records |
 
-The status-change history (`skillEvidenceEvents`) records what caused each change: `EVALUATION | CLAIM | RETAG | COVERAGE | REGRADE | BACKFILL` plus a reference ID.
+There is no status history yet.
 
-## 6. Recalculation, idempotency and concurrency
+## 6. Recalculation
 
-### Trigger → recalculation
-
-| Trigger | Students recalculated |
+| Trigger | Effect |
 |---|---|
-| Evaluation persisted (initial, retry, regrade) | that student |
-| Claim added or removed | that student |
-| Challenge published, archived or tags changed (incl. retroactive) | students with submissions on the challenge ∪ students with evidence rows for any affected skill (coverage changed) |
-| New rules version deployed | everyone (backfill job, in batches) |
-| Profile changed | no evidence change; only `rebuild-candidate` |
+| A result is stored | The same transaction marks the student due (`evidenceStates`: `revision` + 1, `dueAt`) |
+| A skill is retired or reactivated by seeding | Every student is marked due |
+| An administrator or `npm run evidence:rebuild` asks | The named student, or everyone with results, is marked due and moved to the active rules version (audited) |
+| Claim, publish, validate, archive | Nothing to recalculate: applied when reading |
 
-### Algorithm (jobs worker, `recompute-student`)
+The jobs worker looks for due students every `EVIDENCE_INTERVAL_MS`. Per student, **one transaction**: take the state document (the first write), read the completed submissions, evaluations, validated versions and skills, replace that student's rows, record `appliedRevision`. There is no queue and Redis is not involved.
 
-Phase 9 work. The `evidenceSeq` / `evidenceAppliedSeq` fields and the claim triggers don't exist yet; until then every claim is reported as `CLAIMED`.
-
-```text
-1. seq ← studentProfiles.findOneAndUpdate({userId}, {$inc: {evidenceSeq: 1}}).evidenceSeq
-2. READ (all after step 1):
-     claims, submissions(studentId) + snapshot,
-     evaluations(studentId) → the countable one of each submission,
-     referenced challenges (retroTag), skills (kind, languageKey, status),
-     coverage for every skill involved
-3. result ← computeStudentEvidence(inputs, ACTIVE_RULES)     # pure
-4. inputsHash per skill ← sha256(canonicalJSON({rulesVersion, claimed, coverage,
-        sorted [(submissionId, evaluationId, verdict, difficulty, effectiveSkills)]}))
-5. TRANSACTION:
-     guard: studentProfiles.updateOne({userId, evidenceAppliedSeq: {$lt: seq}},
-                                      {$set: {evidenceAppliedSeq: seq}})
-            → matchedCount 0 ⇒ a newer run already applied ⇒ abort, ack job
-     for each skill in result: if inputsHash unchanged → skip; else upsert skillEvidence
-     delete skillEvidence rows not in result (e.g., unclaimed, no evidence)
-     insert skillEvidenceEvents for every status change
-     upsert/delete candidateSearchIndex (if discoverable & active)
-```
-
-**Why this is correct**
-
-| Hazard | Why it's safe |
+| Hazard | Why it is safe |
 |---|---|
-| Duplicate job | Same inputs → same hashes → no writes, no events. A guard bump is the only side effect |
-| Two runs at once | Each gets a distinct `seq`. Every data change happens *before* the trigger that calls `$inc`, so the highest seq has read every change. The guard lets only a higher seq write; transactions serialize on the guard document. A lower seq that finishes later aborts |
-| Repeated submissions | Counted per unique challenge |
-| Regrade | The new evaluation replaces the old one as the countable one; the old evaluation stays stored and the event records `REGRADE` |
-| Infrastructure failure | No evaluation is stored, so there is nothing to count and nothing triggers a recalculation. A failed regrade leaves the previous evaluation counting |
-| Tag change | Default: no effect (snapshot). Retroactive: an explicit `retroTag` + recalculation, audited |
-| Archived challenge | Still counts toward evidence and coverage (E7) |
-| Threshold change | New `rules/vN.js`, then `ACTIVE_RULES_VERSION=vN` and a backfill; every row and event names its version; old rule files stay in the repo so historical events can still be explained |
+| Lost evidence | The mark commits with the evaluation and stays until a recalculation commits |
+| Stale worker | The mark is inside the lease-fenced settlement |
+| Two workers, or a repeat | The rows are replaced, not added to; one transaction wins the state document; `{studentId, skillId}` is unique |
+| A result arriving during a recalculation | Both write the state document, so the student stays due |
+| Failure | The transaction aborts; retried after 2 s, doubling to 5 min, never abandoned. Only the error's name and code are kept |
+| Account deletion | The loop never creates a state; deletion and recalculation write the same document |
+| Rules change | A student keeps their version until an audited recalculation (old rule files stay) |
 
-## 7. Worked examples (these become unit tests)
+## 7. Examples (covered by tests)
 
-Skills: **C++** (LANGUAGE), **DSA** (UMBRELLA), **Sorting & Binary Search** (TOPIC, coverage 4).
-
-1. **The spec's example.** A student submits C++ to *Ch-08* (MEDIUM; tags DSA, Sorting & BS, Arrays & Hashing). ACCEPTED 10/10.
-   - Effective skills: C++, DSA, Sorting & BS, Arrays & Hashing.
-   - Each has uniqueAttempted 1, uniquePassed 1 → **PARTIALLY_DEMONSTRATED**.
-   - Contribution → Ch-08, with that submission and evaluation.
-2. **Retries don't inflate.** Four WA then one AC on the same challenge → uniqueAttempted 1, uniquePassed 1, totalAttempts 5, passRate 1.0.
-3. **Easy-only.** Three EASY passes on Sorting & BS → uniquePassed 3, passedMediumOrHard 0 → **PARTIALLY_DEMONSTRATED**. The requirement "≥1 Medium/Hard" is shown unmet.
-4. **Demonstrated.** Passes on Ch-07 (E), Ch-08 (M), Ch-10 (E) → 3 unique, 1 medium, coverage 4 → **DEMONSTRATED** for Sorting & BS.
-5. **Infrastructure failure.** The next submission ends in the state `INTERNAL_ERROR` → it has no evaluation → a recalculation finds the same inputs → hashes unchanged → no writes.
-6. **Duplicate job.** The same `recompute-student` runs twice → the second run writes nothing.
-7. **Regrade downgrade.** An admin adds a hidden edge case to Ch-08 and regrades. The student's only Ch-08 submission becomes WA. Sorting & BS drops to 2 unique passed → **PARTIALLY_DEMONSTRATED**; the event is recorded with trigger REGRADE.
-8. **Coverage cap.** A topic with 3 published challenges, all passed (one MEDIUM) → **PARTIALLY_DEMONSTRATED**, `coverageCapped=true`, shown as "This skill doesn't yet have enough challenges on ProofWork to be demonstrated".
-9. **Umbrella breadth (pending R2).** Three passes all tagged only Arrays & Hashing (+ DSA): DSA has 3 unique, but passedTopicCount = 1 → **PARTIALLY_DEMONSTRATED** for DSA.
-10. **Claim only.** The student claims React → **CLAIMED**, "Not yet assessable".
-11. **Retroactive re-tag.** Ch-05 gains the Strings tag retroactively. Earlier submissions now count toward Strings, and the events are recorded with trigger RETAG.
+1. One accepted C++ submission to a Medium challenge tagged DSA and Sorting → C++, DSA and Sorting are each `PARTIALLY_DEMONSTRATED`.
+2. Four wrong answers then an accepted one → one assessed, one passed.
+3. Three Easy passes → `PARTIALLY_DEMONSTRATED`: no Medium or Hard pass.
+4. Three passes including a Medium, with three challenges available → `PARTIALLY_DEMONSTRATED`. A fourth is published and validated → `DEMONSTRATED`, with nothing resubmitted.
+5. A submission ending in `INTERNAL_ERROR` changes nothing.
+6. A version that was never validated contributes nothing.
+7. A claim with no assessment → `CLAIMED`.
 
 ## 8. Things evidence never does
 
 - Use ML or AI, or produce proficiency labels such as Expert or Advanced.
-- Combine everything into one candidate score.
-- Count `score` or partial test passes toward status.
+- Combine everything into one candidate score, or rank by anything but passes on a chosen skill.
+- Let anyone, including an administrator, set a status.
 - Expose hidden-test details.
-- Claim proctored integrity. Every evidence view carries: *"Evidence is generated from unproctored, automatically graded challenges on ProofWork."* (E9)
+- Claim proctored integrity (E9): every evidence view says the work is not proctored.
 
 ## 9. MVP skill taxonomy and challenge coverage
 
@@ -234,6 +150,6 @@ To meet E8 (coverage ≥ 4) with about 20 challenges, Stacks/Queues/Linked Lists
 - Coverage: Arrays & Hashing 5, Strings 5, and 4 each for the other five topics.
 - Every topic has ≥ 1 Medium or Hard.
 
-Most topics sit exactly at the coverage threshold, so archiving is safe (archived challenges keep counting), but publishing a version without a topic, or retagging, can cap that topic. A warning before such a change is planned with evidence (Phase 9); the admin pages don't warn yet.
+Most topics sit exactly at the threshold, and archived challenges don't count (§1), so archiving one lowers that topic below it; the admin page warns before archiving. Publishing a version without a topic can do the same, with no warning yet.
 
-**Content so far (Phase 6):** three sample challenges, kept outside Git (P6-2, P6-3): one Easy Arrays & Hashing, one Medium Two Pointers & Sliding Window with Arrays & Hashing, one Medium Sorting & Binary Search. The remaining 17 are written before Phase 9.
+**Content so far (Phase 6):** three sample challenges, kept outside Git (P6-2, P6-3): one Easy Arrays & Hashing, one Medium Two Pointers & Sliding Window with Arrays & Hashing, one Medium Sorting & Binary Search. The remaining 17 are still to be written: until a skill has 4 published, validated challenges, nobody can show Demonstrated for it.

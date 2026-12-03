@@ -43,12 +43,16 @@ export const AUDIT_ACTIONS = Object.freeze({
   CHALLENGE_DELETED: 'CHALLENGE_DELETED',
   // Phase 8: an administrator asked for a version's reference solution to be checked.
   CHALLENGE_VALIDATION_REQUESTED: 'CHALLENGE_VALIDATION_REQUESTED',
+  // Phase 9: an administrator, or the rebuild command, asked for evidence to be recalculated.
+  EVIDENCE_RECALCULATION_REQUESTED: 'EVIDENCE_RECALCULATION_REQUESTED',
 });
 
 /** What an audit entry is about (auditLogs.targetType). */
 export const AUDIT_TARGET_TYPES = Object.freeze({
   ORGANIZATION: 'ORGANIZATION',
   CHALLENGE: 'CHALLENGE',
+  /** A person: account deletion removes the reference. */
+  STUDENT: 'STUDENT',
 });
 
 /** Session and token lifetimes (R4, Q2, Q5). */
@@ -86,8 +90,8 @@ export const SKILL_CATEGORIES = Object.freeze([
 ]);
 
 /**
- * Evidence states (docs/evidence-rules.md). Phase 4 only ever reports CLAIMED; the
- * evidence engine (Phase 9) computes the others. Clients can never set a status.
+ * Evidence states (docs/evidence-rules.md). CLAIMED is self-declared; the evidence
+ * engine computes the others. Clients can never set a status.
  */
 export const EVIDENCE_STATUS = Object.freeze({
   CLAIMED: 'CLAIMED',
@@ -284,4 +288,22 @@ export const SUBMISSION_TIMING = Object.freeze({
   DELIVERY_RETRY_MS: 15_000,
   /** How long the API waits for the queue before answering anyway. */
   DELIVERY_TIMEOUT_MS: 2_000,
+});
+
+// ---------------------------------------------------------------------------
+// Phase 9: evidence (docs/evidence-rules.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * How far a student's own results go for a skill, by counts alone. The status shown
+ * also depends on how many challenges are available, which is applied when reading.
+ */
+export const EVIDENCE_LEVEL = Object.freeze({ ASSESSED: 1, PASSED: 2, COUNTS_MET: 3 });
+
+export const EVIDENCE_TIMING = Object.freeze({
+  /** Wait after a failed recalculation; doubles up to the maximum, never gives up. */
+  RETRY_MS: 2_000,
+  RETRY_MAX_MS: 5 * 60_000,
+  /** Students recalculated per turn of the worker's loop. */
+  BATCH: 20,
 });

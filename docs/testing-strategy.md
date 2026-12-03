@@ -22,8 +22,8 @@ Tests are written together with each module. Each phase's exit criteria in [road
 
 | Level | Scope | Examples |
 |---|---|---|
-| Unit: pure logic | `shared/evidence`, verdict mapping, output comparison, cursor encoding, effective-skill resolution, serializers | every worked example in evidence-rules §7; comparison edge cases (CRLF, trailing spaces, empty output) |
-| Unit: services | services with an in-memory replica set | last-owner invariant, claim uniqueness, evidence seq guard under simulated races |
+| Unit: pure logic | `shared/evidence`, verdict mapping, output comparison, cursor encoding, effective-skill resolution, serializers | the status table and examples in evidence-rules §4 and §7; comparison edge cases (CRLF, trailing spaces, empty output) |
+| Unit: services | services with an in-memory replica set | last-owner invariant, claim uniqueness, evidence recalculation under forced races |
 | API integration | routes → database | auth flows, role/resource authorization, validation errors, response format, pagination |
 | Queue / worker | API delivery → real BullMQ → coordinator → database, with scripted handlers or a scripted sandbox that exist only in `worker/src/test/` | duplicate and dead jobs, Redis outage and data loss, lease expiry, shutdown, faults and claim limits, sandbox outage, concurrent sweeps and workers |
 | Execution | the real sandbox with GNU g++ | every verdict; limits; attack programs; cleanup; Docker stopped; a killed worker |
@@ -111,6 +111,8 @@ The setup drops the `proofwork_e2e` database, rebuilds its indexes, seeds the sk
 
 A Redis outage isn't part of E2E, because the Redis there is the developer's: it is covered by integration tests.
 
+**Evidence** (`e2e/tests/evidence.spec.js`, part of `test:e2e:exec`, 5 journeys): claim, grade, Partially demonstrated, a repeat, a fourth challenge, employer discovery and hiding, archive warning and recalculation, deletion.
+
 **Evaluation** (`e2e/tests/evaluation.spec.js`, `npm run test:e2e:exec`, 11 journeys; run in order): an administrator asks for a check and sees it pass; each of the six verdicts, followed live by the open page; results after a reload; history; 390 px; a broken reference solution keeps submissions queued and shows why; no hidden data, code or sandbox detail reaches a student or the worker log; account deletion removes results. Set `E2E_SHOTS=<folder>` to keep screenshots.
 
 **Planned for later phases:**
@@ -184,6 +186,6 @@ The tests in `test:exec` and `test:e2e:exec` **fail** without the sandbox; they 
 
 ## 6. Coverage targets
 
-- `packages/shared/evidence`: 100 % branches.
+- `packages/shared/evidence`: every row of the status table. Branch coverage is not measured: no coverage tool is installed.
 - Auth, policies, submission and evaluation services: ≥ 90 % lines.
 - Coverage elsewhere is reported but not enforced. Scenario coverage (§3) matters more than the percentage.

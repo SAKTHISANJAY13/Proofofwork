@@ -7,7 +7,12 @@ import {
   StudentSkill,
   User,
 } from '@proofwork/shared/models';
-import { AUDIT_ACTIONS, ROLES, SESSION_REVOKE_REASONS } from '@proofwork/shared/constants';
+import {
+  AUDIT_ACTIONS,
+  AUDIT_TARGET_TYPES,
+  ROLES,
+  SESSION_REVOKE_REASONS,
+} from '@proofwork/shared/constants';
 import { AppError } from '../../lib/AppError.js';
 import { verifyPassword } from '../../lib/passwords.js';
 import { withTransaction } from '../../lib/transaction.js';
@@ -18,6 +23,7 @@ import {
   removeReferences,
 } from '../organizations/organizations.deletion.js';
 import { removeEvaluations, removeSubmissions } from '../submissions/submissions.deletion.js';
+import { removeEvidenceState, removeSkillEvidence } from '../evidence/evidence.deletion.js';
 
 /**
  * @typedef {object} DeletionContext
@@ -81,6 +87,9 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
     name: 'authTokens',
     run: ({ userId, session }) => AuthToken.deleteMany({ userId }, { session }),
   },
+  // Phase 9: what was derived from the results.
+  { name: 'skillEvidence', run: removeSkillEvidence },
+  { name: 'evidenceStates', run: removeEvidenceState },
   // Phases 7 and 8: results first, then the submissions and their source code.
   { name: 'evaluations', run: removeEvaluations },
   { name: 'submissions', run: removeSubmissions },
@@ -103,6 +112,11 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
     run: async ({ userId, session }) => {
       await AuditLog.updateMany({ actorId: userId }, { $unset: { actorId: 1 } }, { session });
       await AuditLog.updateMany({ subjectId: userId }, { $unset: { subjectId: 1 } }, { session });
+      await AuditLog.updateMany(
+        { targetType: AUDIT_TARGET_TYPES.STUDENT, targetId: userId },
+        { $unset: { targetId: 1 } },
+        { session },
+      );
     },
   },
   {

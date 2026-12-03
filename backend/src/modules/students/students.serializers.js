@@ -1,4 +1,4 @@
-import { EVIDENCE_STATUS, SKILL_CATEGORIES } from '@proofwork/shared/constants';
+import { SKILL_CATEGORIES } from '@proofwork/shared/constants';
 import { computeCompletion } from './completion.js';
 
 const EMPTY_LINKS = { github: null, linkedin: null, portfolio: null };
@@ -44,14 +44,15 @@ function pickLinks(links) {
 }
 
 export const PUBLIC_DISCLAIMER =
-  'Claimed skills are self-reported and have not been verified by ProofWork.';
+  'Claimed skills are self-reported. Other labels come from automatic grading of coding ' +
+  'challenges that is not proctored: ProofWork does not verify who wrote the code.';
 
 /**
  * The PUBLIC view (shared link). Built field by field from an explicit allow-list:
  * no email, no ids, no visibility settings, no timestamps, no account status.
  * Location appears only if the student provided it (P4-6).
  */
-export function toPublicProfileView({ user, profile, skills }) {
+export function toPublicProfileView({ user, profile, skills, statuses }) {
   const e = profile.education;
   const order = (s) => SKILL_CATEGORIES.indexOf(s.category);
   return {
@@ -73,7 +74,7 @@ export function toPublicProfileView({ user, profile, skills }) {
       .map((s) => ({
         name: s.name,
         category: s.category,
-        evidenceStatus: EVIDENCE_STATUS.CLAIMED,
+        evidenceStatus: statuses.get(String(s._id)),
       })),
     disclaimer: PUBLIC_DISCLAIMER,
   };

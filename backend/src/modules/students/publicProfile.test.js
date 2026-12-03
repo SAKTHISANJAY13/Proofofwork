@@ -249,7 +249,7 @@ describe('GET /api/public/profile (token in X-Profile-Token)', () => {
       { name: 'COBOL', category: 'Languages', evidenceStatus: 'CLAIMED' },
       { name: 'Git', category: 'Tools', evidenceStatus: 'CLAIMED' },
     ]);
-    expect(res.body.data.disclaimer).toMatch(/self-reported/);
+    expect(res.body.data.disclaimer).toMatch(/self-reported.*not proctored/s);
   });
 
   it('unknown, malformed, revoked and suspended all give the identical 404', async () => {

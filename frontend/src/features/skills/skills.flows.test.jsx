@@ -223,7 +223,7 @@ describe('claimed skills', () => {
     expect(within(list).getAllByText('Claimed')).toHaveLength(3);
     expect(list).not.toHaveTextContent(/demonstrated|assessed|expert/i);
     expect(within(list).queryByRole('combobox')).toBeNull();
-    expect(screen.getByText(/self-reported\. ProofWork hasn't verified them/)).toBeInTheDocument();
+    expect(screen.getByText(/Claiming a skill is self-reported/)).toBeInTheDocument();
   });
 
   it('removes a claim', async () => {

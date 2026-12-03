@@ -158,6 +158,17 @@ const MATRIX = [
       suspended: 403,
     },
   ],
+  // ---- Phase 9: the student's own evidence ----
+  ['get', '/api/evidence/me', undefined, anyStudent(200)],
+  ['get', '/api/evidence/me/skills/nothing-here', undefined, anyStudent(404)],
+  // ---- Phase 9: evidence administration ----
+  ['get', '/api/admin/evidence', undefined, adminOnly(200)],
+  ['get', `/api/admin/evidence/challenges/${NO_ID}/archive-impact`, undefined, adminOnly(404)],
+  ['post', '/api/admin/evidence/recalculate', { studentId: NO_ID }, adminOnly(404)],
+  // Candidate data also needs an ACTIVE organization (organizationMatrix tests).
+  ['get', '/api/candidates?skill=strings', undefined, employerOnly(403)],
+  ['get', `/api/candidates/${NO_ID}`, undefined, employerOnly(403)],
+  ['get', `/api/candidates/${NO_ID}/skills/strings`, undefined, employerOnly(403)],
   [
     'patch',
     '/api/students/me/visibility',

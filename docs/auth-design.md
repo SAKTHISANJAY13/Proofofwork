@@ -294,6 +294,10 @@ Covered in [deployment.md §6](deployment.md#6-data-retention-and-deletion):
 - Redis rate-limit counters are keyed by IP address, a keyed hash of an email, or a user or organization id, and expire with their window (at most 24 hours, the per-organization invitation limit)
 - logs and backups follow the retention policy
 
+Since Phase 9 the deletion steps also hard-delete `skillEvidence` and `evidenceStates` and remove the student from audit targets. Recalculation never creates a state, so nothing brings evidence back.
+
+Candidate data (`/api/candidates`) needs an `ACTIVE` organization and a student who is discoverable and active, checked on every request.
+
 ## 8. Authorization model
 
 **Layer 1: role (route level).**

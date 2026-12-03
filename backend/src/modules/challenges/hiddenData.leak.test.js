@@ -215,6 +215,8 @@ beforeAll(async () => {
     });
   }
 
+  ids.student = String((await User.findOne({ email: 'student@example.com' }).lean())._id);
+
   ids.submissions = {
     old: await submissionFor('live', 1),
     current: await submissionFor('live', 2),
@@ -355,10 +357,19 @@ function requestsFor(client, testId) {
       '/api/skills/categories',
       '/api/students/me/profile',
       '/api/students/me/skills',
+      '/api/admin/evidence',
+      '/api/evidence/me',
+      '/api/candidates?skill=strings',
+      '/api/candidates?skill=cpp&status=ASSESSED',
+      '/api/evidence/me/skills/strings',
+      '/api/evidence/me/skills/cpp?limit=50',
+      '/api/evidence/me/skills/dynamic-programming',
       '/api/organizations/me',
       '/api/public/profile',
       '/api/health',
     ].map(get),
+    get(`/api/candidates/${ids.student}`),
+    get(`/api/candidates/${ids.student}/skills/strings`),
   ];
 }
 
@@ -387,7 +398,11 @@ describe('hidden challenge data', () => {
         const text = `${res.text}${JSON.stringify(res.headers)}`;
         const where = `${name} ${res.req.method} ${res.req.path} → ${res.status}`;
         expect(res.status, where).toBeLessThan(500);
-        const own = name === 'student' && res.req.path.startsWith(SUBMISSIONS);
+        // Their own evidence names the challenges they submitted to, as submitted.
+        const own =
+          name === 'student' &&
+          (res.req.path.startsWith(SUBMISSIONS) ||
+            res.req.path.startsWith('/api/evidence/me/skills/'));
         const allowed = own ? PINNED : [];
         expect(
           found(text).filter((marker) => !allowed.includes(marker)),

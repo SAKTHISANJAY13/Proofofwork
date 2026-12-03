@@ -18,6 +18,7 @@ import {
   SUBMISSION_STATE,
   SUBMISSION_TIMING,
 } from '../constants/index.js';
+import { isFirstMarkRace, markEvidenceDue } from '../evidence/mark.js';
 import { Evaluation } from '../models/Evaluation.js';
 import { Submission } from '../models/Submission.js';
 
@@ -166,7 +167,8 @@ const NOT_HELD = new Error('The submission is not held with this lease');
  * in one transaction, only while `token` holds it. Either both happen or neither, so
  * a late, repeated or superseded worker changes nothing. A deleted submission leaves
  * no evaluation behind: account deletion writes the same document, so the two
- * conflict and one of them runs again.
+ * conflict and one of them runs again. The same transaction marks the student's
+ * evidence for recalculation.
  *
  * @param {string} submissionId
  * @param {object} options
@@ -176,7 +178,18 @@ const NOT_HELD = new Error('The submission is not held with this lease');
  * @param {Date} options.now
  * @returns {Promise<string | null>} the evaluation's id, or null if not held
  */
-export async function settleSubmission(submissionId, { token, evaluation, now }) {
+export async function settleSubmission(submissionId, options) {
+  try {
+    return await settleOnce(submissionId, options);
+  } catch (err) {
+    // The student's first mark was being made by another result at the same moment.
+    // It exists now, so running again updates it.
+    if (!isFirstMarkRace(err)) throw err;
+    return settleOnce(submissionId, options);
+  }
+}
+
+async function settleOnce(submissionId, { token, evaluation, now }) {
   const evaluationId = new mongoose.Types.ObjectId();
   const session = await mongoose.startSession();
   try {
@@ -214,6 +227,7 @@ export async function settleSubmission(submissionId, { token, evaluation, now })
         ],
         { session },
       );
+      await markEvidenceDue(held.studentId, { now, session });
     });
     return String(evaluationId);
   } catch (err) {

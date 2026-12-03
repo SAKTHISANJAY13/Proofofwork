@@ -14,7 +14,8 @@
     "./crypto": "./src/crypto/index.js",
     "./text": "./src/text/index.js",
     "./submissions": "./src/submissions/index.js",
-    "./validation": "./src/validation/index.js"
+    "./validation": "./src/validation/index.js",
+    "./evidence": "./src/evidence/index.js"
   },
   "scripts": {
     "test": "vitest run"

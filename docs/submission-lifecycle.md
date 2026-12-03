@@ -196,6 +196,6 @@ Source code that hasn't been submitted exists only in the browser tab's memory (
 
 Admin actions, audited. How they relate to the claim count, and which version a regrade judges against, are decided then. A regrade adds an evaluation; it changes none.
 
-### 9.2 Evidence (Phase 9)
+### 9.2 Evidence (implemented in Phase 9)
 
-After an evaluation is stored, `evidenceQueue` gets `recompute-student`; a sweep re-enqueues any that were lost. The recalculation is complete and guarded by a sequence number (evidence-rules §6). A scoped database user for the execution role comes with the production deployment.
+The settlement transaction also marks the student's evidence as due. The jobs worker recalculates it; there is no queue (evidence-rules §6). A submission without a stored evaluation contributes nothing, and a worker that lost its lease marks nothing.

@@ -46,6 +46,9 @@ const envSchema = z
     // jobs role: how often to recover submissions (expired leases, undelivered jobs)
     SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
 
+    // jobs role: how often to recalculate evidence that is due
+    EVIDENCE_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(2_000),
+
     // execution role: the sandbox VM (npm run sandbox:build prints both). Without
     // them nothing is evaluated.
     SANDBOX_DOCKER_SOCKET: optionalValue(

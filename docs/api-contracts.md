@@ -139,7 +139,7 @@ Errors use dotted paths, e.g. `details: [{ "path": "links.github", "message": "U
   "evidenceStatus": "CLAIMED", "claimedAt": "2026-11-27T10:00:00.000Z" }
 ```
 
-- A claim is **self-declared**. `evidenceStatus` is computed by the server and is always `CLAIMED` until the evidence engine (Phase 9). No request can set it.
+- A claim is **self-declared**. `evidenceStatus` is derived by the server from stored evidence (evidence-rules §4). No request can set it.
 - A skill that becomes inactive after being claimed stays listed with `active: false`. It can be removed but not claimed again.
 
 ## 5. Public profile — `/api/public` (implemented in Phase 4)
@@ -155,8 +155,8 @@ Errors use dotted paths, e.g. `details: [{ "path": "links.github", "message": "U
   "fullName": "Ada Lovelace", "headline": "…", "bio": "…", "location": "Chennai, India",
   "education": { "institution": "…", "degree": "…", "fieldOfStudy": "…", "graduationYear": 2027 },
   "links": { "github": "https://github.com/ada", "linkedin": null, "portfolio": null },
-  "claimedSkills": [ { "name": "C++", "category": "Languages", "evidenceStatus": "CLAIMED" } ],
-  "disclaimer": "Claimed skills are self-reported and have not been verified by ProofWork." } }
+  "claimedSkills": [ { "name": "C++", "category": "Languages", "evidenceStatus": "DEMONSTRATED" } ],
+  "disclaimer": "Claimed skills are self-reported. Other labels come from automatic grading of coding challenges that is not proctored: ProofWork does not verify who wrote the code." } }
 ```
 
 - **Exactly these fields.** Never: email, any id, visibility settings, timestamps, account status. `location` is present only when the student entered one. Retired skills the student claimed are included.
@@ -172,7 +172,7 @@ Errors use dotted paths, e.g. `details: [{ "path": "links.github", "message": "U
 - **Shared** as `<frontend>/p#<token>`. The fragment never reaches the web server; the page moves the token into memory, clears the address bar and sends the header.
 - **Logging:** the API logger redacts the `x-profile-token` header, and masks anything appended to the public route's URL. Proxies and log tools in front of the API must not record this header.
 
-Discoverability (S3) and the public link are **independent**: turning one off leaves the other as it was. Discoverability has no visible effect until employer search (Phase 11).
+Discoverability (S3) and the public link are **independent**: turning one off leaves the other as it was. Discoverability controls employer search (§10).
 
 ## 6. Skills — `/api/skills` (implemented in Phase 4)
 
@@ -283,12 +283,16 @@ Every route: role `STUDENT` (`403` otherwise); responses are `Cache-Control: no-
 - `cpuTimeMs` and `memoryKb` are the largest over **public** tests (`null` if none ran), and `runtimeError` (`{signal, exitCode}`) is given only when the first failure is public: a program chooses these, and on a hidden test they could carry its data out.
 - `compileOutput`: compiler messages about the submitted file, at most 16 KB.
 
-## 8. Evidence (student) — `/api/evidence/me`
+## 8. Evidence (student) — `/api/evidence/me` (implemented in Phase 9)
 
-| Method | Path | Auth | Response |
-|---|---|---|---|
-| GET | `/` | student | `[{skill, claimed, status, metrics, isStale, coverageCapped, lastAssessedAt}]`, grouped by status in the UI |
-| GET | `/skills/:skillId` | student | `{skill, status, claimed, rulesVersion, rule: {description, requirements:[{key, label, required, actual, met}]}, metrics, contributions: [{challenge, difficulty, attempts, passed, bestSubmissionId, bestVerdict, bestScore, firstPassedAt}], history: [{fromStatus, toStatus, trigger, at}], disclaimer}` |
+Role `STUDENT` (verified or not). Read only, `Cache-Control: no-store`, 120 requests a minute per user (allows if Redis is down). No parameter can set or filter a status.
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/` | `{rulesVersion, calculation: {pending, delayed, calculatedAt}, disclaimer, skills: [entry]}`: every skill that is claimed or has evidence |
+| GET | `/skills/:slug` | an entry plus `{calculation, disclaimer, contributions: [{challenge: {title, slug, open}, difficulty, versionNumber, passed, verdict, attempts, submissionId, submittedAt, completedAt, firstPassedAt}]}`, newest first; `?cursor`, `?limit` (≤ 50); `meta: {limit, nextCursor}`. `404` for a skill with neither claim nor evidence |
+
+**Entry:** `{skill, claimed, status, evidence: {assessed, passed, passedMediumOrHard, byDifficulty, lastAssessedAt, stale} | null, available, requirements: [{key: UNIQUE_PASSED|PASSED_MEDIUM_OR_HARD|AVAILABLE_CHALLENGES, required, actual, met}], rulesVersion}`. `requirements` is empty for claim-only skills.
 
 ## 9. Organizations (implemented in Phase 5)
 
@@ -336,43 +340,24 @@ The token travels only in the body, never in a path or query (P5-5). `TOKEN_INVA
 
 ## 10. Candidates (employer) — `/api/candidates`
 
-All endpoints require `employer+org`: role EMPLOYER, verified email, a membership, and organization status ACTIVE. Otherwise `403 ORG_NOT_ACTIVE`.
+All endpoints require `employer+org`: role EMPLOYER, verified email, a membership, and organization status ACTIVE (otherwise `403`). Read only, `no-store`, 120 requests a minute per user.
 
-### `GET /api/candidates`
+**Only students who are discoverable and active are returned, checked on every request.**
 
-| Param | Type | Meaning |
-|---|---|---|
-| `skills` | comma-separated skill IDs, ≤ 5 | each must meet `status` |
-| `status` | `ASSESSED \| PARTIALLY_DEMONSTRATED \| DEMONSTRATED` (default `DEMONSTRATED`) | minimum status for **every** listed skill |
-| `institution` | string ≤ 100 | normalized prefix match |
-| `degree` | string ≤ 100 | normalized prefix match |
-| `gradYearMin`, `gradYearMax` | int | |
-| `minUniquePassed` | int 0–100 | total unique challenges passed |
-| `passedDifficulty` | `MEDIUM \| HARD` | has ≥1 passed at this difficulty or harder |
-| `assessedWithinDays` | 30 \| 90 \| 180 \| 365 | recency |
-| `sort` | `demonstrated` (default) \| `recent` \| `uniquePassed` | |
-| `cursor`, `limit` | | |
+### Implemented in Phase 9
 
-The query is built as one `find` on `candidateSearchIndex`:
-- If `status=DEMONSTRATED`: `demonstratedSkillIds: {$all: skills}`.
-- Otherwise: an `$all` of `$elemMatch: {skillId, statusRank: {$gte: rank}}` for each skill.
-- Then the profile and recency filters, then keyset pagination on `(sortField, _id)`.
+| Method | Path | Input | Response |
+|---|---|---|---|
+| GET | `/` | `skill` (1–5 slugs, repeated), `status` (`ASSESSED`, `PARTIALLY_DEMONSTRATED`, default `DEMONSTRATED`: the minimum for **every** skill), `cursor`, `limit` (≤ 50) | `[{studentId, fullName, headline, institution, graduationYear, matchedSkills: [{name, slug, category, status, uniquePassed, lastAssessedAt}]}]`, most passes on the first skill first. `400` for no or an unknown skill |
+| GET | `/:studentId` | — | `{studentId, fullName, headline, bio, location, education, links, skills: [{name, slug, category, claimed, status, available, evidence: {assessed, passed, passedMediumOrHard, passedByDifficulty, lastAssessedAt, stale} \| null}], disclaimer}` |
+| GET | `/:studentId/skills/:slug` | `cursor`, `limit` | `{studentId, fullName, skill, challenges: [{title, difficulty, versionNumber, passedAt}]}`: **passed** challenges only |
 
-Response item:
-```json
-{ "studentId": "…", "fullName": "…", "headline": "…", "institution": "…", "graduationYear": 2027,
-  "matchedSkills": [{ "skillId": "…", "name": "DSA", "status": "DEMONSTRATED", "uniquePassed": 7, "lastAssessedAt": "…" }],
-  "totals": { "demonstratedCount": 3, "uniquePassed": 11, "passedByDifficulty": { "EASY": 5, "MEDIUM": 5, "HARD": 1 } },
-  "lastAssessedAt": "…", "saved": true }
-```
+- Never: email, submission or evaluation ids, source code, verdicts, attempts, scores, or which challenges weren't passed (A6, P2, P4).
+- `404 NOT_FOUND` "This candidate is not available." is identical for hidden, suspended, unknown and non-student ids.
 
-### Other candidate endpoints
+### Planned (Phases 11–12)
 
-| Method | Path | Response |
-|---|---|---|
-| GET | `/:studentId` | `{profile (no email; location only if the student provided it), education, links, claimedSkills, evidence: [{skill, status, metrics, isStale}], challengeSummary: {attempted, passed, byDifficulty}, disclaimer, saved, noteCount}`. `404` if not discoverable (live check) |
-| GET | `/:studentId/skills/:skillId` | Like the student evidence detail, but `contributions` show `{challenge title, difficulty, passed, attempts, bestScore, firstPassedAt}`. **No submission IDs, no source code, no list of failed submissions** (P2, P4) |
-| GET | `/compare?ids=a,b,c,d` | 2–4 IDs (D3); `{candidates:[…summary], skillMatrix: {skillIds:[…], rows: [{studentId, cells: [{status, uniquePassed}]}]}}`. Non-discoverable IDs are reported as `unavailable` (no profile data returned) |
+Filters (`institution`, `degree`, graduation year, minimum passes, difficulty, recency), sort options, `saved` and note counts, and `GET /compare?ids=` (2–4, D3).
 
 ## 11. Shortlist & notes — `/api/organizations/:orgId/...`
 
@@ -450,7 +435,15 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 | explanation / changeNote | ≤ 2,000 (public tests only) / ≤ 500 characters |
 | per version | ≤ 50 tests, ≤ 10 public, ≤ 20 MB of input, no two with the same input |
 
-### 12.3 Other admin endpoints (planned)
+### 12.3 Evidence — `/api/admin/evidence` (implemented in Phase 9)
+
+| # | Method & path | Input | Success |
+|---|---|---|---|
+| EV1 | `GET /` | — | `{rulesVersion, students: {total, pending, failing, outdatedRules}, oldestPendingAt, requiredAvailable, availability: [{name, slug, available}]}`; no student is named |
+| EV2 | `GET /challenges/:id/archive-impact` | — | `{requiredAvailable, skills: [name]}`: skills archiving would take below the requirement · `404` |
+| EV3 | `POST /recalculate` | `{studentId?}`; nothing else | `202 {marked}`. Only marks students as due; audited; safe to repeat · `404` a student with no results |
+
+### 12.4 Other admin endpoints (planned)
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -463,7 +456,6 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 | GET | `/evaluations` | `state, verdict, challengeId, since, cursor`: monitor |
 | GET | `/submissions/:id` | full detail including source code and infrastructure diagnostics (**audited**) |
 | POST | `/submissions/:id/requeue` | new attempt; for INTERNAL_ERROR or stuck submissions |
-| POST | `/evidence/backfill` | `{rulesVersion}` or `{skillId}` or `{challengeId}` |
 
 ## 13. System
 

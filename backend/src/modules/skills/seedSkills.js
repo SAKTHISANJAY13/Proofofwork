@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { Skill } from '@proofwork/shared/models';
 import { SKILL_CATEGORIES, SKILL_KIND, SKILL_STATUS } from '@proofwork/shared/constants';
+import { markAllEvidenceDue } from '@proofwork/shared/evidence';
 import { normalizeKey } from '@proofwork/shared/text';
+import { loadAvailability } from '../challenges/evidenceAccess.js';
 
 const entrySchema = z
   .object({
@@ -48,15 +50,30 @@ export function validateTaxonomy(entries) {
 const FIELDS = ['name', 'kind', 'category', 'description', 'aliases', 'languageKey', 'status'];
 
 /**
+ * Retiring a skill freezes what evidence needs to know about it: when, and how many
+ * challenges counted just before. Bringing it back clears both.
+ */
+async function recordRetirement(skill, now) {
+  if (skill.status === SKILL_STATUS.INACTIVE) {
+    skill.retiredAt = now;
+    skill.availabilityAtRetirement = (await loadAvailability()).get(String(skill._id)) ?? 0;
+  } else {
+    skill.retiredAt = null;
+    skill.availabilityAtRetirement = null;
+  }
+}
+
+/**
  * Upsert the taxonomy by slug. Idempotent; NEVER deletes (claims and evidence keep
  * pointing at skills). Skills in the database but missing from the file are reported,
  * not removed.
  * @returns {{ created: string[], updated: string[], unchanged: string[], notInFile: string[] }}
  */
-export async function seedSkills(entries) {
+export async function seedSkills(entries, { now = new Date() } = {}) {
   const skills = validateTaxonomy(entries);
   const result = { created: [], updated: [], unchanged: [], notInFile: [] };
 
+  let statusChanged = false;
   for (const entry of skills) {
     const existing = await Skill.findOne({ slug: entry.slug });
     if (!existing) {
@@ -65,6 +82,10 @@ export async function seedSkills(entries) {
       continue;
     }
     for (const field of FIELDS) existing.set(field, entry[field]);
+    if (existing.isModified('status')) {
+      await recordRetirement(existing, now);
+      statusChanged = true;
+    }
     if (existing.isModified()) {
       await existing.save();
       result.updated.push(entry.slug);
@@ -72,6 +93,9 @@ export async function seedSkills(entries) {
       result.unchanged.push(entry.slug);
     }
   }
+
+  // After the writes: what may be counted for a retired or revived skill has changed.
+  if (statusChanged) await markAllEvidenceDue({ now });
 
   const inFile = new Set(skills.map((s) => s.slug));
   result.notInFile = (await Skill.find({}, { slug: 1 }).lean())

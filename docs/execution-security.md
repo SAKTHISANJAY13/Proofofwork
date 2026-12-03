@@ -38,6 +38,7 @@ Only `worker/src/sandbox/` talks to Docker. `noExecution.test.js` checks that no
 | Image | Debian 13 cloud image `20261103-2651`, pinned by sha512 |
 | Packages | Debian snapshot `20261123T000000Z` only: Docker 26.1.5, containerd 1.7.24, nftables, and `rsync` `3.5.0+ds1-0+deb13u2` (which Lima needs) |
 | gVisor | `runsc` release `20261123.2`, pinned by sha256, `--network=none` |
+| Automatic updates | none: `apt-daily.timer`, `apt-daily-upgrade.timer` and `unattended-upgrades.service` are masked at first boot. Patching means moving the snapshot date and recreating the VM |
 | Host access | `mounts: []`: no folder of the Mac is shared, and the VM has no folder-sharing device. It has its own virtual disk and a read-only disk Lima generates for each VM (boot scripts, settings, Lima’s guest agent, one SSH public key; no private key and no host path in the settings). `networkOpts.hostLoopback: false`; no SSH agent, and none of your own SSH keys |
 | Network | after set-up, nftables drops everything the VM starts (loopback, replies and DHCP excepted) |
 | Forwarding | only the Docker socket to the host; every guest port is ignored |
@@ -150,6 +151,7 @@ Real tests run against the VM: `npm run sandbox:verify` (`worker/test/exec/`, pr
 | Control | Evidence |
 |---|---|
 | No host folder in the VM; no swap; no volumes | real test |
+| No automatic APT job is enabled | real test |
 | VM can't reach the host, the internet or DNS | real test (both layers together). `hostLoopback` alone was checked once by hand with the firewall removed |
 | Container sees only loopback; nothing connects | real test |
 | gVisor runtime, user, empty capabilities, no-new-privileges, seccomp active, empty environment, only fds 0–2 | real test |

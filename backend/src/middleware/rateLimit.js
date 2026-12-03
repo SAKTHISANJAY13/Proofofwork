@@ -143,6 +143,21 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       key: (req) => req.user.id,
       failClosed: false,
     }),
+    // Phase 9: reading evidence. Read-only, so it fails OPEN if Redis is down.
+    evidenceReadUser: limiter({
+      name: 'evidence-read-user',
+      windowMs: MINUTE,
+      limit: 120,
+      key: (req) => req.user.id,
+      failClosed: false,
+    }),
+    candidateReadUser: limiter({
+      name: 'candidate-read-user',
+      windowMs: MINUTE,
+      limit: 120,
+      key: (req) => req.user.id,
+      failClosed: false,
+    }),
     sensitiveUser: limiter({
       name: 'sensitive-user',
       windowMs: 15 * MINUTE,

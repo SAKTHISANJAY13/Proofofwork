@@ -211,9 +211,11 @@ describe('organization status on the overview', () => {
     expect(screen.getByText(/can still remove members/)).toBeInTheDocument();
   });
 
-  it('approved: does not promise features that don’t exist', async () => {
+  it('approved: offers candidate discovery', async () => {
     await open('/employer');
-    expect(await screen.findByText(/Candidate discovery isn't available yet/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: 'Find candidates by their evidence' }),
+    ).toHaveAttribute('href', '/employer/candidates');
   });
 
   it('re-reads the status when moving between pages', async () => {

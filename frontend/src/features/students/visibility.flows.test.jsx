@@ -23,7 +23,9 @@ describe('discoverability', () => {
   it('turns on and off, and says what it does', async () => {
     const { fake } = await open();
     expect(toggle()).toHaveAttribute('aria-checked', 'false');
-    expect(visibility()).toHaveTextContent("Employer search isn't available yet");
+    expect(visibility()).toHaveTextContent(
+      'Never your email, code, submissions, or which challenges',
+    );
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle()).toHaveAttribute('aria-checked', 'true'));
     expect(screen.getByText('Discoverable by employers: on')).toBeInTheDocument();

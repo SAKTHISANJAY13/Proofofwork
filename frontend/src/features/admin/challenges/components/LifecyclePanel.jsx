@@ -6,9 +6,23 @@ import Section from '../../../../components/Section.jsx';
 import TextArea from '../../../../components/TextArea.jsx';
 import { useUnsavedChanges } from '../../../../hooks/useUnsavedChanges.js';
 import { formatDate } from '../../../../utils/formatDate.js';
+import { evidenceAdminApi } from '../../evidenceApi.js';
 import { adminChallengesApi as api } from '../api.js';
 import { LIMITS } from '../rules.js';
 import { linkButton, refusalNotice } from './shared.js';
+
+/** The archive confirmation, with a warning if evidence would be affected. */
+async function archiveQuestion(id, title) {
+  const question = `Archive ${title}? Students can no longer open it. This can't be undone.`;
+  try {
+    const { skills, requiredAvailable } = await evidenceAdminApi.archiveImpact(id);
+    return skills.length
+      ? `${question}\n\nWarning: ${skills.join(', ')} would have fewer than ${requiredAvailable} available challenges, so no student could show Demonstrated for ${skills.length === 1 ? 'it' : 'them'}.`
+      : question;
+  } catch {
+    return `${question}\n\nCouldn't check whether any skill would be left with too few challenges.`;
+  }
+}
 
 /**
  * What can happen to the challenge now: publish, new version, discard, archive,
@@ -32,10 +46,12 @@ export default function LifecyclePanel({ challenge, onChanged, onOutOfDate, onDe
 
   /** Confirm, run, and show the outcome. */
   async function act(key, question, action, done) {
-    if (question && !window.confirm(question)) return;
     setBusy(key);
     setNotice(null);
     try {
+      // A question that has to be looked up arrives as a function.
+      const asked = typeof question === 'function' ? await question() : question;
+      if (asked && !window.confirm(asked)) return;
       done(await action());
     } catch (error) {
       setNotice(refusalNotice(error));
@@ -166,7 +182,7 @@ export default function LifecyclePanel({ challenge, onChanged, onOutOfDate, onDe
                 () =>
                   act(
                     'archive',
-                    `Archive ${title}? Students can no longer open it. This can't be undone.`,
+                    () => archiveQuestion(id, title),
                     () => api.archive(id, revision),
                     changed('The challenge is archived.'),
                   ),

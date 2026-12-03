@@ -85,7 +85,9 @@ export default function OrganizationOverviewPage() {
             {membership.role === 'OWNER'
               ? 'Invite your team from the Members page.'
               : 'An owner manages the members and details.'}{' '}
-            Candidate discovery isn't available yet.
+            <Link to="/employer/candidates" className="text-accent hover:underline">
+              Find candidates by their evidence
+            </Link>
           </p>
         </Section>
       )}

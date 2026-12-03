@@ -88,7 +88,7 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
   - End-to-end challenge journeys; challenge pages downloaded on demand.
 - **Changed from the original outline:** versions replace the test-set counter (P6-5); publishing doesn't require a validated reference solution yet (P6-1); the challenge admin pages were pulled forward from Phase 13 (P6-10); 3 sample challenges instead of 20 (P6-2).
 - **Left for later:**
-  - **Content:** the other 17 challenges of the coverage plan (evidence-rules §9), before Phase 9.
+  - **Content:** the other 17 challenges of the coverage plan (evidence-rules §9), still to be written.
   - **Phase 7:** submissions pin a version; solved/attempted filter, attempts and reading rules for archived challenges.
   - **Phase 8:** validate every published version with GNU `g++` and calibrate limits (execution-security §3).
   - **Phase 13:** retroactive re-tag and regrade; a coverage warning when evidence exists.
@@ -111,19 +111,18 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
   - **Phase 9:** the evidence trigger after an evaluation.
   - **Phase 13:** regrade, requeue, queue and evaluation monitor.
 
-### Phase 9 — Skill evidence engine
-- `shared/evidence` pure engine + rules v1; recompute processor with the seq guard + transaction; events; candidateSearchIndex rebuild; triggers from evaluation, claims, retag and coverage; backfill job.
-- Adds `evidenceSeq` / `evidenceAppliedSeq` to `studentProfiles` and the recalculation hooks to claim and removal.
-- **Exit:** every worked example in evidence-rules §7 as a unit test; concurrency/idempotency tests; 100 % branch coverage on the engine.
+### Phase 9 — Skill evidence, verification and evidence-based profiles ✅
+- **Delivered:** `shared/evidence` (pure engine, rules v1); the mark inside settlement and the worker's recalculation loop; `skillEvidence` and `evidenceStates`; rebuild command and admin status page; real statuses on the profile, a per-skill evidence page and the public link; minimal employer discovery and candidate evidence; account deletion extended.
+- **Changed from the earlier plan:** no queue or sequence fields on `studentProfiles`; statuses derived at read time; no events or search index (P9, A1–A3); discovery and the evidence pages pulled forward from Phases 10–11 (P9-2).
+- **Left for later:** the remaining challenge content (evidence-rules §9); status history and a dashboard (Phase 10); filters, sorting and a search index if needed (Phase 11); regrade and retroactive re-tag (Phase 13); a solved/attempted filter on challenges.
 
 ### Phase 10 — Student dashboard & evidence UI
-- Dashboard, evidence dashboard grouped by status, skill evidence detail (rule progress, contributions, history, disclaimer, stale label).
+- Dashboard grouped by status and status history. (The skill evidence page was built in Phase 9.)
 - **Exit:** E2E journeys 1–3.
 
 ### Phase 11 — Employer discovery
-- `/candidates` search (filters, sort, signed cursor), candidate profile, candidate skill evidence (employer serializer).
-- Removes a student's search-index entry in the same request that turns discoverability off; filters use `studentProfiles.educationKeys`.
-- Frontend: discovery with filters in the URL, results table, candidate pages.
+- Add to the Phase 9 search: profile filters (`studentProfiles.educationKeys`), recency, sort options, and a search index only if measurements call for one.
+- Anything cached for search must be removed in the request that turns discoverability off.
 - **Exit:** `explain()` confirms index use; privacy tests (no email or source code; hiding takes effect immediately).
 
 ### Phase 12 — Compare, shortlist, notes

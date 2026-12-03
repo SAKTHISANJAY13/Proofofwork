@@ -27,6 +27,10 @@ const skillSchema = new mongoose.Schema(
     // retirement (a write to this same document). Not a usage statistic (removals
     // don't lower it) and never returned by the API.
     claimVersion: { type: Number, default: 0 },
+    // Set by whatever retires the skill. Evidence counts only work submitted before
+    // `retiredAt`, against the availability the skill had then (Phase 9).
+    retiredAt: { type: Date, default: null },
+    availabilityAtRetirement: { type: Number, default: null, min: 0 },
   },
   { timestamps: true },
 );

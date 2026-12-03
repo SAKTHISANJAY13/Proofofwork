@@ -53,8 +53,8 @@
 - npm workspaces with `packages/shared` (models + evidence engine) — ADR-3.
 - Worker split into `execution` and `jobs` roles; one process in dev — ADR-2.
 - No bind mounts in the sandbox; source and inputs are streamed through the container's stdin (first planned as `docker exec`; one container per step since P8-3); public tests always run before hidden tests.
-- Evidence writes protected by a per-student seq + transaction (evidence-rules §6).
-- `candidateSearchIndex` read model for discovery — ADR-6.
+- Evidence writes protected by a per-student seq + transaction (evidence-rules §6). (Built in Phase 9 as a durable mark and one transaction per student: A1.)
+- `candidateSearchIndex` read model for discovery — ADR-6. (Deferred in Phase 9: A3.)
 - Vitest across all workspaces; Playwright for E2E; mongodb-memory-server replica set.
 - Node 26 LTS; JavaScript + zod + JSDoc. React 19, React Router 7, Tailwind CSS v4 (tokens in CSS), Express 5, Mongoose 9 (setup references updated 2026-11-27).
 
@@ -268,11 +268,26 @@ Local development only. Nothing here approves public code execution.
 | A stopping worker waits up to 5 s for its container to be removed | A process exit could otherwise leave it until the next sweep |
 | The grading browser tests are a separate command (`test:e2e:exec`) | The ordinary E2E run needs no sandbox VM |
 
+## Approved for Phase 9 (evidence), 2026-12-01, implemented
+
+| ID | Decision |
+|---|---|
+| P9-1 | A challenge is available for a skill when it is `PUBLISHED` and its current version is validated and tagged. Archived ones don't count; their passes stay. Replaces the earlier coverage definition |
+| R2 | **No breadth rule** for UMBRELLA/LANGUAGE skills |
+| P9-2 | Minimal employer discovery now (search by skill and status, candidate evidence). Filters, sort options, compare, shortlist and notes stay in Phases 11–12 |
+| P9-3 | The public link shows the real status of claimed skills and nothing new |
+| A1 | A durable mark in MongoDB processed by the jobs worker; no BullMQ queue |
+| A2 | Store facts only; derive status at read time |
+| A3 | No status history and no `candidateSearchIndex` yet |
+| A4 | The rules version is sticky per student; only an audited recalculation changes it |
+| A5 | A retired skill counts only earlier submissions; its availability is frozen at retirement |
+| A6 | Employers see profile fields, claimed and evidenced skills, counts and difficulty mix, and passed challenges (title, difficulty, version, date). No submission ids, attempts, scores, failed challenges, email or code |
+| A7 | Discovery requires 1–5 skills |
+| A8 | The archive dialog warns when a skill would drop below 4 |
+
 ## Open — need your approval before the relevant phase
 
-| ID | Decision | Proposal | Needed by |
-|---|---|---|---|
-| **R2** | Breadth rule for UMBRELLA/LANGUAGE skills | DSA and C++ reach DEMONSTRATED only if the passes cover **≥ 3 distinct topics** | Phase 9 |
+None.
 
 ## Deferred (decided at Phase 14, no action now)
 - D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.

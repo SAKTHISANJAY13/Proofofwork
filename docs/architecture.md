@@ -22,7 +22,7 @@ flowchart LR
 | Frontend | UI, routing, forms, API calls, polling | Nothing; all authorization is on the server |
 | API | Auth, authorization, business logic, validation, enqueueing jobs, discovery queries | JWT secret, DB credentials, Redis credentials |
 | Execution worker | Claim evaluation jobs, run them in the sandbox, judge, persist evaluations; validate published versions | The sandbox VM’s Docker socket, DB, Redis (a scoped DB user in production) |
-| Jobs worker | Evidence recalculation, candidate search-index rebuild, email delivery, recovery sweeps | DB, Redis, email API key |
+| Jobs worker | Evidence recalculation, email delivery, recovery sweeps | DB, Redis, email API key |
 | Sandbox | One compile, or one run on one input | **Nothing**: no network, no secrets, no mounts |
 | MongoDB | All persistent records | — |
 | Redis | BullMQ queues, rate-limit counters | Temporary state only; losing it loses no records |
@@ -53,7 +53,7 @@ proofwork/
 │           ├── submissions/     # processing transitions, settling, source rules
 │           ├── validation/      # recording a version check
 │           ├── crypto/          # random tokens, hashing, HMAC, AES-GCM
-│           └── evidence/        # Phase 9: pure rules engine (rules/v1.js, compute.js)
+│           └── evidence/        # rules (rules/v1.js), pure engine, recalculation
 ├── backend/                     # own package.json + .env.example (C1: one env template per app)
 │   └── src/
 │       ├── config/              # env validation (zod), db, redis, logger
@@ -67,8 +67,8 @@ proofwork/
 │       │   ├── organizations/   # ✅ organizations, review (/api/admin/organizations), members, invites
 │       │   ├── challenges/      # ✅ explorer, authoring, versions, content loader
 │       │   ├── submissions/     # ✅ submit, history, detail, pinned version, retry
-│       │   ├── evidence/        # Phase 9
-│       │   ├── candidates/      # Phase 11
+│       │   ├── evidence/        # ✅ own evidence, admin status, recalculation requests
+│       │   ├── candidates/      # ✅ minimal discovery; filters and sorting in Phase 11
 │       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
 │       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
 │       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, seedChallenges, reconcileClaimCounts, seed/
@@ -81,9 +81,9 @@ proofwork/
 │       ├── config/
 │       ├── processors/
 │       │   ├── evaluation.js    # ✅ execution role: admission, claims, leases, faults
-│       │   ├── evidence.js      # jobs role (Phase 9)
 │       │   └── email.js         # ✅ jobs role
 │       ├── submissions/         # ✅ jobs role: the recovery sweep and its timer
+│       ├── evidence/            # ✅ jobs role: recalculates students marked as due
 │       ├── sandbox/             # ✅ the only code that talks to Docker
 │       ├── execution/           # ✅ compile and run, classification, compiler messages
 │       ├── evaluation/          # ✅ judging, comparison, health gate, wiring
@@ -99,7 +99,7 @@ proofwork/
 
 **Node.js 26 LTS** across all apps (`.nvmrc`, `engines` in every `package.json`).
 
-`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./text`, `./queues` (queue names, job schemas and delivery), `./submissions` (state transitions and source rules), `./validation` (recording a version check) and `./crypto` (token, HMAC and AES-GCM helpers). The entries above marked for later phases (evidence) don't exist yet.
+`packages/shared` was created in Phase 3, when the first models needed sharing. It currently exports `./models`, `./constants`, `./text`, `./queues` (queue names, job schemas and delivery), `./submissions` (state transitions and source rules), `./validation` (recording a version check) and `./crypto` (token, HMAC and AES-GCM helpers). It also exports `./evidence`.
 
 `e2e/` (root) holds the Playwright end-to-end suite. It runs the whole stack on separate ports, a separate database (`proofwork_e2e`) and Redis database 1 (testing-strategy §5).
 
@@ -147,7 +147,7 @@ frontend/src/
 │   ├── admin/         # admin home, organization review, challenges/ (authoring)
 │   ├── system/        # not-found and error pages
 │   ├── submissions/   # submit panel and code editor, history, detail, pinned version
-│   └── …              # later: evidence, candidates
+│   └── …              # evidence, candidates
 ├── services/       # http.js (the one axios client), sessionRefresh.js, errors.js
 ├── hooks/          # useSubmit, useResource, useDebouncedValue, useUnsavedChanges
 ├── utils/          # formatDate
@@ -244,7 +244,7 @@ worker/src/index.js
   reads WORKER_ROLES ("execution", "jobs", or both)
   jobs      → Worker('email', emailProcessor, {concurrency: 2})                 ✅
               recovery sweep on a timer (SWEEP_INTERVAL_MS)                     ✅
-              later: Worker('evidence') (Phase 9)
+              evidence loop (a timer over MongoDB; no queue)
   execution → only with a sandbox configured:
               Worker('evaluation') and Worker('validation'), paused while the sandbox
               can't be used; validation sweep and container cleanup on timers      ✅
@@ -254,9 +254,6 @@ worker/src/index.js
 |---|---|---|---|---|
 | `evaluation` | `evaluate` | API (submit, retry), recovery sweep | `{submissionId}` | `submission-<submissionId>`; `attempts: 1`, finished jobs removed |
 | `validation` | `validate` | API (admin request), the worker's validation sweep | `{challengeVersionId}` | `version-<id>`; `attempts: 1`, finished jobs removed |
-| `evidence` (Phase 9) | `recompute-student` | execution worker, API (claims, retag), sweeps | `{studentId, trigger}` | none (safe to repeat; see evidence-rules §6) |
-| `evidence` (later) | `rebuild-candidate` | API (profile change) | `{studentId}` | none |
-| `evidence` (later) | `backfill` | admin | `{rulesVersion \| skillId \| challengeId}` | decided then (no `:` in custom ids) |
 | `email` | `send` | API | `{template, userId, sealedToken?, orgId?}` or `{template: ORG_INVITE, inviteId, sealedToken}` (auth-design §6.2): no address, token AES-GCM encrypted | BullMQ id; `removeOnComplete`/`removeOnFail` |
 
 **Job payloads carry only IDs.** The worker re-reads everything from MongoDB, so Redis never holds source code, test data or personal information.
@@ -278,12 +275,11 @@ Validate: Exec worker compiles a published version's reference solution → runs
 Execute:  Exec worker: sandbox ready and version validated → claims (QUEUED→PROCESSING,
           lease) → pinned version, tests, source → sandbox → compare → one transaction:
           insert Evaluation, settle the submission COMPLETED
-          (Phase 9 adds: enqueue evidence)
-Evidence: (Phase 9) Jobs worker → bump student.evidenceSeq → recalculate all affected skills from DB →
-          conditional upsert SkillEvidence (seq guard) → append status-change events →
-          rebuild CandidateSearchIndex entry (if discoverable)
+          (the same transaction marks the student's evidence as due)
+Evidence: Jobs worker loop → one transaction per due student → recalculate every skill from stored results →
+          replace that student's skillEvidence rows. The API derives statuses when reading
 Read:     Browser polls /api/submissions/:id/status while the state can change
-Discover: Employer → API → single indexed query on candidateSearchIndex → serializer → page
+Discover: Employer → API → indexed query on skillEvidence + live visibility check → serializer → page
 Profile:  Browser → API (session, role STUDENT, validate) → transaction (user guard) → MongoDB
 Claim:    … → transaction: guard → profile → counter < 30 → insert claim
 Share:    /p#token → browser keeps token in memory → GET /api/public/profile (X-Profile-Token)
@@ -302,7 +298,7 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-3 | npm workspaces with `packages/shared` | Duplicate models; publish a package | One schema definition, no publishing | Workspace setup |
 | ADR-4 | Evidence = full recalculation per student from the source data | Incrementing counters | Idempotent; handles regrades, retags, rule changes and duplicate jobs naturally | Recalculation reads all of a student's evaluations (small: bounded by number of challenges × attempts) |
 | ADR-5 | Each submission pins a challenge version and snapshots its tags and difficulty | Always use current content | Evidence doesn't silently change when content is edited (E6), and a submission is judged against what it was sent for; retroactive re-tag is an explicit admin action | Slightly more logic in effective-skill resolution |
-| ADR-6 | `candidateSearchIndex` read model | Joining collections at query time; `$lookup` | Multi-skill + profile filters in one indexed query with real pagination | An extra rebuild path; eventual consistency of a few seconds (hiding a profile is immediate) |
+| ADR-6 | Discovery queries `skillEvidence` and checks visibility live (replaces the planned `candidateSearchIndex`) | A copied search read model | Nothing to keep in step; hiding takes effect at once; indexed and fast at current sizes | Profile filters in Phase 11 may need an index or a read model |
 | ADR-7 | Expected outputs never enter the sandbox | Compare inside the container | Program can't read answers | Output streamed back to worker (capped) |
 | ADR-8 | Evidence rules in code, versioned | Admin-editable thresholds in the database | Reviewable, testable, reproducible (E10) | Threshold change requires a deploy + backfill |
 | ADR-9 | Short JWT access token + rotating opaque refresh token | Long-lived JWT; server sessions only | Revocable sessions, theft detection, cheap request authentication | Refresh complexity on the client |
@@ -329,3 +325,4 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-30 | A fresh container for the compile and for each test (P8-3) | One container per submission | Nothing carries over between tests; a memory kill belongs to one step | About 60–100 ms per test of container overhead |
 | ADR-31 | Claims and faults counted separately; an unusable sandbox pauses the consumer (P8-5) | One claim limit | Outages never fail a student's submission | Two counters, and a health check |
 | ADR-32 | Grading waits for validation; publishing doesn't require it (P8-6) | Require validation to publish | Authoring and the content loader are unchanged | A broken version leaves submissions queued until a new one is published |
+| ADR-33 | A durable mark in MongoDB drives recalculation | A BullMQ queue; calculating inside grading | The mark commits with the result; evidence bugs can't block grading; Redis outages don't matter | Evidence appears a few seconds after the verdict |

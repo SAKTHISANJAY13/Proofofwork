@@ -30,6 +30,26 @@ export const claimOf = (s) => ({
   claimedAt: '2026-11-27T10:00:00Z',
 });
 
+/** The server's evidence entry for one skill; by default a claim with nothing assessed. */
+export const evidenceEntry = (s, over = {}) => ({
+  skill: s,
+  claimed: true,
+  status: 'CLAIMED',
+  evidence: null,
+  available: 0,
+  requirements: s.assessable
+    ? [
+        { key: 'UNIQUE_PASSED', required: 3, actual: 0, met: false },
+        { key: 'PASSED_MEDIUM_OR_HARD', required: 1, actual: 0, met: false },
+        { key: 'AVAILABLE_CHALLENGES', required: 4, actual: 0, met: false },
+      ]
+    : [],
+  rulesVersion: 'v1',
+  ...over,
+});
+
+export const NOT_PENDING = { pending: false, delayed: false, calculatedAt: null };
+
 export function makeProfile(over = {}) {
   return {
     fullName: 'Ada Lovelace',
@@ -107,6 +127,13 @@ export function installStudentBackend({
         return noContent();
       },
       'GET /students/me/skills': () => ok(state.claims),
+      'GET /evidence/me': () =>
+        ok({
+          rulesVersion: 'v1',
+          calculation: NOT_PENDING,
+          disclaimer: 'Not proctored.',
+          skills: state.claims.map((c) => evidenceEntry(c.skill)),
+        }),
       'POST /students/me/skills': (call) => {
         const found = state.skills.find((s) => s.id === call.body.skillId);
         if (!found) return fail(404, 'NOT_FOUND', 'Skill not found.');

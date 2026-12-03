@@ -15,3 +15,5 @@ export { ChallengeTestCase } from './ChallengeTestCase.js';
 export { Submission } from './Submission.js';
 export { Evaluation } from './Evaluation.js';
 export { ChallengeValidation } from './ChallengeValidation.js';
+export { SkillEvidence } from './SkillEvidence.js';
+export { EvidenceState } from './EvidenceState.js';

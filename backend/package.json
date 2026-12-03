@@ -16,7 +16,8 @@
     "admin:create": "node src/scripts/createAdmin.js",
     "seed:skills": "node src/scripts/seedSkills.js",
     "seed:challenges": "node src/scripts/seedChallenges.js",
-    "db:reconcile-claims": "node src/scripts/reconcileClaimCounts.js"
+    "db:reconcile-claims": "node src/scripts/reconcileClaimCounts.js",
+    "evidence:rebuild": "node src/scripts/rebuildEvidence.js"
   },
   "dependencies": {
     "@proofwork/shared": "^0.1.0",

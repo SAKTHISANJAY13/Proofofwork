@@ -17,7 +17,7 @@ export function requireOrgMember(...roles) {
 }
 
 /**
- * The gate for candidate data (used from Phase 11): the caller belongs to an
+ * The gate for candidate data (modules/candidates): the caller belongs to an
  * organization that is ACTIVE right now. The organization comes from the caller's
  * own membership, never from the request. Sets req.membership.
  * Chain: authenticate → requireRole('EMPLOYER') → requireVerified → requireActiveOrg.

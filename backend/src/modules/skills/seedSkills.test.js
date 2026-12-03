@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
-import { Skill, StudentSkill } from '@proofwork/shared/models';
+import { Challenge, EvidenceState, Skill, StudentSkill } from '@proofwork/shared/models';
 import { clearDb, connectTestDb, disconnectTestDb } from '../../test/helpers.js';
+import { newId, storedVersion } from '../../test/evidence.js';
 import { SKILLS } from '../../scripts/seed/skills.data.js';
 import { seedSkills, validateTaxonomy } from './seedSkills.js';
 
@@ -92,5 +93,37 @@ describe('seedSkills', () => {
       seedSkills([...SKILLS, { slug: 'bad', name: 'C++', kind: 'TOPIC', category: 'Tools' }]),
     ).rejects.toThrow(/Duplicate/);
     expect(await Skill.countDocuments()).toBe(0);
+  });
+});
+
+describe('retiring and bringing back a skill, for evidence', () => {
+  const withStatus = (status) => SKILLS.map((s) => (s.slug === 'strings' ? { ...s, status } : s));
+  const strings = () => Skill.findOne({ slug: 'strings' }).lean();
+
+  it('records when, and how many challenges counted just before', async () => {
+    await seedSkills(SKILLS);
+    const topic = await strings();
+    for (let i = 0; i < 3; i += 1) {
+      const version = await storedVersion({ skillIds: [topic._id], validated: i < 2 });
+      await Challenge.collection.insertOne({
+        _id: version.challengeId,
+        slug: `c-${i}`,
+        status: 'PUBLISHED',
+        currentVersionId: version._id,
+      });
+    }
+    await EvidenceState.create({ studentId: newId(), rulesVersion: 'v1', revision: 1 });
+
+    const now = new Date('2026-06-01T00:00:00Z');
+    await seedSkills(withStatus('INACTIVE'), { now });
+    expect(await strings()).toMatchObject({ retiredAt: now, availabilityAtRetirement: 2 });
+    expect((await EvidenceState.findOne().lean()).dueAt).toEqual(now);
+
+    // Running it again keeps the first retirement.
+    await seedSkills(withStatus('INACTIVE'), { now: new Date('2027-01-01T00:00:00Z') });
+    expect((await strings()).retiredAt).toEqual(now);
+
+    await seedSkills(SKILLS);
+    expect(await strings()).toMatchObject({ retiredAt: null, availabilityAtRetirement: null });
   });
 });

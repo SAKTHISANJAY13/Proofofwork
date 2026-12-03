@@ -1,6 +1,5 @@
 import { Skill, StudentProfile, StudentSkill, User } from '@proofwork/shared/models';
 import {
-  EVIDENCE_STATUS,
   PROFILE_LIMITS,
   ROLES,
   SKILL_CATEGORIES,
@@ -8,6 +7,7 @@ import {
   USER_STATUS,
 } from '@proofwork/shared/constants';
 import { toSkillView } from '../skills/skills.serializers.js';
+import { claimedStatuses } from '../evidence/statuses.js';
 import { AppError } from '../../lib/AppError.js';
 import { lockActiveSkill } from '../../lib/skillGuard.js';
 import { withTransaction } from '../../lib/transaction.js';
@@ -16,10 +16,11 @@ import { systemClock } from '../../lib/clock.js';
 import { toOwnProfileView, toPublicProfileView } from './students.serializers.js';
 import { hashPublicToken, issuePublicLinkToken, PUBLIC_TOKEN_PATTERN } from './publicLink.js';
 
-function toClaimView(claim, skill) {
+/** The status is derived by the server from stored evidence; no input can set it. */
+function toClaimView(claim, skill, statuses) {
   return {
     skill: toSkillView(skill),
-    evidenceStatus: EVIDENCE_STATUS.CLAIMED,
+    evidenceStatus: statuses.get(String(skill._id)),
     claimedAt: claim.createdAt,
   };
 }
@@ -147,12 +148,13 @@ export function createStudentsService({ clock = systemClock } = {}) {
     /**
      * Claimed skills, ordered by category (display order) then name. Claims of
      * skills retired later stay listed (active: false) and can be removed (P4-3).
-     * evidenceStatus is always CLAIMED until the evidence engine exists (Phase 9).
+     * evidenceStatus is derived from the stored evidence on every read.
      */
     async listClaims(userId) {
       const claims = await StudentSkill.find({ studentId: userId }).lean();
       const skills = await Skill.find({ _id: { $in: claims.map((c) => c.skillId) } }).lean();
       const byId = new Map(skills.map((s) => [String(s._id), s]));
+      const statuses = await claimedStatuses(userId, [...byId.keys()]);
       const order = (s) => SKILL_CATEGORIES.indexOf(s.category);
       return claims
         .map((c) => ({ claim: c, skill: byId.get(String(c.skillId)) }))
@@ -161,7 +163,7 @@ export function createStudentsService({ clock = systemClock } = {}) {
           (a, b) =>
             order(a.skill) - order(b.skill) || a.skill.nameKey.localeCompare(b.skill.nameKey),
         )
-        .map(({ claim, skill }) => toClaimView(claim, skill));
+        .map(({ claim, skill }) => toClaimView(claim, skill, statuses));
     },
 
     async claimSkill(userId, skillId) {
@@ -194,7 +196,7 @@ export function createStudentsService({ clock = systemClock } = {}) {
           if (!(await lockActiveSkill(skill._id, session))) throw skillInactive();
           return doc;
         });
-        return toClaimView(claim, skill);
+        return toClaimView(claim, skill, await claimedStatuses(userId, [skill._id]));
       } catch (err) {
         if (err?.code === 11000)
           throw new AppError('ALREADY_CLAIMED', 409, 'You have already claimed this skill.');
@@ -239,7 +241,11 @@ export function createStudentsService({ clock = systemClock } = {}) {
       const skills = await Skill.find({ _id: { $in: claims.map((c) => c.skillId) } })
         .select('name category')
         .lean();
-      return toPublicProfileView({ user, profile, skills });
+      const statuses = await claimedStatuses(
+        profile.userId,
+        skills.map((s) => s._id),
+      );
+      return toPublicProfileView({ user, profile, skills, statuses });
     },
   };
 }

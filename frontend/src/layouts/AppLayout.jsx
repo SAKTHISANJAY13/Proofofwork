@@ -6,6 +6,7 @@ import {
   Code,
   History,
   LogOut,
+  Search,
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
@@ -41,7 +42,10 @@ const ROLE_LINKS = {
     { to: '/submissions', label: 'Submissions', icon: History },
     { to: '/student/profile', label: 'Profile', icon: UserRound },
   ],
-  EMPLOYER: [{ to: '/employer/organization', label: 'Organization', icon: Building2 }],
+  EMPLOYER: [
+    { to: '/employer/candidates', label: 'Candidates', icon: Search },
+    { to: '/employer/organization', label: 'Organization', icon: Building2 },
+  ],
   ADMIN: [
     { to: '/admin/challenges', label: 'Challenges', icon: Code },
     { to: '/admin/organizations', label: 'Review', icon: ClipboardCheck },

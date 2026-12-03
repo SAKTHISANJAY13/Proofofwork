@@ -148,6 +148,9 @@ These follow R5: delete for real, and treat pseudonymized data as personal data.
 | Application logs | **30 days** in production; local logs are the developer's | May contain a user id (never emails, passwords or tokens: redaction tests G-01). They expire with the retention period |
 | Backups (production, Phase 14) | **≤ 30 days** | A **deletion ledger** of HMAC-hashed user ids is kept for the same 30 days. After any restore, the ledger's deletions are re-applied before the restored database serves traffic. The ledger is then purged |
 | Audit log | Indefinite | `ACCOUNT_DELETED` entries hold no user id or email. Organization entries lose the person's id, and their free-text review reasons when the organization is deleted (database-design §2.19). Reasons of organizations that still exist are kept |
+| Skill evidence and its state | While the account exists; recalculable from submissions | Hard-deleted |
+
+The jobs worker must run for evidence to update (`EVIDENCE_INTERVAL_MS`, default 2000 ms). After deploying Phase 9, run `npm run db:indexes`, then `npm run evidence:rebuild` once for results stored earlier.
 
 Atlas M0 (the free tier) has no backups, so the ledger is only needed once a paid tier with backups is used.
 

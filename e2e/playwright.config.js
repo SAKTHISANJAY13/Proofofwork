@@ -8,6 +8,8 @@ import { E2E, WITH_SANDBOX } from './config.js';
  *   npm run infra:up && npm run test:e2e
  *   npm run sandbox:up && npm run sandbox:build && npm run test:e2e:exec
  */
+const SANDBOX_TESTS = ['**/evaluation.spec.js', '**/evidence.spec.js'];
+
 const apiEnv = {
   NODE_ENV: 'development',
   LOG_LEVEL: 'warn',
@@ -20,9 +22,7 @@ const apiEnv = {
 export default defineConfig({
   testDir: './tests',
   // Grading needs the sandbox; the other journeys expect submissions to stay queued.
-  ...(WITH_SANDBOX
-    ? { testMatch: '**/evaluation.spec.js' }
-    : { testIgnore: '**/evaluation.spec.js' }),
+  ...(WITH_SANDBOX ? { testMatch: SANDBOX_TESTS } : { testIgnore: SANDBOX_TESTS }),
   fullyParallel: false,
   workers: 1, // one shared stack; tests run in order
   retries: 0,

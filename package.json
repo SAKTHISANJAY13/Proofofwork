@@ -30,6 +30,7 @@
     "seed:skills": "npm run seed:skills -w backend",
     "seed:challenges": "npm run seed:challenges -w backend --",
     "db:reconcile-claims": "npm run db:reconcile-claims -w backend",
+    "evidence:rebuild": "npm run evidence:rebuild -w backend --",
     "admin:create": "npm run admin:create -w backend --",
     "sandbox:up": "node scripts/sandbox.mjs up",
     "sandbox:build": "node scripts/sandbox.mjs build",

@@ -60,6 +60,7 @@ export default async function globalSetup() {
       WORKER_ROLES: 'execution,jobs',
       ...(await sandboxEnv()),
       SWEEP_INTERVAL_MS: '1000',
+      EVIDENCE_INTERVAL_MS: '500',
       MONGODB_URI: E2E.mongoUri,
       REDIS_URL: E2E.redisUrl,
       APP_BASE_URL: E2E.frontendUrl,

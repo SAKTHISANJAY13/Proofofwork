@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–8 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Evidence and candidate discovery aren't built yet. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–9 are complete: authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Graded results become skill evidence, which students see on their profile and approved employers can search. `npm run evidence:rebuild` recalculates it (needed once for results stored before this phase; it only marks students, and the worker calculates). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 

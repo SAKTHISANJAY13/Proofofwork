@@ -35,7 +35,7 @@ export default function VisibilitySection({ profile, onUpdated, onReload, onDirt
             <Switch
               id="discoverable"
               label="Let verified employers discover me"
-              description="Employer search isn't available yet. When it launches, only approved organizations will find you, and only while this is on."
+              description="While this is on, approved organizations can see your name, headline, bio, location, education and links, your claimed and assessed skills with how many challenges were assessed and passed, and the title, difficulty, version and date of those you passed. Never your email, code, submissions, or which challenges you didn't pass."
               checked={discoverable}
               onChange={toggle}
               busy={submitting}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from '../../../test/renderApp.jsx';
-import { NETWORK_ERROR, employer, fail, student } from '../../../test/fakeBackend.js';
+import { NETWORK_ERROR, employer, fail, student, ok } from '../../../test/fakeBackend.js';
 import {
   DSA,
   TOPICS,
@@ -218,6 +218,21 @@ describe('overview and publishing', () => {
       body: { revision: 3 },
     });
     expect(asked).toHaveBeenCalledTimes(asks ? 1 : 0);
+  });
+
+  it('warns before archiving would leave a skill with too few challenges', async () => {
+    const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { fake } = await overview({
+      challenge: adminChallenge('published'),
+      routes: {
+        'GET /admin/evidence/challenges/c1/archive-impact': () =>
+          ok({ requiredAvailable: 4, skills: ['Strings'] }),
+      },
+    });
+    click('Archive');
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(asked.mock.calls[0][0]).toContain('Strings would have fewer than 4 available');
+    expect(writes(fake)).toHaveLength(0);
   });
 
   it('discards a draft after confirming', async () => {

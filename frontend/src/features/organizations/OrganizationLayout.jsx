@@ -15,6 +15,8 @@ const TABS = [
   { to: '/employer/organization', label: 'Details', end: true },
   { to: '/employer/organization/members', label: 'Members' },
 ];
+/** Offered once the organization is approved; the server enforces it. */
+const CANDIDATES_TAB = { to: '/employer/candidates', label: 'Candidates' };
 
 /**
  * The frame around every employer page. It owns the one copy of "my organization and
@@ -87,19 +89,21 @@ function Organization() {
       {membership && (
         <nav aria-label="Organization" className="border-b border-line">
           <ul className="-mb-px flex flex-wrap gap-x-1">
-            {TABS.map((tab) => (
-              <li key={tab.to}>
-                <NavLink
-                  to={tab.to}
-                  end={tab.end}
-                  className={({ isActive }) =>
-                    `block border-b-2 px-3 py-2 text-sm ${isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'}`
-                  }
-                >
-                  {tab.label}
-                </NavLink>
-              </li>
-            ))}
+            {(membership.organization.status === 'ACTIVE' ? [...TABS, CANDIDATES_TAB] : TABS).map(
+              (tab) => (
+                <li key={tab.to}>
+                  <NavLink
+                    to={tab.to}
+                    end={tab.end}
+                    className={({ isActive }) =>
+                      `block border-b-2 px-3 py-2 text-sm ${isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'}`
+                    }
+                  >
+                    {tab.label}
+                  </NavLink>
+                </li>
+              ),
+            )}
           </ul>
         </nav>
       )}

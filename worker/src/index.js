@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createGrading } from './evaluation/runtime.js';
+import { createEvidenceUpdates } from './evidence/index.js';
 import { createShutdown } from './lifecycle.js';
 import { createQueueConsumers } from './queues/index.js';
 import { createSubmissionRecovery } from './submissions/index.js';
@@ -35,11 +36,13 @@ const consumers = createQueueConsumers({
 const recovery = env.WORKER_ROLES.includes('jobs')
   ? createSubmissionRecovery({ env, logger })
   : null;
+const evidence = env.WORKER_ROLES.includes('jobs') ? createEvidenceUpdates({ env, logger }) : null;
 
 const shutdown = createShutdown({
   logger,
   tasks: [
     () => recovery?.stop(),
+    () => evidence?.stop(),
     () => consumers.stop(),
     () => (usesDb ? mongoose.disconnect() : undefined),
   ],
@@ -60,4 +63,5 @@ if (usesDb) {
 }
 await consumers.start();
 recovery?.start();
+evidence?.start();
 logger.info('Worker started');

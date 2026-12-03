@@ -93,6 +93,12 @@ describe('the VM’s configuration', () => {
     ).toEqual([]);
   });
 
+  it('runs no automatic APT job', async () => {
+    const units = ['apt-daily.timer', 'apt-daily-upgrade.timer', 'unattended-upgrades.service'];
+    const states = await inVm(`systemctl is-enabled ${units.join(' ')} || true`);
+    expect(states.split('\n')).toEqual(units.map(() => 'masked'));
+  });
+
   it('runs Docker with gVisor by default, no logs and no container network', async () => {
     const info = await engine.info();
     expect(info.Labels).toContain('io.proofwork.sandbox-vm=1');

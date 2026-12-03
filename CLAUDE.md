@@ -4,14 +4,15 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 
 ## Status
 
-| Phase                                                                          | State                                                             |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                                                           |
-| 5 Organizations                                                                | ✅ done                                                           |
-| 6 Challenge management                                                         | ✅ done                                                           |
-| 7 Submissions and queue                                                        | ✅ done                                                           |
-| 8 Code execution and evaluation                                                | ✅ done (local development only)                                  |
-| 9–14                                                                           | not started (docs/roadmap.md). Open decision: R2 (before Phase 9) |
+| Phase                                                                          | State                            |
+| ------------------------------------------------------------------------------ | -------------------------------- |
+| 1 Architecture · 2 Foundation · 3 Authentication · 4 Student profiles & skills | ✅ done                          |
+| 5 Organizations                                                                | ✅ done                          |
+| 6 Challenge management                                                         | ✅ done                          |
+| 7 Submissions and queue                                                        | ✅ done                          |
+| 8 Code execution and evaluation                                                | ✅ done (local development only) |
+| 9 Evidence, skill verification, minimal discovery                              | ✅ done                          |
+| 10–14                                                                          | not started (docs/roadmap.md)    |
 
 ## How we work
 
@@ -36,9 +37,11 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 | `organizations` | organizations, members, invites, their audit entries    | also serves `/api/invites` and `/api/admin/organizations`                                                                            |
 | `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader                                                      |
 | `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`; reads (and deletes with the account) the worker's evaluations |
+| `evidence`      | skillEvidence, evidenceStates (with `shared/evidence`)  | serves `/api/evidence`, `/api/admin/evidence`                                                                                        |
+| `candidates`    | —                                                       | serves `/api/candidates`; reads through evidence and students exports                                                                |
 | `health`        | —                                                       |                                                                                                                                      |
 
-A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
+A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/evidence`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
 
 ## Hard rules (from the spec and docs)
 
@@ -79,7 +82,7 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 
 ## Skills, claims and evidence status
 
-- A claim is self-declared. No claim stores a status and no endpoint accepts one; the server reports `CLAIMED` until the evidence engine (Phase 9). Never label a claim as demonstrated.
+- A claim is self-declared. No claim or evidence row stores a status and no endpoint accepts one: the server derives it (`deriveStatus`). Never label a claim as demonstrated.
 - Skills are never deleted: retire with `status: INACTIVE`. Existing claims and evidence stay readable; inactive skills can't be newly claimed.
 - The taxonomy is `backend/src/scripts/seed/skills.data.js` (`npm run seed:skills`). Never change a slug. Keep Trees & Graphs as one topic (R1).
 - Profile completion measures completeness only; it never feeds evidence or ranking.
@@ -111,6 +114,14 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Hidden tests: students get counts and the verdict only. Never show a hidden test's output, timing, memory or exit code (a program chooses them).
 - Changing the comparison or anything that could judge a program differently: new `COMPARISON` name or `EVALUATOR_VERSION`.
 - One execution worker, one container at a time (P8-9).
+
+## Evidence (docs/evidence-rules.md)
+
+- Released rules files are never edited: a change is a new version, applied only by an audited recalculation.
+- Anything that stores or changes a result marks the student in the same transaction (`markEvidenceDue`). Rows are replaced whole, never incremented. The loop never creates a state.
+- Employers get `candidates.serializers.js` only: passed challenges, never submissions, attempts, verdicts, scores, email or code. Visibility is checked live.
+- Anything that retires a skill records `retiredAt` and `availabilityAtRetirement` and marks everyone due (`seedSkills`).
+- No manual way to set a status, for anyone.
 
 ## Transaction and data invariants
 
@@ -156,6 +167,7 @@ npm run db:indexes                             # sync indexes (required in produ
 npm run seed:skills                            # load/update the skill taxonomy
 npm run seed:challenges -- --dir <folder>      # load challenge files; real content is in git-ignored content/
 npm run db:reconcile-claims                    # repair claim counters (API stopped)
+npm run evidence:rebuild [-- --student <id>]   # mark evidence for recalculation (worker calculates)
 npm run admin:create -- --email x@y.z          # the only way to create an admin (S7)
 npm run dev:backend | dev:worker | dev:frontend
 npm run lint && npm run format:check && npm test && npm run build -w frontend

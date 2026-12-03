@@ -7,6 +7,9 @@ export const SubmissionListPage = lazy(
 export const SubmissionDetailPage = lazy(
   () => import('../features/submissions/pages/SubmissionDetailPage.jsx'),
 );
+export const SkillEvidencePage = lazy(
+  () => import('../features/evidence/pages/SkillEvidencePage.jsx'),
+);
 export const PinnedChallengePage = lazy(
   () => import('../features/submissions/pages/PinnedChallengePage.jsx'),
 );

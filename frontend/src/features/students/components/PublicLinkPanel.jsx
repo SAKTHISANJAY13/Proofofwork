@@ -85,7 +85,7 @@ export default function PublicLinkPanel({ link, verified, onChanged, onDirtyChan
         <p className="font-medium">What the link shows</p>
         <p className="mt-1 text-muted">
           Your name, headline, bio, education, location (only if you added one), links and claimed
-          skills, marked as self-reported.
+          skills with their evidence status.
         </p>
         <p className="mt-2 text-muted">Never shown: your email address or account details.</p>
       </div>

@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { ClipboardCheck, Code, ShieldCheck } from 'lucide-react';
+import { ClipboardCheck, Code, Gauge, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/useAuth.js';
 
 const linkClass = 'inline-flex items-center gap-2 text-sm text-accent hover:underline';
@@ -24,6 +24,9 @@ export default function AdminHomePage() {
           </Link>
           <Link to="/admin/organizations" className={linkClass}>
             <ClipboardCheck className="size-4" aria-hidden="true" /> Review organizations
+          </Link>
+          <Link to="/admin/evidence" className={linkClass}>
+            <Gauge className="size-4" aria-hidden="true" /> Skill evidence
           </Link>
           <Link to="/settings/security" className={linkClass}>
             <ShieldCheck className="size-4" aria-hidden="true" /> Manage account security

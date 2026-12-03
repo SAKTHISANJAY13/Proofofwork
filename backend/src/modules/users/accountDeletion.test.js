@@ -3,9 +3,11 @@ import mongoose from 'mongoose';
 import {
   AuditLog,
   Evaluation,
+  EvidenceState,
   RefreshToken,
   Session,
   Skill,
+  SkillEvidence,
   StudentProfile,
   StudentSkill,
   Submission,
@@ -13,6 +15,8 @@ import {
 } from '@proofwork/shared/models';
 import { claimSubmission, settleSubmission } from '@proofwork/shared/submissions';
 import { createSubmission, evaluationData } from '../../test/submissions.js';
+import { queuedFor, runEvidence, storedVersion } from '../../test/evidence.js';
+import { createEvidenceRebuild } from '../evidence/rebuild.service.js';
 import { hashPassword } from '../../lib/passwords.js';
 import {
   STRONG_PASSWORD,
@@ -90,7 +94,7 @@ describe('account deletion (D-*)', () => {
       .then((c) => c.post('/api/auth/forgot-password', { email: 'd4-victim@example.com' })); // reset token
     // Phase 4 data: profile (with education + public link) and claims.
     const [cpp, git] = await Skill.create([
-      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp' },
+      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp', languageKey: 'cpp17' },
       { name: 'Git', kind: 'CLAIM_ONLY', category: 'Tools' },
     ]);
     await victim.patch('/api/students/me/profile', {
@@ -128,7 +132,7 @@ describe('account deletion (D-*)', () => {
     });
     // Phase 8 data: an evaluated submission of each, with what a result can hold.
     const evaluate = async (name, mark) => {
-      const done = await createSubmission({ studentId: idOf(name) });
+      const done = await queuedFor(idOf(name), await storedVersion());
       const { token } = await claimSubmission(done._id, { workerId: 'w', now: new Date() });
       const evaluationId = await settleSubmission(done._id, {
         token,
@@ -142,6 +146,13 @@ describe('account deletion (D-*)', () => {
     };
     const evaluated = await evaluate('victim', 'VICTIM_COMPILE_OUTPUT');
     await evaluate('keeper', 'KEEPER_COMPILE_OUTPUT');
+    // Phase 9 data: evidence for each, and a recalculation requested for the victim.
+    await createEvidenceRebuild().request({ role: 'SYSTEM' }, { studentId: idOf('victim') });
+    await runEvidence();
+    expect(await SkillEvidence.countDocuments()).toBe(2);
+    const victimEvidence = (await SkillEvidence.find({ studentId: idOf('victim') }).lean()).concat(
+      await EvidenceState.find({ studentId: idOf('victim') }).lean(),
+    );
 
     const victimUser = await User.findOne({ email: 'd4-victim@example.com' }).lean();
     const victimId = String(victimUser._id);
@@ -185,6 +196,7 @@ describe('account deletion (D-*)', () => {
       'VICTIM_COMPILE_OUTPUT',
       evaluated.submissionId,
       evaluated.evaluationId,
+      ...victimEvidence.map((doc) => String(doc._id)),
     ]) {
       expect(dump).not.toContain(needle);
     }
@@ -192,6 +204,8 @@ describe('account deletion (D-*)', () => {
     expect(dump).toContain('KEEPER_COMPILE_OUTPUT');
     expect(await Submission.countDocuments()).toBe(2);
     expect(await Evaluation.countDocuments()).toBe(1);
+    expect(await SkillEvidence.countDocuments()).toBe(1);
+    expect(await EvidenceState.countDocuments()).toBe(1);
     // The public link is dead.
     const anon = await createClient(ctx.app).init();
     expect(
@@ -225,6 +239,8 @@ describe('account deletion (D-*)', () => {
       'refreshTokens',
       'sessions',
       'authTokens',
+      'skillEvidence', // Phase 9
+      'evidenceStates',
       'evaluations',
       'submissions',
       'studentSkills',
@@ -274,7 +290,7 @@ describe('account deletion (D-*)', () => {
     const ctx = buildTestApp({ deletionSteps: steps });
     const client = await signUp(ctx, { email: 'd5b@example.com' });
     const [cpp] = await Skill.create([
-      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp' },
+      { name: 'C++', kind: 'LANGUAGE', category: 'Languages', slug: 'cpp', languageKey: 'cpp17' },
     ]);
     await client.patch('/api/students/me/profile', { headline: 'Still here' });
     await client.post('/api/students/me/skills', { skillId: String(cpp._id) });

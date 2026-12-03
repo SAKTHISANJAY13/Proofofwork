@@ -14,9 +14,12 @@ import {
   PinnedChallengePage,
   SubmissionDetailPage,
   SubmissionListPage,
+  SkillEvidencePage,
 } from './submissionPages.jsx';
+import { CandidatePage, CandidateSearchPage } from './candidatePages.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
+import EvidenceAdminPage from '../features/admin/pages/EvidenceAdminPage.jsx';
 import ReviewDetailPage from '../features/admin/pages/ReviewDetailPage.jsx';
 import ReviewListPage from '../features/admin/pages/ReviewListPage.jsx';
 import InvitePage from '../features/invites/pages/InvitePage.jsx';
@@ -87,6 +90,7 @@ export const routes = [
             children: [
               { path: 'student', element: <StudentHomePage /> },
               { path: 'student/profile', element: <StudentProfilePage /> },
+              { path: 'student/skills/:slug', element: <SkillEvidencePage /> },
               { path: 'submissions', element: <SubmissionListPage /> },
               { path: 'submissions/:id', element: <SubmissionDetailPage /> },
               { path: 'submissions/:id/challenge', element: <PinnedChallengePage /> },
@@ -102,6 +106,8 @@ export const routes = [
                   { index: true, element: <OrganizationOverviewPage /> },
                   { path: 'organization', element: <OrganizationDetailsPage /> },
                   { path: 'organization/members', element: <MembersPage /> },
+                  { path: 'candidates', element: <CandidateSearchPage /> },
+                  { path: 'candidates/:studentId', element: <CandidatePage /> },
                 ],
               },
             ],
@@ -110,6 +116,7 @@ export const routes = [
             element: <RequireRole roles={['ADMIN']} />,
             children: [
               { path: 'admin', element: <AdminHomePage /> },
+              { path: 'admin/evidence', element: <EvidenceAdminPage /> },
               { path: 'admin/organizations', element: <ReviewListPage /> },
               { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
               { path: 'admin/challenges', element: <ChallengesPage /> },

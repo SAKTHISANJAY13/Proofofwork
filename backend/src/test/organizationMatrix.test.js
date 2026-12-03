@@ -205,6 +205,24 @@ describe('organization authorization matrix', () => {
     }
   }
 
+  // Candidate data: any member of an organization that is ACTIVE, and nobody else.
+  const CANDIDATES = [
+    // An unknown skill and an unknown candidate: only the caller who gets in learns that.
+    ['search', '/api/candidates?skill=nothing', 400],
+    ['view a candidate', '/api/candidates/0123456789abcdef01234567', 404],
+    ['view a skill', '/api/candidates/0123456789abcdef01234567/skills/nothing', 404],
+  ];
+  for (const [label, path, allowed] of CANDIDATES) {
+    for (const actor of ACTORS) {
+      let expected = actor === 'anonymous' ? 401 : 403;
+      if (['owner', 'recruiter', 'otherOwner'].includes(actor)) expected = allowed;
+      it(`candidates: ${label} as ${actor} → ${expected}`, async () => {
+        const { person } = await arrange(actor);
+        await expectStatus({ person, method: 'get', path, expected });
+      });
+    }
+  }
+
   // An owner naming their OWN organization but someone else's member or invitation.
   it.each([
     ['promote', 'patch', 'members/:member', { role: 'OWNER' }],

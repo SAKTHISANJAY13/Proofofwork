@@ -35,8 +35,8 @@ function Home() {
       )}
 
       <p className="text-sm text-muted">
-        You can submit solutions to the coding challenges now. Evaluation and your skill evidence
-        will arrive in a later release.
+        Solve coding challenges to build evidence for your skills. Your profile shows where each
+        skill stands.
       </p>
       <div className="flex flex-wrap gap-x-6 gap-y-3">
         <Link
