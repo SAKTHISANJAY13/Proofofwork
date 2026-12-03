@@ -232,3 +232,58 @@ describe('GET /api/evidence/me/skills/:slug', () => {
     });
   });
 });
+
+describe('GET /api/evidence/me totals', () => {
+  const totals = async () => (await summary()).totals;
+  const none = { claimed: 0, assessed: 0, demonstrated: 0, passedChallenges: 0 };
+
+  it('is all zero for an empty account, and a claim is only a claim', async () => {
+    expect(await totals()).toEqual(none);
+    await claim(skills.sorting);
+    await claim(skills.react);
+    expect(await totals()).toEqual({ ...none, claimed: 2 });
+  });
+
+  it('counts failed work as assessed, never as passed or claimed', async () => {
+    await graded(studentId, await challenge(), { verdict: 'WRONG_ANSWER' });
+    await runEvidence();
+    // The topic and the language it was written in.
+    expect(await totals()).toEqual({ ...none, assessed: 2 });
+  });
+
+  it('counts a challenge once, however many skills and attempts it has', async () => {
+    const version = await challenge({ skillIds: [skills.sorting._id, skills.strings._id] });
+    await graded(studentId, version, { verdict: 'WRONG_ANSWER' });
+    await graded(studentId, version);
+    await graded(studentId, version);
+    await runEvidence();
+    expect(await totals()).toEqual({ ...none, assessed: 3, passedChallenges: 1 });
+  });
+
+  it('counts demonstrated skills as the derived status says', async () => {
+    for (const version of await fourChallenges()) await graded(studentId, version);
+    await runEvidence();
+    await claim(skills.sorting);
+    const data = await summary();
+    expect(data.totals).toEqual({
+      claimed: 1,
+      assessed: 2,
+      demonstrated: data.skills.filter((s) => s.status === 'DEMONSTRATED').length,
+      passedChallenges: 4,
+    });
+    expect(data.totals.demonstrated).toBeGreaterThan(0);
+  });
+
+  it('ignores work that has no result', async () => {
+    await queuedFor(studentId, await challenge());
+    await runEvidence();
+    expect(await totals()).toEqual(none);
+  });
+
+  it('counts only the caller’s own work', async () => {
+    await graded(studentId, await challenge());
+    await runEvidence();
+    const stranger = await signUp(ctx, { email: 'other@example.com' });
+    expect((await stranger.get('/api/evidence/me')).body.data.totals).toEqual(none);
+  });
+});

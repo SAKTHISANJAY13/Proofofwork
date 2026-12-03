@@ -98,7 +98,7 @@ All POSTs need the CSRF header, including the public ones (see `/csrf`). Behavio
 
 At the 30-claim limit, a repeat of an existing claim also answers `CLAIM_LIMIT` (the limit is checked first). A skill retired while a claim for it is in progress is refused with `SKILL_INACTIVE`; no claim is committed after a retirement. A write that could create data (S2, S3, S4, S6) and reaches the service after the account was deleted or suspended answers `401` and stores nothing.
 
-`GET /students/me/dashboard` is planned for Phase 10.
+**Student dashboard (Phase 10).** There is no dashboard endpoint. The page at `/student` reads S1, `GET /api/evidence/me` (§8) and `GET /api/submissions?limit=5`, each loading and failing on its own. All three take the student from the session.
 
 ### 4.1 Own profile (S1–S3 response)
 
@@ -289,10 +289,12 @@ Role `STUDENT` (verified or not). Read only, `Cache-Control: no-store`, 120 requ
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/` | `{rulesVersion, calculation: {pending, delayed, calculatedAt}, disclaimer, skills: [entry]}`: every skill that is claimed or has evidence |
+| GET | `/` | `{rulesVersion, calculation: {pending, delayed, calculatedAt}, disclaimer, totals, skills: [entry]}`: every skill that is claimed or has evidence |
 | GET | `/skills/:slug` | an entry plus `{calculation, disclaimer, contributions: [{challenge: {title, slug, open}, difficulty, versionNumber, passed, verdict, attempts, submissionId, submittedAt, completedAt, firstPassedAt}]}`, newest first; `?cursor`, `?limit` (≤ 50); `meta: {limit, nextCursor}`. `404` for a skill with neither claim nor evidence |
 
 **Entry:** `{skill, claimed, status, evidence: {assessed, passed, passedMediumOrHard, byDifficulty, lastAssessedAt, stale} | null, available, requirements: [{key: UNIQUE_PASSED|PASSED_MEDIUM_OR_HARD|AVAILABLE_CHALLENGES, required, actual, met}], rulesVersion}`. `requirements` is empty for claim-only skills.
+
+**Totals** (Phase 10): `{claimed, assessed, demonstrated, passedChallenges}`. `claimed`: claimed skills (self-declared). `assessed`: skills with at least one eligible graded challenge, whatever their status, so partial and demonstrated ones are included. `demonstrated`: skills whose status is `DEMONSTRATED`. `passedChallenges`: different challenges passed according to the stored evidence; one that counts for several skills counts once. It follows the recalculation, so it is not a count of accepted submissions.
 
 ## 9. Organizations (implemented in Phase 5)
 

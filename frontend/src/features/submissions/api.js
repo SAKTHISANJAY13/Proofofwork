@@ -9,9 +9,13 @@ export const submissionsApi = {
   create: (body) => data(http.post('/submissions', body)),
   retry: (id) => data(http.post(path(id, '/retry'))),
   /** One page, newest first, without source code. */
-  list: async ({ challenge, cursor } = {}, { signal } = {}) => {
+  list: async ({ challenge, cursor, limit } = {}, { signal } = {}) => {
     const res = await http.get('/submissions', {
-      params: { ...(challenge && { challenge }), ...(cursor && { cursor }) },
+      params: {
+        ...(challenge && { challenge }),
+        ...(cursor && { cursor }),
+        ...(limit && { limit }),
+      },
       signal,
     });
     return { items: res.data.data, nextCursor: res.data.meta.nextCursor };

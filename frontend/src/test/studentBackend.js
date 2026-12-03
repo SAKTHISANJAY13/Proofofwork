@@ -132,8 +132,18 @@ export function installStudentBackend({
           rulesVersion: 'v1',
           calculation: NOT_PENDING,
           disclaimer: 'Not proctored.',
+          totals: {
+            claimed: state.claims.length,
+            assessed: 0,
+            demonstrated: 0,
+            passedChallenges: 0,
+          },
           skills: state.claims.map((c) => evidenceEntry(c.skill)),
         }),
+      'GET /submissions': () => ({
+        status: 200,
+        data: { data: [], meta: { limit: 5, nextCursor: null } },
+      }),
       'POST /students/me/skills': (call) => {
         const found = state.skills.find((s) => s.id === call.body.skillId);
         if (!found) return fail(404, 'NOT_FOUND', 'Skill not found.');

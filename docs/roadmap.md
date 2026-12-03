@@ -116,9 +116,10 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Changed from the earlier plan:** no queue or sequence fields on `studentProfiles`; statuses derived at read time; no events or search index (P9, A1–A3); discovery and the evidence pages pulled forward from Phases 10–11 (P9-2).
 - **Left for later:** the remaining challenge content (evidence-rules §9); status history and a dashboard (Phase 10); filters, sorting and a search index if needed (Phase 11); regrade and retroactive re-tag (Phase 13); a solved/attempted filter on challenges.
 
-### Phase 10 — Student dashboard & evidence UI
-- Dashboard grouped by status and status history. (The skill evidence page was built in Phase 9.)
-- **Exit:** E2E journeys 1–3.
+### Phase 10 — Student dashboard ✅
+- **Delivered:** the dashboard at `/student` (overview, next steps, skills grouped by status, recent submissions, profile completion and visibility); `totals` on `GET /api/evidence/me`; links from completion items to the profile sections. No new endpoint, collection or index.
+- **Deferred:** status history (needs new stored data); a solved/attempted filter, and with it suggestions of a particular challenge.
+- **Exit:** journeys 1 (E2E) and 2 (API integration test, not E2E) of testing-strategy §4. Journey 3 includes saving, notes and comparison, which belong to Phase 12.
 
 ### Phase 11 — Employer discovery
 - Add to the Phase 9 search: profile filters (`studentProfiles.educationKeys`), recency, sort options, and a search index only if measurements call for one.

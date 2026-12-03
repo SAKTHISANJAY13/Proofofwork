@@ -441,7 +441,7 @@ One per student with a stored result: `studentId` (unique), `revision`, `applied
 
 ### 2.16 Not built: status history and `candidateSearchIndex`
 
-Discovery reads `skillEvidence` and checks `studentProfiles.visibility` and `users.status` live (A3). A history (Phase 10) or a search index (Phase 11) is added only when needed.
+Discovery reads `skillEvidence` and checks `studentProfiles.visibility` and `users.status` live (A3). A history (not built; deferred in Phase 10) or a search index (Phase 11) is added only when needed.
 
 ### 2.17 `savedCandidates` (owner: candidates)
 

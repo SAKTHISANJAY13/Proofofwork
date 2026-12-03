@@ -1,5 +1,5 @@
 /** Evidence as its owner sees it. Built field by field (allow-list). */
-import { SKILL_KIND } from '@proofwork/shared/constants';
+import { EVIDENCE_STATUS, SKILL_KIND } from '@proofwork/shared/constants';
 import { isStale, requirementsFor } from '@proofwork/shared/evidence';
 import { toSkillView } from '../skills/skills.serializers.js';
 
@@ -35,6 +35,29 @@ export function toEvidenceSkill({ skill, claimed, standing, now }) {
     requirements:
       skill.kind === SKILL_KIND.CLAIM_ONLY ? [] : requirementsFor({ facts: row, available, rules }),
     rulesVersion: rules.version,
+  };
+}
+
+/**
+ * Counts for the student's overview, from the entries and rows already loaded.
+ * `assessed` is every skill with graded work, whatever its status, so it includes
+ * the partial and demonstrated ones. A challenge that counts for several skills is
+ * one passed challenge.
+ *
+ * @param {object[]} entries the `toEvidenceSkill` views being returned
+ * @param {Iterable<{ contributions: object[] }>} rows the student's evidence rows
+ */
+export function toTotals(entries, rows) {
+  const passed = new Set();
+  for (const row of rows) {
+    for (const c of row.contributions) if (c.passed) passed.add(String(c.challengeId));
+  }
+  const count = (matches) => entries.filter(matches).length;
+  return {
+    claimed: count((e) => e.claimed),
+    assessed: count((e) => e.evidence?.assessed > 0),
+    demonstrated: count((e) => e.status === EVIDENCE_STATUS.DEMONSTRATED),
+    passedChallenges: passed.size,
   };
 }
 

@@ -215,6 +215,18 @@ test('three passes of three available challenges are Partially demonstrated', as
   await student.goto('/student/profile');
   await expect(student.getByText("can't be Demonstrated", { exact: false })).toBeVisible();
   await shot(student, 'profile-partial');
+
+  await student.goto('/student');
+  const overview = student.getByRole('region', { name: 'Overview' });
+  const passed = overview.locator('dl > div').filter({ hasText: 'Challenges passed' });
+  await expect(passed.locator('dd')).toHaveText('3');
+  const evidence = student.getByRole('region', { name: 'Skill evidence' });
+  await expect(evidence.getByRole('listitem').filter({ hasText: skill.name })).toContainText(
+    'You have passed 3 unique challenges.',
+  );
+  await expect(student.getByRole('list', { name: 'Recent submissions' })).toContainText('Accepted');
+  await shot(student, 'dashboard-graded');
+  await fitsPhone(student, 'dashboard-graded');
 });
 
 test('a fourth challenge makes it Demonstrated without submitting again', async () => {

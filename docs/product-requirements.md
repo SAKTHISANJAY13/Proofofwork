@@ -45,7 +45,7 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Challenges | Explorer with title search and difficulty and skill filters (solved/attempted state once submissions are evaluated); detail page with statement, input and output formats, constraints, examples, limits and language. Archived challenges are closed |
 | Editor | A plain code editor (Monaco may come later), C++17 only, submit button, status polling with increasing delay; the result view arrives with execution |
 | Submissions | History list and detail; never changed after creation; verdict, tests passed/total, score, time, memory; compile errors shown |
-| Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history |
+| Evidence | Dashboard grouping skills into Claimed / Assessed / Partially Demonstrated / Demonstrated; skill detail page with rule explanation, contributing challenges and status history (history is not built yet) |
 | Organizations | Create (starts `PENDING`, reviewed by an admin), edit, resubmit after rejection; members (Owner/Recruiter), role changes, removal, leaving; single-use email invitations (7 days); one organization per employer account (D1); always at least one owner |
 | Discovery | Server-side filtered and paginated candidate search; available only to members of `ACTIVE` organizations with verified email |
 | Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
@@ -150,10 +150,10 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 - Invitation (`/invite`, opened from the email).
 
 **Student:**
-- Student workspace (completion), Profile (view and edit sections, skills and visibility on one page).
+- Student workspace (the dashboard), Profile (view and edit sections, skills and visibility on one page).
 - Challenge explorer, Challenge detail with the code editor, the version a submission was sent for.
 - Submission history, Submission detail.
-- Evidence dashboard, Skill evidence detail.
+- Evidence by status (on the workspace), Skill evidence detail.
 - Settings.
 
 **Employer:**

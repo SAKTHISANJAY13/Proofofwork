@@ -115,10 +115,12 @@ A Redis outage isn't part of E2E, because the Redis there is the developer's: it
 
 **Evaluation** (`e2e/tests/evaluation.spec.js`, `npm run test:e2e:exec`, 11 journeys; run in order): an administrator asks for a check and sees it pass; each of the six verdicts, followed live by the open page; results after a reload; history; 390 px; a broken reference solution keeps submissions queued and shows why; no hidden data, code or sandbox detail reaches a student or the worker log; account deletion removes results. Set `E2E_SHOTS=<folder>` to keep screenshots.
 
+**Dashboard** (Phase 10). `e2e/tests/dashboard.spec.js` (`test:e2e`, no sandbox, 2 journeys): an empty account, navigation, a link to a profile section, a claim, a submission shown as queued, 390 px, links to a submission and a skill. `evidence.spec.js` checks the dashboard after real grading. Below the browser level: `totals` in `modules/evidence/evidence.test.js` (including repeats and a challenge counting for several skills), and every state and next-step rule in `features/dashboard/dashboard.test.jsx`.
+
+Journey 1 (a graded submission → the dashboard shows the change) is covered by `evidence.spec.js`. Journey 2 (a wrong answer, then an accepted one, on the same challenge → unique counts unchanged) is covered by `evidence.test.js`, not end to end: `evidence.spec.js` only repeats an accepted solution.
+
 **Planned for later phases:**
 
-1. A graded submission → the evidence dashboard shows the change.
-2. Submit a WA then an AC on the same challenge → unique counts unchanged after the WA.
 3. As an employer with an approved organization → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
 4. Pending-organization employer → discovery is locked.
 

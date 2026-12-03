@@ -10,6 +10,7 @@ import {
   toCalculation,
   toEvidenceSkill,
   toOwnContribution,
+  toTotals,
 } from './evidence.serializers.js';
 import { pageContributions } from './pagination.js';
 import { loadEvidence, standing } from './statuses.js';
@@ -37,11 +38,13 @@ export function createEvidenceService({ env, clock = systemClock }) {
       const { claims, evidence, view } = await own(studentId);
       const ids = [...new Set([...claims.keys(), ...evidence.rows.keys()])];
       const skills = await Skill.find({ _id: { $in: ids } }).lean();
+      const views = skills.sort(byCategoryThenName).map(view);
       return {
         rulesVersion: evidence.state?.rulesVersion ?? ACTIVE_RULES_VERSION,
         calculation: toCalculation(evidence.state),
         disclaimer: OWN_DISCLAIMER,
-        skills: skills.sort(byCategoryThenName).map(view),
+        totals: toTotals(views, evidence.rows.values()),
+        skills: views,
       };
     },
 

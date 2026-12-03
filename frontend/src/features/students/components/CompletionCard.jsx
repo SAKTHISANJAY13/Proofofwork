@@ -1,11 +1,13 @@
+import { Link } from 'react-router';
 import { Circle, CircleCheck } from 'lucide-react';
 import Section from '../../../components/Section.jsx';
 
 /**
  * The five-item checklist (20% each). This is PROFILE completeness only: it says
- * nothing about skill level and is never used as evidence.
+ * nothing about skill level and is never used as evidence. With `itemHref`, each
+ * unfinished item links to where it is done.
  */
-export default function CompletionCard({ completion, children }) {
+export default function CompletionCard({ completion, itemHref, children }) {
   const { percent, items } = completion;
   return (
     <Section
@@ -35,7 +37,13 @@ export default function CompletionCard({ completion, children }) {
                 aria-hidden="true"
               />
               <span className={item.done ? 'text-muted' : ''}>
-                {item.label}
+                {itemHref && !item.done ? (
+                  <Link to={itemHref(item.key)} className="text-accent hover:underline">
+                    {item.label}
+                  </Link>
+                ) : (
+                  item.label
+                )}
                 <span className="sr-only">{item.done ? ' (done)' : ' (to do)'}</span>
               </span>
             </li>

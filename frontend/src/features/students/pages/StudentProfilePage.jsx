@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import ErrorState from '../../../components/ErrorState.jsx';
 import Spinner from '../../../components/Spinner.jsx';
@@ -41,6 +42,13 @@ function Profile() {
     [setData, refreshUser],
   );
 
+  // The sections appear after loading, too late for the browser to find the anchor.
+  const { hash } = useLocation();
+  const loaded = Boolean(profile);
+  useEffect(() => {
+    if (loaded && hash) document.getElementById(hash.slice(1))?.scrollIntoView?.();
+  }, [loaded, hash]);
+
   if (!profile) {
     return loading ? (
       <Spinner label="Loading your profile…" />
@@ -64,10 +72,19 @@ function Profile() {
           <CompletionCard completion={profile.completion} />
         </aside>
         <div className="min-w-0 space-y-6 lg:order-1">
-          <BasicInfoSection {...sectionProps} />
-          <EducationSection {...sectionProps} />
-          <LinksSection {...sectionProps} />
-          <SkillsSection onClaimsChanged={reload} />
+          {/* Anchors the dashboard links to. */}
+          <div id="basic" className="scroll-mt-4">
+            <BasicInfoSection {...sectionProps} />
+          </div>
+          <div id="education" className="scroll-mt-4">
+            <EducationSection {...sectionProps} />
+          </div>
+          <div id="links" className="scroll-mt-4">
+            <LinksSection {...sectionProps} />
+          </div>
+          <div id="skills" className="scroll-mt-4">
+            <SkillsSection onClaimsChanged={reload} />
+          </div>
           <VisibilitySection
             profile={profile}
             onUpdated={setData}
