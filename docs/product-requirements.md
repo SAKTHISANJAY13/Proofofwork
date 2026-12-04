@@ -51,7 +51,7 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
 | Compare | Up to 4 candidates side by side (D3) |
 | Shortlist | Save/unsave per organization; private notes per organization |
-| Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; manage users; manage skills; challenge authoring with public and hidden test cases, versions, publish and archive; retroactive re-tag; regrade; evaluation monitor; requeue; basic stats |
+| Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; suspend and reactivate users; view skills; challenge authoring with public and hidden test cases, versions, publish and archive; operations snapshot; audit log; basic counts. Later: skill editing, retroactive re-tag, regrade, requeue |
 | Content | 20 original C++ challenges (see the coverage matrix in [evidence-rules.md](evidence-rules.md#9-mvp-skill-taxonomy-and-challenge-coverage)) |
 
 ### Future enhancements
@@ -118,10 +118,7 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 
 1. **Account.** Created by `npm run admin:create` (S7). Logs in like any user and gets admin-only routes.
 2. **Organization queue.** Review `PENDING` organizations (oldest first): approve, or reject with a reason. Suspend (with a reason) or reactivate approved ones. Each decision is recorded. Admins never manage an organization's members.
-3. **Skill taxonomy.**
-   - Create or edit skills, aliases and categories.
-   - Mark skills assessable or claim-only.
-   - Retire (`INACTIVE`) instead of delete; existing claims and evidence stay.
+3. **Skill taxonomy.** Read only in the admin pages (P13-2): every skill, retired ones included, with how much refers to it. Changes are made in the seed file and loaded with `npm run seed:skills`; retiring is `INACTIVE`, never deletion.
 4. **Challenge authoring.**
    1. Create a draft: title, difficulty, topics (Data Structures & Algorithms is added automatically), text, limits and an optional reference solution.
    2. Add public test cases (shown as examples) and hidden ones; order them.
@@ -129,10 +126,11 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 5. **Challenge maintenance.**
    - **Change anything published** by starting a new version, editing it and publishing it. Students keep seeing the current version until then, and earlier versions are kept unchanged. The address and difficulty can't change (P6-7).
    - **Archive.** One way. Students can no longer open it; existing evidence is kept (E7). Only a never-published challenge can be deleted.
-   - **Retag retroactively and regrade** (Phase 13, E6).
-6. **Evaluation monitor.** Queue depth, running and failed jobs, `INTERNAL_ERROR` list with diagnostics, requeue.
-7. **Users.** Search, suspend or reactivate. Suspension cuts access immediately because the server checks user status on every request.
-8. **Rules backfill.** After a new evidence rules version ships, trigger a recalculation for all students.
+   - **Retag retroactively and regrade** (E6): not built (P13-4).
+6. **Operations.** A snapshot of the database and Redis, workers and their sandbox state, submissions waiting or ungradable, queue counts and evidence waiting. Not monitoring. Requeue and an evaluation list are not built (P13-4).
+7. **Users.** Search by name or email, filter by role and status. Suspend a student or employer with a reason, or reactivate; it takes effect on their next request. Administrators can't be suspended.
+8. **Audit log.** Read who did what, when. Nothing can be edited there.
+9. **Rules backfill.** After a new evidence rules version ships, request a recalculation for all students; the worker does it in batches and the page shows progress.
 
 ## 7. Success criteria for the MVP
 
@@ -162,6 +160,5 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
 - Saved candidates, Settings.
 
 **Admin:**
-- Dashboard (stats), Users, Organizations, Skills.
+- Dashboard (counts and health), Users, Organizations, Skills (read only), Evidence, Operations, Audit log.
 - Challenges (list, create, overview with publishing and test cases, draft editor, test case editor, versions).
-- Evaluation monitor.

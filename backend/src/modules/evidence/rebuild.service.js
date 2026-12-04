@@ -1,9 +1,14 @@
-import { AuditLog, EvidenceState, Submission } from '@proofwork/shared/models';
+import { AuditLog, EvidenceRebuild, EvidenceState, Submission } from '@proofwork/shared/models';
 import { AUDIT_ACTIONS, AUDIT_TARGET_TYPES, SUBMISSION_STATE } from '@proofwork/shared/constants';
-import { ACTIVE_RULES_VERSION, requestRecalculation } from '@proofwork/shared/evidence';
+import {
+  ACTIVE_RULES_VERSION,
+  countStudentsWithResults,
+  markStudentForRecalculation,
+} from '@proofwork/shared/evidence';
+import { AppError } from '../../lib/AppError.js';
 import { systemClock } from '../../lib/clock.js';
 import { withTransaction } from '../../lib/transaction.js';
-import { lockUser } from '../../lib/userGuard.js';
+import { toRebuildView } from './rebuildView.js';
 
 /**
  * Asking for evidence to be recalculated: after new rules, to backfill results stored
@@ -21,7 +26,7 @@ export function createEvidenceRebuild({ clock = systemClock } = {}) {
           ...(studentId && { targetType: AUDIT_TARGET_TYPES.STUDENT, targetId: studentId }),
           details: {
             scope: studentId ? 'STUDENT' : 'ALL',
-            marked,
+            ...(marked !== undefined && { marked }),
             rulesVersion: ACTIVE_RULES_VERSION,
           },
           at: clock.now(),
@@ -29,29 +34,6 @@ export function createEvidenceRebuild({ clock = systemClock } = {}) {
       ],
       { session },
     );
-
-  /**
-   * The account is held, so a deletion can't be followed by a new state. `record` runs
-   * in the same transaction: anything it writes that names the student is there for a
-   * later deletion to clear.
-   */
-  const markOnce = (studentId, record) =>
-    withTransaction(async (session) => {
-      if (!(await lockUser(studentId, session))) return false;
-      await requestRecalculation(studentId, { now: clock.now(), session });
-      await record?.(session);
-      return true;
-    });
-
-  async function mark(studentId, record) {
-    try {
-      return await markOnce(studentId, record);
-    } catch (err) {
-      // A result created the student's first state at the same moment.
-      if (err?.code !== 11000) throw err;
-      return markOnce(studentId, record);
-    }
-  }
 
   /** Everyone with a graded submission or evidence state. */
   async function everyStudent() {
@@ -68,8 +50,44 @@ export function createEvidenceRebuild({ clock = systemClock } = {}) {
       (await EvidenceState.exists({ studentId })),
     );
 
+  /** One student, now: null if they have no results, or no account. */
+  async function one(actor, studentId) {
+    if (!(await hasResults(studentId))) return null;
+    const record = (session) => audit(actor, { studentId, marked: 1 }, session);
+    const marked = await markStudentForRecalculation(studentId, { now: clock.now(), record });
+    return marked ? { marked: 1 } : null;
+  }
+
+  const alreadyRunning = () =>
+    new AppError('CONFLICT', 409, 'A recalculation of everyone is already under way.');
+
   return {
     /**
+     * An administrator's request for everyone: stored with its audit entry, and done
+     * by the worker in batches. Only one may be unfinished.
+     */
+    async requestAll(actor) {
+      const total = await countStudentsWithResults();
+      try {
+        const job = await withTransaction(async (session) => {
+          const [created] = await EvidenceRebuild.create(
+            [{ open: true, total, requestedAt: clock.now() }],
+            { session },
+          );
+          await audit(actor, {}, session);
+          return created;
+        });
+        return toRebuildView(job);
+      } catch (err) {
+        if (err?.code === 11000) throw alreadyRunning();
+        throw err;
+      }
+    },
+
+    /**
+     * Marks now, in this process: one student for the API, or everyone for the command
+     * line, which has no request to hold open.
+     *
      * @param {{ id?: unknown, role: string }} actor an administrator, or the command line
      * @param {object} [options]
      * @param {unknown} [options.studentId] only this one; everyone if omitted
@@ -77,13 +95,11 @@ export function createEvidenceRebuild({ clock = systemClock } = {}) {
      *   or no account
      */
     async request(actor, { studentId } = {}) {
-      if (studentId) {
-        if (!(await hasResults(studentId))) return null;
-        const record = (session) => audit(actor, { studentId, marked: 1 }, session);
-        return (await mark(studentId, record)) ? { marked: 1 } : null;
-      }
+      if (studentId) return one(actor, studentId);
       let marked = 0;
-      for (const id of await everyStudent()) if (await mark(id)) marked += 1;
+      for (const id of await everyStudent()) {
+        if (await markStudentForRecalculation(id, { now: clock.now() })) marked += 1;
+      }
       await audit(actor, { marked });
       return { marked };
     },

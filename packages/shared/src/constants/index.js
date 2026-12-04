@@ -24,6 +24,9 @@ export const AUTH_TOKEN_PURPOSE = Object.freeze({
 export const AUDIT_ACTIONS = Object.freeze({
   ACCOUNT_DELETED: 'ACCOUNT_DELETED',
   ADMIN_CREATED: 'ADMIN_CREATED',
+  // Phase 13: an administrator suspended or reactivated an account.
+  USER_SUSPENDED: 'USER_SUSPENDED',
+  USER_REACTIVATED: 'USER_REACTIVATED',
   ORG_CREATED: 'ORG_CREATED',
   ORG_RESUBMITTED: 'ORG_RESUBMITTED',
   ORG_APPROVED: 'ORG_APPROVED',
@@ -53,6 +56,8 @@ export const AUDIT_TARGET_TYPES = Object.freeze({
   CHALLENGE: 'CHALLENGE',
   /** A person: account deletion removes the reference. */
   STUDENT: 'STUDENT',
+  /** A student or employer account: account deletion also removes any reason given. */
+  USER: 'USER',
 });
 
 /** Session and token lifetimes (R4, Q2, Q5). */
@@ -315,4 +320,44 @@ export const EVIDENCE_TIMING = Object.freeze({
   RETRY_MAX_MS: 5 * 60_000,
   /** Students recalculated per turn of the worker's loop. */
   BATCH: 20,
+});
+
+// ---------------------------------------------------------------------------
+// Phase 13: administration
+// ---------------------------------------------------------------------------
+
+export const ADMIN_LIMITS = Object.freeze({
+  /** Why an account was suspended. */
+  REASON_MAX: 500,
+  SEARCH_MAX: 100,
+  PAGE_DEFAULT: 20,
+  PAGE_MAX: 50,
+  /** Account changes and rebuild requests per administrator. */
+  WRITES_PER_MINUTE: 30,
+});
+
+/** A "recalculate everyone" request (EvidenceRebuild). */
+export const EVIDENCE_REBUILD_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  RUNNING: 'RUNNING',
+  COMPLETED: 'COMPLETED',
+});
+/** Students marked per turn of the worker's loop. */
+export const EVIDENCE_REBUILD_BATCH = 100;
+
+/**
+ * The worker's sign of life in Redis, read only by the admin operations page. It
+ * says a process is running and when its loops last finished, not that jobs succeed.
+ */
+export const HEARTBEAT = Object.freeze({
+  PREFIX: 'ops:heartbeat:',
+  INTERVAL_MS: 15_000,
+  /** Gone after three missed beats. */
+  TTL_MS: 45_000,
+});
+/** What a worker with the execution role last saw of its sandbox. */
+export const SANDBOX_STATE = Object.freeze({
+  READY: 'ready',
+  UNAVAILABLE: 'unavailable',
+  NOT_CONFIGURED: 'not-configured',
 });

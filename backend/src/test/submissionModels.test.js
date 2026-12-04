@@ -123,8 +123,10 @@ describe('Submission model: uniqueness is enforced by the database', () => {
       [
         '{"_id":1}',
         '{"retryOf":1} unique',
+        '{"state":1,"createdAt":1}',
         '{"state":1,"dispatch.nextAttemptAt":1}',
         '{"state":1,"lease.expiresAt":1}',
+        '{"state":1,"studentId":1}',
         '{"studentId":1,"challengeSlug":1,"createdAt":-1,"_id":-1}',
         '{"studentId":1,"createdAt":-1,"_id":-1}',
         '{"studentId":1,"requestId":1} unique',

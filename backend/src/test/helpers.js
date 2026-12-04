@@ -100,6 +100,25 @@ export function createFakeValidationQueue() {
   };
 }
 
+/** What the operations page reads from Redis; `fail` makes reading it fail. */
+export function createFakeOperationsProbe() {
+  const empty = { waiting: 0, delayed: 0 };
+  return {
+    beats: [],
+    counts: { email: empty, evaluation: empty, validation: empty },
+    fail: false,
+    async workers() {
+      if (this.fail) throw new Error('redis down');
+      return this.beats;
+    },
+    async queues() {
+      if (this.fail) throw new Error('redis down');
+      return this.counts;
+    },
+    async close() {},
+  };
+}
+
 /** Build an app wired for tests. Returns the app plus the knobs tests need. */
 export function buildTestApp(options = {}) {
   const env = options.env ?? testEnv();
@@ -107,10 +126,11 @@ export function buildTestApp(options = {}) {
   const emailQueue = options.emailQueue ?? createFakeEmailQueue();
   const submissionQueue = options.submissionQueue ?? createFakeSubmissionQueue();
   const validationQueue = options.validationQueue ?? createFakeValidationQueue();
+  const operations = options.operations ?? createFakeOperationsProbe();
   const app = createApp({
     env,
     logger: options.logger ?? silentLogger,
-    health: {
+    health: options.health ?? {
       getDbState: () => 'connected',
       pingDb: async () => true,
       getRedisState: () => 'connected',
@@ -119,6 +139,7 @@ export function buildTestApp(options = {}) {
     emailQueue,
     submissionQueue,
     validationQueue,
+    operations,
     rateLimitRedis: options.rateLimitRedis ?? null,
     clock,
     deletionSteps: options.deletionSteps,
@@ -130,7 +151,16 @@ export function buildTestApp(options = {}) {
     return job?.sealedToken ? openSealed(decodeKey32(env.JOB_PAYLOAD_KEY), job.sealedToken) : null;
   };
 
-  return { app, env, clock, emailQueue, submissionQueue, validationQueue, lastEmailToken };
+  return {
+    app,
+    env,
+    clock,
+    emailQueue,
+    submissionQueue,
+    validationQueue,
+    operations,
+    lastEmailToken,
+  };
 }
 
 /**

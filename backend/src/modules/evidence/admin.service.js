@@ -1,8 +1,9 @@
-import { EvidenceState, Skill } from '@proofwork/shared/models';
+import { EvidenceRebuild, EvidenceState, Skill } from '@proofwork/shared/models';
 import { SKILL_KIND, SKILL_STATUS } from '@proofwork/shared/constants';
 import { ACTIVE_RULES_VERSION, rulesFor } from '@proofwork/shared/evidence';
 import { AppError } from '../../lib/AppError.js';
 import { loadAvailability, skillsDroppingBelow } from '../challenges/evidenceAccess.js';
+import { toRebuildView } from './rebuildView.js';
 
 const minimum = () => rulesFor(ACTIVE_RULES_VERSION).demonstrated.minAvailable;
 
@@ -11,7 +12,7 @@ export function createEvidenceAdmin() {
   const pending = { dueAt: { $ne: null } };
   return {
     async overview() {
-      const [students, waiting, failing, outdated, oldest, availability, skills] =
+      const [students, waiting, failing, outdated, oldest, availability, skills, rebuild] =
         await Promise.all([
           EvidenceState.countDocuments(),
           EvidenceState.countDocuments(pending),
@@ -25,12 +26,14 @@ export function createEvidenceAdmin() {
           )
             .sort({ nameKey: 1 })
             .lean(),
+          EvidenceRebuild.findOne().sort({ requestedAt: -1 }).lean(),
         ]);
       return {
         rulesVersion: ACTIVE_RULES_VERSION,
         students: { total: students, pending: waiting, failing, outdatedRules: outdated },
         oldestPendingAt: oldest?.dueAt ?? null,
         requiredAvailable: minimum(),
+        rebuild: rebuild ? toRebuildView(rebuild) : null,
         availability: skills.map((s) => ({
           name: s.name,
           slug: s.slug,

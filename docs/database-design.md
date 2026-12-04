@@ -9,7 +9,7 @@
 - **Ownership** says which module writes a collection. Other modules read only.
 - MongoDB runs as a replica set, even a single node in development. That allows multi-document transactions where noted (e.g., creating an organization and its owner membership together).
 
-**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5); `challenges`, `challengeVersions`, `challengeTestCases` (Phase 6); `submissions` (Phase 7); `evaluations`, `challengeValidations` (Phase 8). The other collections are the approved design for later phases.
+**Implemented so far:** `users`, `sessions`, `refreshTokens`, `authTokens`, `auditLogs` (Phase 3); `skills`, `studentProfiles`, `studentSkills` (Phase 4); `organizations`, `organizationMembers`, `organizationInvites` (Phase 5); `challenges`, `challengeVersions`, `challengeTestCases` (Phase 6); `submissions` (Phase 7); `evaluations`, `challengeValidations` (Phase 8); `skillEvidence`, `evidenceStates` (Phase 9); `savedCandidates`, `candidateNotes` (Phase 12); `evidenceRebuilds` (Phase 13). §2.16 lists what is not built.
 
 ## 1. Entity overview
 
@@ -54,7 +54,7 @@ erDiagram
 | passwordChangedAt | Date \| null | Set on change or reset (all sessions are revoked at the same time) |
 | dataVersion | Number = 0 | Concurrency guard against account deletion and password changes (§2.6b). Never returned by the API |
 
-Indexes: `{email: 1}` unique (implemented) · `{role: 1, status: 1, createdAt: -1}` for the admin user list, added in Phase 13.
+Indexes: `{email: 1}` unique (implemented) · `{createdAt: -1, _id: -1}` and `{role: 1, status: 1, createdAt: -1}` (the admin user list and counts, Phase 13).
 
 ### 2.2 `sessions` (owner: auth): one per login
 
@@ -122,7 +122,7 @@ Indexes: `{userId: 1}` unique · `{'publicLink.tokenHash': 1}` unique, partial (
 
 ### 2.5 `skills` (owner: skills)
 
-The platform taxonomy (R1; list in evidence-rules §9). Loaded from the versioned file `backend/src/scripts/seed/skills.data.js` with `npm run seed:skills` until the admin UI (Phase 13).
+The platform taxonomy (R1; list in evidence-rules §9). Loaded from the versioned file `backend/src/scripts/seed/skills.data.js` with `npm run seed:skills` (the admin pages show it read-only, P13-2).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -174,7 +174,7 @@ Concurrent claims write the same profile document, so MongoDB retries the later 
 - the retirement commits first → the claim's write conflicts, the retry finds no `ACTIVE` skill, and the claim is refused;
 - the claim writes first → the retirement waits until the claim commits, so that claim predates it and stays.
 
-Publishing a challenge uses the same guard (`lib/skillGuard.js`) for each tagged skill. So no claim or publication commits after its skill's retirement. Anything that retires a skill must do so by writing the skill document (the seed script does; so must the Phase 13 admin tool). The write doesn't change `updatedAt`.
+Publishing a challenge uses the same guard (`lib/skillGuard.js`) for each tagged skill. So no claim or publication commits after its skill's retirement. Anything that retires a skill must do so by writing the skill document (the seed script does; so must any future admin tool). The write doesn't change `updatedAt`.
 
 **Cost:** simultaneous claims of the *same* skill commit one at a time. Measured locally: 200 at once took about 1.2 s (about 0.07 s without the guard). The guard is the last step, so the document is held briefly.
 
@@ -439,6 +439,12 @@ Indexes: `{studentId, skillId}` **unique** (one row per skill; a student's rows)
 
 One per student with a stored result: `studentId` (unique), `revision`, `appliedRevision`, `dueAt` (null when up to date), `rulesVersion`, `calculatedAt`, `failures`, `lastError {name, code, at}`. Partial index on `dueAt`. It is also the document that recalculation, new results and account deletion all write, so they serialize.
 
+### 2.15a `evidenceRebuilds` (owner: evidence): a full recalculation — Phase 13
+
+`status` (`PENDING`, `RUNNING`, `COMPLETED`), `open` (present only while unfinished), `cursor` (the last student marked; null before the first and once finished), `total`, `marked`, `failed`, `requestedAt`, `startedAt`, `completedAt`. Indexes: `{open: 1}` unique where `open` is true (one unfinished at a time) · `{requestedAt: -1}`. The cursor is the only user id; account deletion resets a rebuild standing at that account.
+
+The worker also needs `submissions {state, studentId}` (walking students) and the operations page `submissions {state, createdAt}` (oldest queued).
+
 ### 2.16 Not built: status history and `candidateSearchIndex`
 
 Discovery reads `skillEvidence` and checks `studentProfiles.visibility` and `users.status` live (A3). A history (not built; deferred in Phase 10) or a search index (Phase 11) is added only when needed.
@@ -475,15 +481,15 @@ Every shortlist and note write runs in a transaction that calls `guardOrg`, re-c
 
 | Field | Type | Notes |
 |---|---|---|
-| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5); `CHALLENGE_CREATED`, `CHALLENGE_VERSION_CREATED`, `CHALLENGE_DRAFT_DISCARDED`, `CHALLENGE_TESTS_CHANGED`, `CHALLENGE_PUBLISHED`, `CHALLENGE_ARCHIVED`, `CHALLENGE_DELETED` (Phase 6); `CHALLENGE_VALIDATION_REQUESTED` (Phase 8) |
+| action | enum | `ACCOUNT_DELETED`, `ADMIN_CREATED` (Phase 3); `ORG_CREATED`, `ORG_RESUBMITTED`, `ORG_APPROVED`, `ORG_REJECTED`, `ORG_SUSPENDED`, `ORG_REACTIVATED`, `ORG_MEMBER_JOINED`, `ORG_MEMBER_ROLE_CHANGED`, `ORG_MEMBER_REMOVED`, `ORG_DELETED` (Phase 5); `CHALLENGE_CREATED`, `CHALLENGE_VERSION_CREATED`, `CHALLENGE_DRAFT_DISCARDED`, `CHALLENGE_TESTS_CHANGED`, `CHALLENGE_PUBLISHED`, `CHALLENGE_ARCHIVED`, `CHALLENGE_DELETED` (Phase 6); `CHALLENGE_VALIDATION_REQUESTED` (Phase 8); `EVIDENCE_RECALCULATION_REQUESTED` (Phase 9); `USER_SUSPENDED`, `USER_REACTIVATED` (Phase 13) |
 | role | String | The actor's platform role |
 | actorId | ObjectId → users | Who did it (organization and challenge events). Absent for the content loader, whose `role` is `SYSTEM` |
-| targetType, targetId | `ORGANIZATION` \| `CHALLENGE`, ObjectId | What it was done to |
+| targetType, targetId | `ORGANIZATION` \| `CHALLENGE` \| `STUDENT` \| `USER`, ObjectId | What it was done to |
 | subjectId | ObjectId → users | The member affected (join, role change, removal) |
 | details | Object | Review events `{revision, reason?}` (`reasonRedacted` after redaction); role change `{from, to}`; join `{role}`; removal `{left}`; challenge events `{version, change?, testCaseId?, replacedId?, visibility?}`, never challenge text or test data |
 | at | Date | There are no `createdAt` / `updatedAt` fields |
 
-Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{actorId: 1, at: -1}`. There is no index on `subjectId` (§3). Entries never contain an email address.
+Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{actorId: 1, at: -1}` · `{at: -1, _id: -1}` and `{subjectId: 1, at: -1}` (the admin audit view and account history, Phase 13). Entries never contain an email address.
 
 **`ACCOUNT_DELETED` entries contain no user id or email** (R5): only the role and the time.
 
@@ -499,7 +505,7 @@ Indexes: `{action: 1, at: -1}` · `{targetType: 1, targetId: 1, at: -1}` · `{ac
 
 Audit entries have no expiry.
 
-Phase 13 will add further admin actions (suspend a user, retag, regrade, backfill, view source code). Targets that are people are referenced only while those people exist. Account deletion removes or anonymizes audit references to them.
+**Accounts (Phase 13).** Suspension entries (`targetType: USER`) carry the reason. Account deletion removes `targetId` and `subjectId` and replaces the reason with `reasonRedacted: true`. Targets that are people are referenced only while those people exist.
 
 **Phase 9 additions:** `skills` has `retiredAt` and `availabilityAtRetirement` (set by seeding); the audit action `EVIDENCE_RECALCULATION_REQUESTED` with target type `STUDENT`. Account deletion hard-deletes `skillEvidence` and `evidenceStates` and removes the student from audit targets.
 
@@ -534,7 +540,8 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Invitations to an address (account deletion) | organizationInvites | `email` |
 | Review history; reason redaction | auditLogs | `targetType, targetId, at` |
 | Audit entries by actor (account deletion) | auditLogs | `actorId, at` |
-| **Not indexed**, account deletion only | auditLogs `subjectId`; organizationInvites `invitedBy`, `acceptedBy`; organizations `createdBy` | Full collection scan. Fine at MVP size; add indexes before `auditLogs` grows large |
+| What was done to a person (account history, account deletion) | auditLogs | `subjectId, at` |
+| **Not indexed**, account deletion only | organizationInvites `invitedBy`, `acceptedBy`; organizations `createdBy` | Full collection scan. Fine at MVP size; add indexes before `auditLogs` grows large |
 | Discovery | skillEvidence | see §2.14 |
 | Organization shortlist (cursor on `createdAt, _id`); is a candidate saved | savedCandidates | `orgId, createdAt, _id` / `orgId, studentId` |
 | Notes about a candidate; note counts | candidateNotes | `orgId, studentId, createdAt` |
@@ -545,9 +552,9 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `candidateShortlisting` (shortlist entries and notes about the person; Phase 12) → `shortlistReferences` (`savedBy`, `authorId`) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their own steps.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evidenceRebuildCursor` (Phase 13) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `candidateShortlisting` (shortlist entries and notes about the person; Phase 12) → `shortlistReferences` (`savedBy`, `authorId`) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their own steps.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
 | User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. Shortlist entries and notes they made stay with the organization with **`savedBy` and `authorId` cleared** (shown as "Former member") |
-| User suspend | `status=SUSPENDED`; sessions revoked; profile hidden |
+| User suspend | `status=SUSPENDED`; sessions revoked; unused password-reset tokens deleted; hidden from discovery and the public link. No data is removed (auth-design §5.1) |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
 | Organization delete | Only when its only member deletes their account: the organization (including the current review note), its invitations, shortlist and notes are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
 | Skill | Set `INACTIVE`, never deleted. Inactive skills can't be newly claimed or tagged; existing claims and evidence stay intact and readable |

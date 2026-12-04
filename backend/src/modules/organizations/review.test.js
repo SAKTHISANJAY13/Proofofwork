@@ -120,7 +120,7 @@ describe('review list', () => {
     }
   });
 
-  it.each(['status=DELETED', 'limit=0', 'limit=51', 'q=acme', 'status[$ne]=ACTIVE'])(
+  it.each(['status=DELETED', 'limit=0', 'limit=51', 'name=acme', 'status[$ne]=ACTIVE'])(
     'rejects the query %s',
     async (query) => {
       expect((await admin.client.get(`${ADMIN}?${query}`)).status).toBe(400);

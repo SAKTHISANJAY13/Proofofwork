@@ -12,7 +12,7 @@ const recalculateBody = z.strictObject({
 const challengeParams = z.strictObject({ id: objectIdString('Invalid challenge id.') });
 
 /** /api/admin/evidence: ADMIN only. */
-export function createEvidenceAdminRouter({ controller: c, authenticate }) {
+export function createEvidenceAdminRouter({ controller: c, authenticate, limits }) {
   const router = Router();
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -25,6 +25,11 @@ export function createEvidenceAdminRouter({ controller: c, authenticate }) {
     validate({ params: challengeParams, query: noQuery }),
     c.archiveImpact,
   );
-  router.post('/recalculate', validate({ body: recalculateBody }), c.recalculate);
+  router.post(
+    '/recalculate',
+    limits.adminWriteUser,
+    validate({ body: recalculateBody }),
+    c.recalculate,
+  );
   return router;
 }

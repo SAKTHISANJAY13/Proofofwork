@@ -19,3 +19,4 @@ export { SkillEvidence } from './SkillEvidence.js';
 export { EvidenceState } from './EvidenceState.js';
 export { SavedCandidate } from './SavedCandidate.js';
 export { CandidateNote } from './CandidateNote.js';
+export { EvidenceRebuild } from './EvidenceRebuild.js';

@@ -298,7 +298,17 @@ test('archiving warns the administrator and lowers the status, keeping the passe
   await expect(admin.getByText('Students with results')).toBeVisible();
   admin.once('dialog', (dialog) => dialog.accept());
   await button(admin, 'Recalculate all').click();
-  await expect(admin.getByText('marked for recalculation', { exact: false })).toBeVisible();
+  await expect(admin.getByText(/^Requested\./)).toBeVisible();
+  // The worker does it in batches (Phase 13).
+  await expect
+    .poll(
+      async () => {
+        await button(admin, 'Refresh').click();
+        return admin.getByText(/rebuild finished/).count();
+      },
+      { timeout: 20_000, intervals: [1_000] },
+    )
+    .toBe(1);
   await shot(admin, 'admin-evidence');
   await fitsPhone(admin, 'admin-evidence');
   await counted({ status: 'PARTIALLY_DEMONSTRATED', passed: 3 });

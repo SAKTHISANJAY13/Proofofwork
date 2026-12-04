@@ -376,6 +376,12 @@ function requestsFor(client, testId) {
       '/api/students/me/profile',
       '/api/students/me/skills',
       '/api/admin/evidence',
+      '/api/admin/stats',
+      '/api/admin/skills',
+      '/api/admin/users',
+      '/api/admin/audit-logs',
+      '/api/admin/operations',
+      '/api/admin/organizations',
       '/api/evidence/me',
       '/api/candidates?skill=strings',
       '/api/candidates?skill=cpp&status=ASSESSED',
@@ -456,6 +462,15 @@ describe('hidden challenge data', () => {
     // The intruders changed nothing.
     expect(await Challenge.countDocuments()).toBe(3);
   }, 120_000);
+
+  it('is not in what the administration pages list, even for an administrator', async () => {
+    for (const path of ['stats', 'skills', 'users', 'audit-logs?limit=50', 'operations']) {
+      const res = await admin.client.get(`/api/admin/${path}`);
+      expect(res.status, path).toBe(200);
+      expect(found(res.text), path).toEqual([]);
+      expect(res.text, path).not.toContain(SOURCE);
+    }
+  });
 
   it('is not repeated in the admin errors', () => {
     for (const res of ids.refusals) expect(found(res.text)).toEqual([]);

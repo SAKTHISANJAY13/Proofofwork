@@ -7,6 +7,7 @@ import {
   ROLES,
 } from '@proofwork/shared/constants';
 import { EMAIL_TEMPLATES } from '@proofwork/shared/queues';
+import { escapeRegExp } from '@proofwork/shared/text';
 import { AppError } from '../../lib/AppError.js';
 import { systemClock } from '../../lib/clock.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
@@ -57,8 +58,8 @@ export function createReviewService({ env, logger, clock = systemClock, emailQue
   async function getDetail(orgId) {
     const org = await Organization.findById(orgId).lean();
     if (!org) throw organizationNotFound();
-    const [members, history] = await Promise.all([
-      OrganizationMember.find({ orgId, role: ORG_ROLES.OWNER }).sort({ createdAt: 1 }).lean(),
+    const [memberships, history] = await Promise.all([
+      OrganizationMember.find({ orgId }).sort({ createdAt: 1 }).lean(),
       AuditLog.find({
         targetType: AUDIT_TARGET_TYPES.ORGANIZATION,
         targetId: orgId,
@@ -67,14 +68,14 @@ export function createReviewService({ env, logger, clock = systemClock, emailQue
         .sort({ at: 1, _id: 1 })
         .lean(),
     ]);
-    const users = await User.find({ _id: { $in: members.map((m) => m.userId) } })
-      .select('fullName email emailVerifiedAt')
+    const users = await User.find({ _id: { $in: memberships.map((m) => m.userId) } })
+      .select('fullName email emailVerifiedAt status')
       .lean();
     const byId = new Map(users.map((u) => [String(u._id), u]));
-    const owners = members
+    const members = memberships
       .map((member) => ({ member, user: byId.get(String(member.userId)) }))
       .filter(({ user }) => user);
-    return toAdminOrganizationDetail({ org, owners, history });
+    return toAdminOrganizationDetail({ org, members, history });
   }
 
   /**
@@ -143,9 +144,10 @@ export function createReviewService({ env, logger, clock = systemClock, emailQue
   }
 
   return {
-    /** The review queue: one status, oldest submission first. */
-    async list({ status, cursor, limit }) {
+    /** The review queue: one status, oldest submission first, optionally by name. */
+    async list({ status, q, cursor, limit }) {
       const filter = { status };
+      if (q) filter.name = new RegExp(escapeRegExp(q), 'i');
       if (cursor) {
         const { sortValue, id } = decodeCursor(env.TOKEN_HMAC_SECRET, CURSOR_SCOPE, cursor);
         const after = new Date(sortValue);

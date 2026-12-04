@@ -66,6 +66,7 @@ export const adminOrgIdParams = z
 export const adminListQuery = z
   .object({
     status: z.enum(Object.values(ORG_STATUS)).default(ORG_STATUS.PENDING),
+    q: z.string().trim().max(ORG_LIMITS.NAME_MAX).optional(),
     cursor: z.string().max(500).optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })

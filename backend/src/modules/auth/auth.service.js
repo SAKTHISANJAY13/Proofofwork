@@ -2,6 +2,7 @@ import { AuthToken, RefreshToken, Session, User } from '@proofwork/shared/models
 import {
   AUTH_LIFETIMES,
   AUTH_TOKEN_PURPOSE,
+  SELF_REGISTRATION_ROLES,
   SESSION_REVOKE_REASONS,
   USER_STATUS,
 } from '@proofwork/shared/constants';
@@ -173,6 +174,32 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
     );
   }
 
+  /**
+   * Suspend or reactivate an account (Phase 13), inside the caller's transaction. Only
+   * students and employers: an administrator's account is never matched. Suspending
+   * signs every device out and cancels unused password-reset links; reactivating
+   * restores nothing but the ability to sign in.
+   *
+   * @returns {Promise<boolean>} false (and nothing written) if no such account is in `from`
+   */
+  async function changeAccountStatus(userId, { from, to }, dbSession) {
+    const { matchedCount } = await User.updateOne(
+      { _id: userId, role: { $in: SELF_REGISTRATION_ROLES }, status: from },
+      // The counter conflicts with every guarded write of this account still running.
+      { $set: { status: to }, $inc: { dataVersion: 1 } },
+      { session: dbSession },
+    );
+    if (matchedCount !== 1) return false;
+    if (to === USER_STATUS.SUSPENDED) {
+      await revokeAllSessions(userId, SESSION_REVOKE_REASONS.SUSPENDED, dbSession);
+      await AuthToken.deleteMany(
+        { userId, purpose: AUTH_TOKEN_PURPOSE.RESET_PASSWORD, usedAt: null },
+        { session: dbSession },
+      );
+    }
+    return true;
+  }
+
   /** A new account and its verification token, or an E11000 error if the address is taken. */
   function createAccount({ email, passwordHash, fullName, role }) {
     return withTransaction(async (s) => {
@@ -224,6 +251,7 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
   return {
     createSession,
     revokeAllSessions,
+    changeAccountStatus,
 
     /**
      * Q1: identical outcome for new and existing emails. The password is always hashed

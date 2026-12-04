@@ -1,4 +1,4 @@
-import { ORG_STATUS } from '@proofwork/shared/constants';
+import { ORG_ROLES, ORG_STATUS } from '@proofwork/shared/constants';
 
 // Members see the reviewer's reason only while it applies.
 const NOTE_VISIBLE = new Set([ORG_STATUS.REJECTED, ORG_STATUS.SUSPENDED]);
@@ -77,10 +77,11 @@ export function toAdminOrganizationSummary(org) {
 /**
  * @param {object} data
  * @param {object} data.org
- * @param {Array<{ member: object, user: object }>} data.owners
+ * @param {Array<{ member: object, user: object }>} data.members
  * @param {object[]} data.history audit entries, oldest first
  */
-export function toAdminOrganizationDetail({ org, owners, history }) {
+export function toAdminOrganizationDetail({ org, members, history }) {
+  const owners = members.filter(({ member }) => member.role === ORG_ROLES.OWNER);
   return {
     ...toAdminOrganizationSummary(org),
     description: org.description ?? null,
@@ -92,6 +93,14 @@ export function toAdminOrganizationDetail({ org, owners, history }) {
       email: user.email,
       emailVerified: Boolean(user.emailVerifiedAt),
       joinedAt: member.createdAt,
+    })),
+    // Everyone, to see who can act. Administrators can't change memberships.
+    members: members.map(({ member, user }) => ({
+      userId: String(member.userId),
+      fullName: user.fullName,
+      email: user.email,
+      role: member.role,
+      accountStatus: user.status,
     })),
     history: history.map((entry) => ({
       action: entry.action,

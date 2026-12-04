@@ -78,6 +78,22 @@ function Review({ id }) {
         </ul>
       </Section>
 
+      <Section title="Members" description="Only the organization’s owners can change these.">
+        <ul className="divide-y divide-line">
+          {(org.members ?? []).map((member) => (
+            <li key={member.userId} className="py-2 text-sm">
+              <Link to={`/admin/users/${member.userId}`} className="text-accent hover:underline">
+                {member.fullName}
+              </Link>
+              <p className="text-xs break-all text-muted">
+                {member.email} · {member.role === 'OWNER' ? 'Owner' : 'Recruiter'}
+                {member.accountStatus === 'SUSPENDED' && ' · Account suspended'}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
       <ReviewActions organization={org} onDecided={setData} onOutOfDate={reload} />
 
       <Section title="History">

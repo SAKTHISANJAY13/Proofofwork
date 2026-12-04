@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–12 are complete (Phase 10 added the student dashboard, Phase 11 the employer discovery pages, Phase 12 organization shortlists, private notes and candidate comparison): authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Graded results become skill evidence, which students see on their profile and approved employers can search. `npm run evidence:rebuild` recalculates it (needed once for results stored before Phase 9; it only marks students, and the worker calculates). See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–13 are complete (Phase 10 added the student dashboard, Phase 11 the employer discovery pages, Phase 12 organization shortlists, private notes and candidate comparison, Phase 13 administration: users, audit log and an operations snapshot): authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Graded results become skill evidence, which students see on their profile and approved employers can search. `npm run evidence:rebuild` recalculates it (needed once for results stored before Phase 9; it only marks students, and the worker calculates). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -129,7 +129,7 @@ Then open http://localhost:5173:
 To try organizations:
 
 1. Create an **employer** account, verify it, and create an organization.
-2. Sign in with your administrator account (in a second browser or a private window) and approve it under **Review**.
+2. Sign in with your administrator account (in a second browser or a private window) and approve it under **Review**. The administrator's tabs also cover users (suspend and reactivate), skills (read only), evidence, operations (a snapshot, not monitoring: it needs a running worker to show one) and the audit log.
 3. As the owner, invite a colleague from **Members**, and open the invitation link printed in the worker terminal.
 
 To try challenges:

@@ -23,7 +23,11 @@ import {
   removeReferences,
 } from '../organizations/organizations.deletion.js';
 import { removeEvaluations, removeSubmissions } from '../submissions/submissions.deletion.js';
-import { removeEvidenceState, removeSkillEvidence } from '../evidence/evidence.deletion.js';
+import {
+  removeEvidenceState,
+  removeRebuildCursor,
+  removeSkillEvidence,
+} from '../evidence/evidence.deletion.js';
 import {
   clearShortlistReferences,
   removeShortlistingOf,
@@ -94,6 +98,8 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
   // Phase 9: what was derived from the results.
   { name: 'skillEvidence', run: removeSkillEvidence },
   { name: 'evidenceStates', run: removeEvidenceState },
+  // Phase 13: a rebuild in progress may stand at this account.
+  { name: 'evidenceRebuildCursor', run: removeRebuildCursor },
   // Phases 7 and 8: results first, then the submissions and their source code.
   { name: 'evaluations', run: removeEvaluations },
   { name: 'submissions', run: removeSubmissions },
@@ -120,8 +126,21 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
     run: async ({ userId, session }) => {
       await AuditLog.updateMany({ actorId: userId }, { $unset: { actorId: 1 } }, { session });
       await AuditLog.updateMany({ subjectId: userId }, { $unset: { subjectId: 1 } }, { session });
+      // A reason written about this person (a suspension) is about them: remove it.
       await AuditLog.updateMany(
-        { targetType: AUDIT_TARGET_TYPES.STUDENT, targetId: userId },
+        {
+          targetType: AUDIT_TARGET_TYPES.USER,
+          targetId: userId,
+          'details.reason': { $exists: true },
+        },
+        { $unset: { 'details.reason': 1 }, $set: { 'details.reasonRedacted': true } },
+        { session },
+      );
+      await AuditLog.updateMany(
+        {
+          targetType: { $in: [AUDIT_TARGET_TYPES.STUDENT, AUDIT_TARGET_TYPES.USER] },
+          targetId: userId,
+        },
         { $unset: { targetId: 1 } },
         { session },
       );

@@ -66,11 +66,20 @@ import { createNotesService } from './modules/candidates/notes.service.js';
 import { createShortlistController } from './modules/candidates/shortlist.controller.js';
 import { createShortlistRouter } from './modules/candidates/shortlist.routes.js';
 import { createShortlistService } from './modules/candidates/shortlist.service.js';
+import { createAdminController } from './modules/admin/admin.controller.js';
+import { createAdminRouters } from './modules/admin/admin.routes.js';
+import { createAuditQueries } from './modules/admin/audit.service.js';
+import { createAdminOverview } from './modules/admin/overview.service.js';
+import { createOperationsService } from './modules/admin/operations.service.js';
+import { createAdminUsers } from './modules/admin/users.service.js';
 
 /** Routes under this path parse their own, larger bodies, after authorization. */
 const ADMIN_CHALLENGES = '/api/admin/challenges';
 /** Submitting parses its own body too, after authorization and rate limits. */
 const SUBMISSIONS = '/api/submissions';
+/** An administrator's user search is a name or an email address: not for the logs. */
+const maskUserSearch = (url) =>
+  typeof url === 'string' ? url.replace(/^(\/api\/admin\/users\/?\?).*$/i, '$1[redacted]') : url;
 
 /**
  * Build the Express application. It does not listen on a port and does not connect
@@ -85,6 +94,8 @@ const SUBMISSIONS = '/api/submissions';
  * @param {{ enqueue: Function }} deps.emailQueue
  * @param {{ deliver: (submissionId: string) => Promise<void> }} deps.submissionQueue
  * @param {{ request: (challengeVersionId: string) => Promise<void> }} deps.validationQueue
+ * @param {{ workers: () => Promise<object[]>, queues: () => Promise<object> }}
+ *   deps.operations what the admin operations page reads from Redis
  * @param {import('ioredis').Redis | null} [deps.rateLimitRedis] null → in-memory store
  * @param {{ now: () => Date }} [deps.clock]
  * @param {object} [deps.deletionSteps] override (tests only)
@@ -96,6 +107,7 @@ export function createApp({
   emailQueue,
   submissionQueue,
   validationQueue,
+  operations,
   rateLimitRedis = null,
   clock = systemClock,
   deletionSteps,
@@ -115,7 +127,7 @@ export function createApp({
       // "request errored" and 4xx/5xx. Express route params are masked too.
       serializers: {
         req(req) {
-          const url = maskSensitiveUrl(req.url);
+          const url = maskUserSearch(maskSensitiveUrl(req.url));
           if (url !== req.url) req.query = {};
           req.url = url;
           // Copy before editing: this object is the live request's headers.
@@ -254,6 +266,7 @@ export function createApp({
         rebuild: createEvidenceRebuild({ clock }),
       }),
       authenticate,
+      limits,
     }),
   );
   const shortlistService = createShortlistService({ env, clock });
@@ -290,6 +303,22 @@ export function createApp({
       authenticate,
     }),
   );
+
+  const adminRouters = createAdminRouters({
+    controller: createAdminController({
+      users: createAdminUsers({ env, clock, auth: authService }),
+      overview: createAdminOverview(),
+      audit: createAuditQueries({ env }),
+      operations: createOperationsService({ clock, health, probe: operations }),
+    }),
+    authenticate,
+    limits,
+  });
+  app.use('/api/admin/stats', adminRouters.stats);
+  app.use('/api/admin/skills', adminRouters.skills);
+  app.use('/api/admin/users', adminRouters.users);
+  app.use('/api/admin/audit-logs', adminRouters.audit);
+  app.use('/api/admin/operations', adminRouters.operations);
 
   app.use(notFound);
   app.use(errorHandler(logger));

@@ -12,7 +12,7 @@ const systemClock = Object.freeze({ now: () => new Date() });
  * MongoDB connection the caller opened, and its own Redis connection that fails fast
  * rather than holding commands while Redis is away.
  */
-export function createSubmissionRecovery({ env, logger, clock = systemClock }) {
+export function createSubmissionRecovery({ env, logger, clock = systemClock, onSuccess }) {
   let connection;
   let producer;
   let loop;
@@ -39,7 +39,10 @@ export function createSubmissionRecovery({ env, logger, clock = systemClock }) {
         logger,
       });
       loop = createLoop({
-        task: sweep,
+        task: async () => {
+          await sweep();
+          onSuccess?.();
+        },
         intervalMs: env.SWEEP_INTERVAL_MS,
         onError: (err) => logger.error({ err: err.message }, 'Submission sweep failed'),
       });

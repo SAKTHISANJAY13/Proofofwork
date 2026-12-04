@@ -12,10 +12,16 @@ import { formatDateTime } from '../../../utils/formatDate.js';
 import { useAuth } from '../../auth/useAuth.js';
 import { evidenceAdminApi } from '../evidenceApi.js';
 
+const REBUILD_STATE = {
+  PENDING: 'waiting for the worker',
+  RUNNING: 'in progress',
+  COMPLETED: 'rebuild finished',
+};
+
 function Overview() {
   const { data, error, loading, reload } = useResource(evidenceAdminApi.overview);
   const [recalculate, { submitting, error: failed }] = useSubmit(evidenceAdminApi.recalculate);
-  const [marked, setMarked] = useState(null);
+  const [requested, setRequested] = useState(false);
 
   async function onRecalculate() {
     if (
@@ -25,12 +31,11 @@ function Overview() {
     ) {
       return;
     }
-    setMarked(null);
+    setRequested(false);
     const res = await recalculate();
-    if (res.ok) {
-      setMarked(res.result.marked);
-      reload();
-    }
+    if (res.ok) setRequested(true);
+    // Also after a refusal: one may already be under way.
+    reload();
   }
 
   if (!data) {
@@ -40,7 +45,8 @@ function Overview() {
       <ErrorState title="Couldn't load evidence status" error={error} onRetry={reload} />
     );
   }
-  const { students } = data;
+  const { students, rebuild } = data;
+  const running = Boolean(rebuild) && rebuild.status !== 'COMPLETED';
   return (
     <>
       {error && (
@@ -68,12 +74,24 @@ function Overview() {
         </dl>
         <div className="mt-5 space-y-3">
           {failed && <Alert tone="error">{errorMessage(failed)}</Alert>}
-          {marked !== null && (
+          {requested && (
             <Alert tone="success">
-              {marked} {marked === 1 ? 'student' : 'students'} marked for recalculation.
+              Requested. The worker marks students in batches. Refresh to see progress.
             </Alert>
           )}
-          <Button variant="secondary" loading={submitting} onClick={onRecalculate}>
+          {rebuild && (
+            <p className="text-sm text-muted">
+              Last full recalculation, requested {formatDateTime(rebuild.requestedAt)}:{' '}
+              {REBUILD_STATE[rebuild.status]}. Marked {rebuild.marked} of {rebuild.total}
+              {rebuild.failed > 0 && `; ${rebuild.failed} couldn’t be marked, so ask again`}.
+            </p>
+          )}
+          <Button
+            variant="secondary"
+            loading={submitting}
+            disabled={running}
+            onClick={onRecalculate}
+          >
             Recalculate all
           </Button>
         </div>

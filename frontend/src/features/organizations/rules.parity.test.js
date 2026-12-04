@@ -112,12 +112,13 @@ describe('the fake organization backend matches the server’s responses', () =>
   it('admin review detail, owners and history', () => {
     const real = toAdminOrganizationDetail({
       org: { _id: 'o' },
-      owners: [{ member: { userId: 'u' }, user }],
+      members: [{ member: { userId: 'u', role: 'OWNER' }, user }],
       history: [{ action: 'ORG_CREATED' }],
     });
     const fake = reviewOrg();
     expect(keys(fake)).toEqual(keys(real));
     expect(keys(fake.owners[0])).toEqual(keys(real.owners[0]));
+    expect(keys(fake.members[0])).toEqual(keys(real.members[0]));
     expect(keys(fake.history[0])).toEqual(keys(real.history[0]));
   });
 });

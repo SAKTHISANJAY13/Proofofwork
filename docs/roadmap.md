@@ -134,10 +134,11 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Before real users:** a retention and access-request policy for notes.
 - **Exit:** `e2e/tests/shortlist.spec.js`. (A pending organization being locked out is proven by API and frontend tests, not end to end.)
 
-### Phase 13 — Admin
-- Admin UI: stats, users, skills, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log. (Organization review was built in Phase 5, challenge management in Phase 6.)
-- User suspension must handle an organization whose owners are all suspended: nobody else can manage it.
-- **Exit:** admin authorization tests; audit records for every sensitive action.
+### Phase 13 — Admin management and operations ✅
+- **Delivered:** admin navigation and dashboard; user search, suspension and reactivation; organization name search and member list; read-only skill view; full evidence recalculation in the worker with progress; worker heartbeat and an operations page; read-only audit log.
+- **Decisions:** P13-1 to P13-4 (open-decisions.md).
+- **Deferred:** skill editing; retroactive re-tag, regrade, requeue and an audited source-code view; never-verified account cleanup; failed-email history; bulk actions; admin role management; charts and alerting.
+- **Exit:** admin authorization tests (`authzMatrix.test.js`); audit entries for every new action; `e2e/tests/admin.spec.js`.
 
 ### Phase 14 — Quality & deployment
 - Security review (`/security-review`), dependency audit, performance pass (10k seeded candidates), accessibility pass.

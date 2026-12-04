@@ -130,6 +130,10 @@ submissionSchema.index(
 // The sweeper: submissions due for delivery, and expired leases.
 submissionSchema.index({ state: 1, 'dispatch.nextAttemptAt': 1 });
 submissionSchema.index({ state: 1, 'lease.expiresAt': 1 });
+// Walking the students who have graded work, in id order (evidence rebuild).
+submissionSchema.index({ state: 1, studentId: 1 });
+// The oldest one waiting, for the admin operations page.
+submissionSchema.index({ state: 1, createdAt: 1 });
 
 // ---------------------------------------------------------------------------
 // Guards. They apply to everything done through this model; `bulkWrite`,

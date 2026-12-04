@@ -3,6 +3,7 @@ import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createGrading } from './evaluation/runtime.js';
 import { createEvidenceUpdates } from './evidence/index.js';
+import { createHeartbeat, sandboxProbe } from './heartbeat/index.js';
 import { createShutdown } from './lifecycle.js';
 import { createQueueConsumers } from './queues/index.js';
 import { createSubmissionRecovery } from './submissions/index.js';
@@ -33,14 +34,26 @@ const consumers = createQueueConsumers({
   logger,
   ...grading?.consumers,
 });
-const recovery = env.WORKER_ROLES.includes('jobs')
-  ? createSubmissionRecovery({ env, logger })
+// Says this process is alive, for the admin operations page.
+const heartbeat = env.REDIS_URL
+  ? createHeartbeat({
+      redisUrl: env.REDIS_URL,
+      roles: env.WORKER_ROLES,
+      sandbox: sandboxProbe(env.WORKER_ROLES, grading?.health),
+      logger,
+    })
   : null;
-const evidence = env.WORKER_ROLES.includes('jobs') ? createEvidenceUpdates({ env, logger }) : null;
+const recovery = env.WORKER_ROLES.includes('jobs')
+  ? createSubmissionRecovery({ env, logger, onSuccess: () => heartbeat?.succeeded('recovery') })
+  : null;
+const evidence = env.WORKER_ROLES.includes('jobs')
+  ? createEvidenceUpdates({ env, logger, onSuccess: () => heartbeat?.succeeded('evidence') })
+  : null;
 
 const shutdown = createShutdown({
   logger,
   tasks: [
+    () => heartbeat?.stop(),
     () => recovery?.stop(),
     () => evidence?.stop(),
     () => consumers.stop(),
@@ -64,4 +77,5 @@ if (usesDb) {
 await consumers.start();
 recovery?.start();
 evidence?.start();
+heartbeat?.start();
 logger.info('Worker started');

@@ -169,6 +169,15 @@ export const reviewOrg = (over = {}) => ({
       joinedAt: '2026-11-20T10:00:00Z',
     },
   ],
+  members: [
+    {
+      userId: 'u2',
+      fullName: 'Grace Hopper',
+      email: 'grace@example.com',
+      role: 'OWNER',
+      accountStatus: 'ACTIVE',
+    },
+  ],
   history: [{ action: 'ORG_CREATED', at: '2026-11-20T10:00:00Z', reason: null }],
   ...over,
 });

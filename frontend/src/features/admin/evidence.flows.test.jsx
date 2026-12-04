@@ -20,11 +20,21 @@ const open = (routes) => {
 };
 
 describe('/admin/evidence', () => {
-  it('shows the counts and recalculates only after confirmation, sending nothing', async () => {
+  it('shows the counts and asks for a recalculation only after confirmation', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    let rebuild = null;
     const fake = open({
-      'GET /admin/evidence': () => ok(overview),
-      'POST /admin/evidence/recalculate': () => ok({ marked: 5 }, 202),
+      'GET /admin/evidence': () => ok({ ...overview, rebuild }),
+      'POST /admin/evidence/recalculate': () => {
+        rebuild = {
+          status: 'RUNNING',
+          total: 5,
+          marked: 2,
+          failed: 0,
+          requestedAt: '2026-12-01T10:00:00Z',
+        };
+        return ok({ rebuild }, 202);
+      },
     });
     expect(await screen.findByText('2 available (too few)')).toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Recalculate all' });
@@ -32,8 +42,25 @@ describe('/admin/evidence', () => {
     expect(fake.count('POST /admin/evidence/recalculate')).toBe(0);
     confirm.mockReturnValue(true);
     fireEvent.click(button);
-    expect(await screen.findByText('5 students marked for recalculation.')).toBeInTheDocument();
+    expect(await screen.findByText(/in progress. Marked 2 of 5/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recalculate all' })).toBeDisabled();
     expect(fake.calls.find((c) => c.method === 'POST').body).toEqual({});
+  });
+
+  it('reports a finished rebuild with its counts, without claiming everyone was marked', async () => {
+    const rebuild = {
+      status: 'COMPLETED',
+      total: 5,
+      marked: 3,
+      failed: 2,
+      requestedAt: '2026-12-01T10:00:00Z',
+    };
+    open({ 'GET /admin/evidence': () => ok({ ...overview, rebuild }) });
+    expect(
+      await screen.findByText(/rebuild finished. Marked 3 of 5; 2 couldn’t be marked/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/every student marked/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recalculate all' })).toBeEnabled();
   });
 
   it('offers to retry after a failure', async () => {

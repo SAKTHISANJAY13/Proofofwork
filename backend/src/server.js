@@ -5,6 +5,7 @@ import { createRedis, getRedisState, pingRedis, waitForRedis } from './config/re
 import { createEmailQueue } from './lib/emailQueue.js';
 import { createSubmissionQueue } from './lib/submissionQueue.js';
 import { createValidationQueue } from './lib/validationQueue.js';
+import { createOperationsProbe } from './lib/operationsProbe.js';
 import { createApp } from './app.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -35,6 +36,7 @@ await waitForRedis(redis, 5000);
 const emailQueue = createEmailQueue(redis);
 const submissionQueue = createSubmissionQueue(redis);
 const validationQueue = createValidationQueue(redis);
+const operations = createOperationsProbe(redis);
 
 const app = createApp({
   env,
@@ -48,6 +50,7 @@ const app = createApp({
   emailQueue,
   submissionQueue,
   validationQueue,
+  operations,
   rateLimitRedis: redis,
 });
 
@@ -79,6 +82,7 @@ async function shutdown(signal) {
     await emailQueue.close();
     await submissionQueue.close();
     await validationQueue.close();
+    await operations.close();
     redis.disconnect();
     await disconnectDb();
     logger.info('API stopped cleanly');

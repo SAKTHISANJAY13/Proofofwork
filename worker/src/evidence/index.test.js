@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EvidenceState } from '@proofwork/shared/models';
+import { EvidenceRebuild, EvidenceState } from '@proofwork/shared/models';
 import { recalculateEvidence } from '@proofwork/shared/evidence';
 import { connectTestDb, createTestClock, disconnectTestDb, recordingLogger } from '../test/db.js';
-import { createEvidenceSweep } from './index.js';
+import { createEvidenceSweep, createEvidenceUpdates } from './index.js';
 
 beforeAll(connectTestDb);
 afterAll(disconnectTestDb);
@@ -64,5 +64,33 @@ describe('the evidence sweep', () => {
     });
     expect(await sweep()).toBe(1);
     expect(seen).toBe(1);
+  });
+});
+
+describe('the evidence loop', () => {
+  it('still recalculates when the rebuild step fails, and reports the failure', async () => {
+    await dueStates(2);
+    const spy = vi.spyOn(EvidenceRebuild, 'findOne').mockImplementation(() => {
+      throw new TypeError('SECRET_DETAIL');
+    });
+    const { logger, lines } = recordingLogger();
+    const onSuccess = vi.fn();
+    const updates = createEvidenceUpdates({
+      env: { EVIDENCE_INTERVAL_MS: 600_000 },
+      logger,
+      clock,
+      onSuccess,
+    });
+    updates.start();
+    try {
+      await vi.waitFor(() => expect(onSuccess).toHaveBeenCalled(), { timeout: 10_000 });
+    } finally {
+      await updates.stop();
+      spy.mockRestore();
+    }
+    expect(await pending()).toBe(0);
+    expect(lines.join('')).toContain('Evidence rebuild failed');
+    expect(lines.join('')).toContain('TypeError');
+    expect(lines.join('')).not.toContain('SECRET_DETAIL');
   });
 });

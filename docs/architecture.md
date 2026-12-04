@@ -69,7 +69,7 @@ proofwork/
 │       │   ├── submissions/     # ✅ submit, history, detail, pinned version, retry
 │       │   ├── evidence/        # ✅ own evidence, admin status, recalculation requests
 │       │   ├── candidates/      # ✅ discovery, shortlist, private notes; other filters and sorting deferred
-│       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
+│       │   └── admin/           # Phase 13: accounts, counts, skills, audit and operations views (owns no collection)
 │       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
 │       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, seedChallenges, reconcileClaimCounts, seed/
 │       ├── app.js               # builds the Express app (no listen; testable)
@@ -244,7 +244,8 @@ worker/src/index.js
   reads WORKER_ROLES ("execution", "jobs", or both)
   jobs      → Worker('email', emailProcessor, {concurrency: 2})                 ✅
               recovery sweep on a timer (SWEEP_INTERVAL_MS)                     ✅
-              evidence loop (a timer over MongoDB; no queue)
+              evidence loop (a timer over MongoDB; no queue), rebuild batches    ✅
+  any       → heartbeat in Redis every 15 s, expiring after 45 s                ✅
   execution → only with a sandbox configured:
               Worker('evaluation') and Worker('validation'), paused while the sandbox
               can't be used; validation sweep and container cleanup on timers      ✅
@@ -263,6 +264,8 @@ worker/src/index.js
 **One exception: email links.** A link needs the raw single-use token, and the database stores only its hash. Email jobs therefore carry the token **encrypted** (AES-256-GCM with `JOB_PAYLOAD_KEY`, which only the API and the jobs worker hold). Redis sees ciphertext only, and jobs are removed once finished (decision E). The shared zod schema rejects any other field, including a plaintext email address or token.
 
 **Execution layers.** `sandbox/` states what happened in one container (report, output, exit); `execution/` turns that into a classified result and throws on platform failures; `evaluation/` and `validation/` load data, compare outputs and record results. Expected outputs are compared **outside** the sandbox, which never sees them. No stand-in executor ships in the product. Details: [execution-security.md](execution-security.md).
+
+**Heartbeat (Phase 13).** `ops:heartbeat:<random id>` holds the worker's roles, start time, sandbox state from its existing health check, and when the recovery and evidence loops last finished. It is read only by `GET /api/admin/operations`. It is a sign of life, not monitoring: nothing alerts, nothing is kept as history, and it names no machine or process.
 
 ## 7. Data flow summary
 

@@ -319,6 +319,15 @@ const MATRIX = [
   ['post', `/api/admin/organizations/${NO_ID}/reject`, {}, adminOnly(400)],
   ['post', `/api/admin/organizations/${NO_ID}/suspend`, {}, adminOnly(400)],
   ['post', `/api/admin/organizations/${NO_ID}/reactivate`, {}, adminOnly(404)],
+  // ---- Phase 13: administration ----
+  ['get', '/api/admin/stats', undefined, adminOnly(200)],
+  ['get', '/api/admin/skills', undefined, adminOnly(200)],
+  ['get', '/api/admin/operations', undefined, adminOnly(200)],
+  ['get', '/api/admin/audit-logs', undefined, adminOnly(200)],
+  ['get', '/api/admin/users', undefined, adminOnly(200)],
+  ['get', `/api/admin/users/${NO_ID}`, undefined, adminOnly(404)],
+  ['post', `/api/admin/users/${NO_ID}/suspend`, { reason: 'x' }, adminOnly(404)],
+  ['post', `/api/admin/users/${NO_ID}/reactivate`, {}, adminOnly(404)],
   // ---- Phase 6: published challenges (any signed-in user) ----
   ['get', '/api/challenges', undefined, signedIn(200)],
   ['get', '/api/challenges/no-such-challenge', undefined, signedIn(404)],

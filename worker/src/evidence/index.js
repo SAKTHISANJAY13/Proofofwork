@@ -7,6 +7,7 @@ import {
   findDueEvidence,
   recalculateEvidence,
   recordRecalculationFailure,
+  runRebuildBatch,
 } from '@proofwork/shared/evidence';
 import { createLoop } from '../submissions/loop.js';
 
@@ -48,13 +49,42 @@ export function createEvidenceSweep({
   };
 }
 
-export function createEvidenceUpdates({ env, logger, clock = systemClock }) {
+/** One batch of an administrator's "recalculate everyone", if one is unfinished. */
+export function createRebuildStep({ clock, logger, stopping, batch }) {
+  return async function step() {
+    const result = await runRebuildBatch({
+      now: () => clock.now(),
+      batch,
+      stopping,
+      // Names and codes only: no student, no message.
+      onFailure: (err) =>
+        logger.error({ err: err?.name, code: err?.code }, 'Could not mark a student'),
+    });
+    if (result?.done) logger.info('Evidence rebuild finished marking');
+    return result;
+  };
+}
+
+/**
+ * @param {object} options
+ * @param {() => void} [options.onSuccess] after a turn that completed
+ */
+export function createEvidenceUpdates({ env, logger, clock = systemClock, onSuccess }) {
   let stopped = false;
   const sweep = createEvidenceSweep({ clock, logger, stopping: () => stopped });
+  const rebuild = createRebuildStep({ clock, logger, stopping: () => stopped });
   const loop = createLoop({
     task: async () => {
+      // One batch of marks, then everyone due: a large rebuild never starves new results.
+      // A failing rebuild must not hold up the evidence of students already due.
+      try {
+        await rebuild();
+      } catch (err) {
+        logger.error({ err: err.name, code: err.code }, 'Evidence rebuild failed');
+      }
       const updated = await sweep();
       if (updated > 0) logger.info({ students: updated }, 'Evidence recalculated');
+      onSuccess?.();
     },
     intervalMs: env.EVIDENCE_INTERVAL_MS,
     onError: (err) => logger.error({ err: err.name, code: err.code }, 'Evidence sweep failed'),

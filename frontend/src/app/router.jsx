@@ -22,6 +22,8 @@ import {
   ComparePage,
   ShortlistPage,
 } from './candidatePages.jsx';
+import { AuditPage, OperationsPage, SkillsPage, UserPage, UsersPage } from './adminPages.jsx';
+import AdminLayout from '../features/admin/AdminLayout.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
 import EvidenceAdminPage from '../features/admin/pages/EvidenceAdminPage.jsx';
@@ -122,17 +124,27 @@ export const routes = [
           {
             element: <RequireRole roles={['ADMIN']} />,
             children: [
-              { path: 'admin', element: <AdminHomePage /> },
-              { path: 'admin/evidence', element: <EvidenceAdminPage /> },
-              { path: 'admin/organizations', element: <ReviewListPage /> },
-              { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
-              { path: 'admin/challenges', element: <ChallengesPage /> },
-              { path: 'admin/challenges/new', element: <NewChallengePage /> },
-              { path: 'admin/challenges/:id', element: <ChallengeOverviewPage /> },
-              { path: 'admin/challenges/:id/edit', element: <EditDraftPage /> },
-              { path: 'admin/challenges/:id/tests/new', element: <TestCasePage /> },
-              { path: 'admin/challenges/:id/tests/:testId', element: <TestCasePage /> },
-              { path: 'admin/challenges/:id/versions/:number', element: <VersionPage /> },
+              {
+                element: <AdminLayout />,
+                children: [
+                  { path: 'admin', element: <AdminHomePage /> },
+                  { path: 'admin/evidence', element: <EvidenceAdminPage /> },
+                  { path: 'admin/organizations', element: <ReviewListPage /> },
+                  { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
+                  { path: 'admin/challenges', element: <ChallengesPage /> },
+                  { path: 'admin/challenges/new', element: <NewChallengePage /> },
+                  { path: 'admin/challenges/:id', element: <ChallengeOverviewPage /> },
+                  { path: 'admin/challenges/:id/edit', element: <EditDraftPage /> },
+                  { path: 'admin/challenges/:id/tests/new', element: <TestCasePage /> },
+                  { path: 'admin/challenges/:id/tests/:testId', element: <TestCasePage /> },
+                  { path: 'admin/challenges/:id/versions/:number', element: <VersionPage /> },
+                  { path: 'admin/users', element: <UsersPage /> },
+                  { path: 'admin/users/:id', element: <UserPage /> },
+                  { path: 'admin/skills', element: <SkillsPage /> },
+                  { path: 'admin/operations', element: <OperationsPage /> },
+                  { path: 'admin/audit', element: <AuditPage /> },
+                ],
+              },
             ],
           },
         ],

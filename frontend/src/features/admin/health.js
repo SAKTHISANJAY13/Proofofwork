@@ -1,0 +1,23 @@
+/**
+ * What in an operations snapshot deserves a look. A backlog alone is not listed:
+ * waiting work is normal. An unreadable part is reported as unknown, never as fine.
+ */
+export function healthNotes({ api, workers, submissions, evidence }) {
+  const notes = [];
+  if (api.database === 'down') notes.push('The API can’t reach the database.');
+  if (api.redis === 'down') notes.push('The API can’t reach Redis.');
+  if (!workers) notes.push('Worker status is unknown.');
+  else if (workers.length === 0) notes.push('No worker has been seen recently.');
+  else {
+    const states = workers.map((w) => w.sandbox).filter(Boolean);
+    if (!states.includes('ready')) notes.push('No worker reports a usable sandbox.');
+  }
+  if (submissions?.internalErrors > 0) {
+    notes.push(`Submissions that couldn’t be graded: ${submissions.internalErrors}.`);
+  }
+  if (submissions?.leaseExpired > 0) {
+    notes.push(`Submissions with an expired lease: ${submissions.leaseExpired}.`);
+  }
+  if (evidence?.failing > 0) notes.push(`Evidence calculations failing: ${evidence.failing}.`);
+  return notes;
+}

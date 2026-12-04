@@ -26,7 +26,7 @@ Every other verdict (`WRONG_ANSWER`, `COMPILATION_ERROR`, `TIME_LIMIT_EXCEEDED`,
 
 ## 2. Effective skills of a submission
 
-The tags in the submission's snapshot (the version it was sent for) plus the language's skill (`cpp17` → C++, E3). A new version changes nothing for earlier submissions. Difficulty also comes from the snapshot. Retroactive re-tags (E6) arrive with Phase 13.
+The tags in the submission's snapshot (the version it was sent for) plus the language's skill (`cpp17` → C++, E3). A new version changes nothing for earlier submissions. Difficulty also comes from the snapshot. Retroactive re-tags (E6) are not built (P13-4).
 
 ## 3. Stored facts per (student, skill)
 
@@ -78,6 +78,8 @@ There is no status history yet.
 | A skill is retired or reactivated by seeding | Every student is marked due |
 | An administrator or `npm run evidence:rebuild` asks | The named student, or everyone with results, is marked due and moved to the active rules version (audited) |
 | Claim, publish, validate, archive | Nothing to recalculate: applied when reading |
+
+**How "everyone" runs (Phase 13).** The command marks them itself. An administrator's request is stored (`evidenceRebuilds`) and the jobs worker marks 100 students per turn, in id order, before recalculating those due. Progress is saved only if no other worker saved it first; a stop or crash repeats a batch, which is harmless. A student who can't be marked is counted as failed and skipped, so ask again. "Completed" means everyone has been **marked**; calculation follows. The rules are unchanged.
 
 The jobs worker looks for due students every `EVIDENCE_INTERVAL_MS`. Per student, **one transaction**: take the state document (the first write), read the completed submissions, evaluations, validated versions and skills, replace that student's rows, record `appliedRevision`. There is no queue and Redis is not involved.
 

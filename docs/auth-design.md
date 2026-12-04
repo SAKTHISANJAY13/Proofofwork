@@ -163,6 +163,18 @@ The `authenticate` middleware, on every protected request:
 
 Steps 2 and 3 cost two indexed lookups per request. In return, logout, password changes, suspension and deletion take effect **on the next request** instead of when the access token expires. This extends ADR-10 to cover the session too.
 
+### 5.1 Suspension (Phase 13)
+
+An administrator suspends a **student or employer** with a reason, in one transaction: the acting administrator is guarded; the account moves `ACTIVE` → `SUSPENDED` (also bumping `dataVersion`, so guarded writes still in flight conflict and then fail); every session is revoked (`SUSPENDED`); unused password-reset tokens are deleted; every pending, unexpired organization invitation the account created is revoked (P13-5); the action is audited.
+
+- Access and refresh tokens stop on the next request. Sign-in answers `403 ACCOUNT_SUSPENDED` (only after a correct password). Forgot-password stays silent.
+- The account disappears from discovery, shortlists and its public link, which check status live.
+- Reactivation allows signing in again; no session and no revoked invitation is restored.
+- Accepted, expired and already revoked invitations are left unchanged. An invitation accepted before the suspension commits stays accepted, and that membership is not removed.
+- **Administrators can never be suspended**, so the last one can't be locked out. No endpoint changes a role.
+- An owner may be suspended even if no other active owner remains; the admin page warns and links to organization suspension.
+- Known limits: a suspended person can't delete their own account (an operator has to be asked), and a co-owner's deletion still counts a suspended owner as an owner. No email is sent.
+
 ## 6. Registration and email (Q1, decision E)
 
 ### 6.1 Registration never reveals whether an email exists
@@ -371,8 +383,9 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Shortlist & notes (edit a note: its author only) | — | ✗ | ✓ | ✓ (+ delete any note) | ✗ |
 | Read published challenges | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Write, publish and archive challenges; read hidden tests and reference solutions | — | — | — | — | ✓ |
-| Regrade (Phase 13) | — | — | — | — | ✓ |
-| View any source code | own only | ✗ | ✗ | ✗ | not built (Phase 13, audited) |
+| List accounts, suspend and reactivate, read the audit log and operations | — | — | — | — | ✓ |
+| Regrade (not built) | — | — | — | — | ✓ |
+| View any source code | own only | ✗ | ✗ | ✗ | not built (would be audited) |
 
 ## 9. Rate limiting (Redis-backed `express-rate-limit`)
 
@@ -399,9 +412,10 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Organization invites | 20 / day | organization (from the verified membership) | reject (503) | implemented |
 | `POST /invites/preview` | 30 / 15 min | IP | reject (503) | implemented |
 | `POST /invites/accept` | 10 / 15 min | user | reject (503) | implemented |
+| Admin: suspend, reactivate, recalculate | 30 / min | user | reject (503) | implemented |
 | Everything else | 300 / min | user or IP | allow | not yet built |
 
-Admin routes, including challenge management, have no limit of their own: they are reachable only by administrators (P6-14).
+Other admin routes, including challenge management and every admin read, have no limit of their own: they are reachable only by administrators (P6-14).
 
 **Why limits reject requests when Redis is down.** The library passes store errors to `next(err)` instead of throwing. The wrapper turns those into `503`, so taking Redis down can't switch brute-force protection off. A limit that's exceeded answers `429 RATE_LIMITED` with `Retry-After`.
 

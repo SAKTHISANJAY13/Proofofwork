@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SANDBOX_STATE } from '../constants/index.js';
 
 /** Queue names. One definition so producer (API) and consumer (worker) can't drift. */
 export const QUEUES = Object.freeze({
@@ -186,3 +187,20 @@ export const deliverEvaluationJob = (queue, submissionId, { timeoutMs }) =>
 /** `ensureValidationJob` with a ceiling. */
 export const deliverValidationJob = (queue, challengeVersionId, { timeoutMs }) =>
   answeredWithin(timeoutMs, () => ensureValidationJob(queue, challengeVersionId));
+
+// ---------------------------------------------------------------------------
+// Worker heartbeat (Phase 13)
+// ---------------------------------------------------------------------------
+
+const time = z.iso.datetime().nullable();
+
+/** Everything a heartbeat may say: no host, process, socket, image or environment. */
+export const heartbeatSchema = z.strictObject({
+  roles: z.array(z.enum(['execution', 'jobs'])),
+  startedAt: z.iso.datetime(),
+  at: z.iso.datetime(),
+  /** null: this worker has no execution role. */
+  sandbox: z.enum(Object.values(SANDBOX_STATE)).nullable(),
+  /** When each loop of the jobs role last finished a turn without failing. */
+  loops: z.strictObject({ recovery: time, evidence: time }),
+});

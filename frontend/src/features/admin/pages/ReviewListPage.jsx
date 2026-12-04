@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
@@ -11,7 +11,9 @@ import { useResource } from '../../../hooks/useResource.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
 import { formatDate } from '../../../utils/formatDate.js';
+import { ORG_LIMITS } from '../../organizations/validation.js';
 import { reviewApi } from '../api.js';
+import SearchForm from '../components/SearchForm.jsx';
 
 const STATUS_OPTIONS = Object.entries(ORG_STATUS_LABELS).map(([value, label]) => ({
   value,
@@ -25,13 +27,13 @@ const EMPTY_TEXT = {
   SUSPENDED: 'No suspended organizations.',
 };
 
-function Queue({ status }) {
-  const load = useCallback((options) => reviewApi.list({ status }, options), [status]);
+function Queue({ status, q }) {
+  const load = useCallback((options) => reviewApi.list({ status, q }, options), [status, q]);
   const { data: queue, error, loading, reload, setData } = useResource(load);
   const [loadMore, more] = useSubmit(reviewApi.list);
 
   async function onMore() {
-    const res = await loadMore({ status, cursor: queue.nextCursor });
+    const res = await loadMore({ status, q, cursor: queue.nextCursor });
     if (!res.ok) return;
     setData((current) => ({
       items: [...current.items, ...res.result.items],
@@ -47,7 +49,11 @@ function Queue({ status }) {
     );
   }
   if (queue.items.length === 0) {
-    return <p className="text-sm text-muted">{EMPTY_TEXT[status]}</p>;
+    return (
+      <p className="text-sm text-muted">
+        {q ? 'No organizations with that name have this status.' : EMPTY_TEXT[status]}
+      </p>
+    );
   }
 
   return (
@@ -94,6 +100,7 @@ export default function ReviewListPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get('status');
   const status = requested && requested in ORG_STATUS_LABELS ? requested : 'PENDING';
+  const [q, setQ] = useState('');
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -101,6 +108,12 @@ export default function ReviewListPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Organization review</h1>
         <p className="mt-1 text-sm text-muted">Oldest submissions come first.</p>
       </header>
+      <SearchForm
+        id="review-search"
+        label="Organization name"
+        maxLength={ORG_LIMITS.NAME_MAX}
+        onSearch={setQ}
+      />
       <Select
         id="review-status"
         label="Status"
@@ -109,7 +122,7 @@ export default function ReviewListPage() {
         value={status}
         onChange={(event) => setParams({ status: event.target.value }, { replace: true })}
       />
-      <Queue key={status} status={status} />
+      <Queue key={`${status}|${q}`} status={status} q={q} />
     </div>
   );
 }

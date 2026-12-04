@@ -21,5 +21,8 @@ const auditLogSchema = new mongoose.Schema({
 auditLogSchema.index({ action: 1, at: -1 });
 auditLogSchema.index({ targetType: 1, targetId: 1, at: -1 });
 auditLogSchema.index({ actorId: 1, at: -1 });
+// The admin audit view: everything, newest first; and what was done to a person.
+auditLogSchema.index({ at: -1, _id: -1 });
+auditLogSchema.index({ subjectId: 1, at: -1 });
 
 export const AuditLog = mongoose.models.AuditLog || mongoose.model('AuditLog', auditLogSchema);

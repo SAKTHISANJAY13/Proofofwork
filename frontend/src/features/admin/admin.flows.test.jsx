@@ -94,7 +94,13 @@ describe('review list', () => {
   });
 
   it('is reachable from the admin home and header', async () => {
-    installReviewBackend();
+    const counts = { ACTIVE: 0, SUSPENDED: 0 };
+    installReviewBackend().routes['GET /admin/stats'] = () =>
+      ok({
+        users: { STUDENT: counts, EMPLOYER: counts, ADMIN: counts },
+        organizations: { PENDING: 1, ACTIVE: 0 },
+        challenges: { PUBLISHED: 0, DRAFT: 0 },
+      });
     renderApp('/admin');
     expect(await screen.findByRole('link', { name: 'Review organizations' })).toHaveAttribute(
       'href',

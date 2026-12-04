@@ -1,7 +1,7 @@
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { hmac } from '@proofwork/shared/crypto';
-import { SUBMISSION_LIMITS } from '@proofwork/shared/constants';
+import { ADMIN_LIMITS, SUBMISSION_LIMITS } from '@proofwork/shared/constants';
 import { AppError } from '../lib/AppError.js';
 
 const MINUTE = 60 * 1000;
@@ -163,6 +163,13 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       name: 'shortlist-write-user',
       windowMs: MINUTE,
       limit: 60,
+      key: (req) => req.user.id,
+    }),
+    // Phase 13: account changes and rebuild requests by an administrator.
+    adminWriteUser: limiter({
+      name: 'admin-write-user',
+      windowMs: MINUTE,
+      limit: ADMIN_LIMITS.WRITES_PER_MINUTE,
       key: (req) => req.user.id,
     }),
     sensitiveUser: limiter({

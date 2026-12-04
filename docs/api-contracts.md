@@ -2,7 +2,7 @@
 
 Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
 
-**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6), §7.2 (Phase 7), §10 (Phases 9, 11, 12) and §11 (Phase 12) describe the running API. The other sections are the approved plan for later phases.
+**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6), §7.2 (Phase 7), §10 (Phases 9, 11, 12), §11 (Phase 12), §12.3 (Phase 9) and §12.4–§12.6 (Phase 13) describe the running API. The other sections are the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -394,8 +394,8 @@ All `employer+org`, and `:orgId` must be the caller's organization (another one 
 
 | # | Method & path | Input | Success |
 |---|---|---|---|
-| AD1 | `GET /` | `status` (default `PENDING`), `cursor`, `limit` (≤ 50) | `200` summaries `{id, name, slug, website, status, revision, submittedAt, createdAt}`, oldest submission first; `meta: {nextCursor, limit}` |
-| AD2 | `GET /:id` | — | `200` detail: summary plus `{description, reviewNote, reviewedAt, owners: [{userId, fullName, email, emailVerified, joinedAt}], history: [{action, at, reason}]}` |
+| AD1 | `GET /` | `status` (default `PENDING`), `q` (part of the name, Phase 13), `cursor`, `limit` (≤ 50) | `200` summaries `{id, name, slug, website, status, revision, submittedAt, createdAt}`, oldest submission first; `meta: {nextCursor, limit}` |
+| AD2 | `GET /:id` | — | `200` detail: summary plus `{description, reviewNote, reviewedAt, owners: [{userId, fullName, email, emailVerified, joinedAt}], members: [{userId, fullName, email, role, accountStatus}], history: [{action, at, reason}]}` |
 | AD3 | `POST /:id/approve` | `{revision}` | `PENDING` → `ACTIVE`; emails the owners |
 | AD4 | `POST /:id/reject` | `{revision, reason}` | `PENDING` → `REJECTED`; emails the owners (the reason is shown in the app, not the email) |
 | AD5 | `POST /:id/suspend` | `{reason}` | `ACTIVE` → `SUSPENDED` |
@@ -454,23 +454,51 @@ Responses carry hidden test data and reference solutions, so they are sent with 
 
 | # | Method & path | Input | Success |
 |---|---|---|---|
-| EV1 | `GET /` | — | `{rulesVersion, students: {total, pending, failing, outdatedRules}, oldestPendingAt, requiredAvailable, availability: [{name, slug, available}]}`; no student is named |
+| EV1 | `GET /` | — | `{rulesVersion, students: {total, pending, failing, outdatedRules}, oldestPendingAt, rebuild, requiredAvailable, availability: [{name, slug, available}]}`; no student is named |
 | EV2 | `GET /challenges/:id/archive-impact` | — | `{requiredAvailable, skills: [name]}`: skills archiving would take below the requirement · `404` |
-| EV3 | `POST /recalculate` | `{studentId?}`; nothing else | `202 {marked}`. Only marks students as due; audited; safe to repeat · `404` a student with no results |
+| EV3 | `POST /recalculate` | `{studentId?}`; nothing else | Only marks students as due; audited. With `studentId`: `202 {marked: 1}` at once · `404` a student with no results. Without it (Phase 13): `202 {rebuild}`, done by the worker · `409 CONFLICT` while one is unfinished |
 
-### 12.4 Other admin endpoints (planned)
+`rebuild` is `null` or `{status: PENDING|RUNNING|COMPLETED, total, marked, failed, requestedAt, startedAt, completedAt}`: the latest full recalculation. Until Phase 13, EV3 without `studentId` marked everyone inside the request and answered `202 {marked}`.
 
-| Method | Path | Purpose |
+### 12.4 Accounts — `/api/admin/users` (implemented in Phase 13)
+
+All of 12.4–12.6: `Cache-Control: no-store`, strict input (unknown parameters are `400`), `401`/`403` for anyone but an administrator.
+
+| # | Method & path | Input | Success |
+|---|---|---|---|
+| AU1 | `GET /` | `q` (≤ 100, part of a name or email), `role`, `status`, `cursor`, `limit` (≤ 50) | accounts `{id, fullName, email, role, status, emailVerified, createdAt, lastSignInAt}`, newest first; `meta: {nextCursor, limit}` |
+| AU2 | `GET /:id` | — | the account plus `{organization: {id, name, status, role, otherActiveOwners} \| null, liveSessions, history: [audit entries about them, ≤ 20]}` · `404` |
+| AU3 | `POST /:id/suspend` | `{reason}` (1–500) | the AU2 detail |
+| AU4 | `POST /:id/reactivate` | `{}` | the AU2 detail |
+
+AU3/AU4: `403` for any administrator account · `404` · `409 CONFLICT` if already in that status. 30/min per administrator, shared with EV3 (`503` if Redis is down). What suspension does: auth-design §5.1. No endpoint returns a password hash, token, session id, profile, submission, shortlist or note, and none changes a role. The API's request log masks the query of a user search.
+
+### 12.5 Counts, skills and audit (implemented in Phase 13)
+
+| Method & path | Input | Success |
 |---|---|---|
-| GET | `/stats` | users by role, organizations by status, submissions (24h/7d), verdict distribution, queue depths, INTERNAL_ERROR rate |
-| GET | `/users` | `q, role, status, cursor` |
-| PATCH | `/users/:id/status` | `{status: ACTIVE\|SUSPENDED, reason}` (audited) |
-| GET / POST / PATCH | `/skills`, `/skills/:id` | taxonomy CRUD (PATCH `status: INACTIVE` instead of DELETE) |
-| PATCH | `/challenges/:id/tags` | Phase 13: `{skillIds, retroactive: boolean, reason}` (E6) |
-| POST | `/challenges/:id/regrade` | Phase 13: `{scope: all\|latestPerStudent}`; queues low-priority evaluation jobs. Which version to judge against is decided then |
-| GET | `/evaluations` | `state, verdict, challengeId, since, cursor`: monitor |
-| GET | `/submissions/:id` | full detail including source code and infrastructure diagnostics (**audited**) |
-| POST | `/submissions/:id/requeue` | new attempt; for INTERNAL_ERROR or stuck submissions |
+| `GET /stats` | — | `{users: {ROLE: {ACTIVE, SUSPENDED}}, organizations: {STATUS: n}, challenges: {STATUS: n}}` |
+| `GET /skills` | — | every skill, retired ones included, as `/api/skills` shows it plus `{retiredAt, aliases, claims, publishedChallenges, evidenceRows}`. Read only |
+| `GET /audit-logs` | `action`, `targetType`, `targetId`, `cursor`, `limit` (≤ 50) | `{id, at, action, actor: {id, fullName} \| null, actorRole, target: {type, id} \| null, subject: {id, fullName} \| null, details}`, newest first |
+
+`details` holds only `reason, reasonRedacted, revision, from, to, role, left, version, change, visibility, scope, marked, rulesVersion`. There is **no outcome field**: entries are written only by actions that committed, and refused or failed attempts are not recorded. There is no way to write, change or delete an entry.
+
+### 12.6 Operations — `GET /api/admin/operations` (implemented in Phase 13)
+
+`{checkedAt, api: {database, redis: "up"|"down"}, workers, queues, submissions, evidence}`
+
+| Part | Shape | What it does not show |
+|---|---|---|
+| `workers` | `[{roles, startedAt, at, sandbox, loops: {recovery, evidence}}]` from heartbeats under 45 s old; `sandbox` is `ready`, `unavailable`, `not-configured` or `null` (no execution role) | that jobs succeed |
+| `queues` | `{email, evaluation, validation: {waiting, delayed}}` | failures: finished and failed jobs are removed |
+| `submissions` | `{queued, oldestQueuedAt, processing, leaseExpired, internalErrors}` (MongoDB) | whether a backlog is a problem |
+| `evidence` | `{pending, failing, rebuild}` | |
+
+Any part that can't be read is `null`, never zero. No host, address, credential, socket, image or environment value is included.
+
+### 12.7 Planned, not built
+
+Skill editing (P13-2) · retroactive re-tag and regrade (E6), requeue, and an audited view of source code (P13-4).
 
 ## 13. System
 

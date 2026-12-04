@@ -5,6 +5,7 @@ import {
   CandidateNote,
   Evaluation,
   SavedCandidate,
+  EvidenceRebuild,
   EvidenceState,
   RefreshToken,
   Session,
@@ -179,6 +180,20 @@ describe('account deletion (D-*)', () => {
       await CandidateNote.create({ ...about, body: `NOTE_ABOUT_${name.toUpperCase()}` });
     }
 
+    // Phase 13 data: a rebuild standing at the victim, and a suspension reason.
+    await EvidenceRebuild.create({
+      open: true,
+      cursor: idOf('victim'),
+      requestedAt: new Date(),
+    });
+    await AuditLog.create({
+      action: 'USER_SUSPENDED',
+      targetType: 'USER',
+      targetId: idOf('victim'),
+      subjectId: idOf('victim'),
+      details: { reason: 'VICTIM_SUSPENSION_REASON' },
+    });
+
     const res = await del(victim);
     expect(res.status).toBe(204);
     expect(victim.cookie('pw_at')).toBeUndefined();
@@ -204,6 +219,7 @@ describe('account deletion (D-*)', () => {
       'VICTIM_HELD_SOURCE',
       'VICTIM_COMPILE_OUTPUT',
       'NOTE_ABOUT_VICTIM',
+      'VICTIM_SUSPENSION_REASON',
       evaluated.submissionId,
       evaluated.evaluationId,
       ...victimEvidence.map((doc) => String(doc._id)),
@@ -253,6 +269,7 @@ describe('account deletion (D-*)', () => {
       'authTokens',
       'skillEvidence', // Phase 9
       'evidenceStates',
+      'evidenceRebuildCursor', // Phase 13
       'evaluations',
       'submissions',
       'studentSkills',

@@ -22,5 +22,8 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ email: 1 }, { unique: true });
+// The admin user list (newest first), and its role and status filters and counts.
+userSchema.index({ createdAt: -1, _id: -1 });
+userSchema.index({ role: 1, status: 1, createdAt: -1 });
 
 export const User = mongoose.models.User || mongoose.model('User', userSchema);

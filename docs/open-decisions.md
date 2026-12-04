@@ -302,6 +302,18 @@ Local development only. Nothing here approves public code execution.
 
 Still to decide before real users: how long notes are kept, and how a student's request to see or erase notes about them is handled. Notes are free text and students can't see them.
 
+## Approved for Phase 13 (administration and operations), 2026-12-04, implemented
+
+| ID | Decision |
+|---|---|
+| P13-1 | Administrators can suspend and reactivate students and employers, never administrators |
+| P13-2 | The skill taxonomy is read-only in the admin pages; the seed file stays the way to change it |
+| P13-3 | "Recalculate all" is stored as a job and run in batches by the worker; the command line stays synchronous |
+| P13-4 | Retroactive re-tag, regrade, requeue and a source-code view are deferred, unscheduled |
+| P13-5 | Suspending an account revokes the pending, unexpired invitations it created; reactivating does not restore them (raised as D1 in the Phase 12/13 review, resolved 2026-12-04) |
+
+Also decision C: removing never-verified accounts was deferred to Phase 13 and is still not built.
+
 ## Open — need your approval before the relevant phase
 
 None.

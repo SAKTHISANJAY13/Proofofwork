@@ -15,7 +15,8 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | 10 Student dashboard                                                           | ✅ done                          |
 | 11 Employer discovery                                                          | ✅ done                          |
 | 12 Shortlist, notes and comparison                                             | ✅ done                          |
-| 13–14                                                                          | not started (docs/roadmap.md)    |
+| 13 Admin management and operations                                             | ✅ done                          |
+| 14                                                                             | not started (docs/roadmap.md)    |
 
 ## How we work
 
@@ -42,6 +43,7 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 | `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`; reads (and deletes with the account) the worker's evaluations |
 | `evidence`      | skillEvidence, evidenceStates (with `shared/evidence`)  | serves `/api/evidence`, `/api/admin/evidence`                                                                                        |
 | `candidates`    | savedCandidates, candidateNotes                         | serves `/api/candidates` and the shortlist under `/api/organizations/:orgId`; reads through evidence and students exports            |
+| `admin`         | — (read views; accounts change only through `auth`)     | serves `/api/admin/{stats,users,skills,audit-logs,operations}`                                                                       |
 | `health`        | —                                                       |                                                                                                                                      |
 
 A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/evidence`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
@@ -132,6 +134,14 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - A candidate who isn't discoverable is only `{studentId, available: false, savedAt}`, and their notes are unreachable. Check live.
 - Note text goes to members of its organization and nowhere else: not students, public or candidate responses, logs or errors.
 - No scores, ranking or "best candidate" in comparison.
+
+## Administration (docs/api-contracts.md §12, auth-design §5.1)
+
+- Only `auth.changeAccountStatus` suspends or reactivates, and it never matches an administrator. No endpoint changes a role.
+- Admin responses are allow-lists. A new audit detail is invisible until added to `AUDIT_DETAILS`; never add free text that could hold notes, code or test data.
+- The audit log is read only. A reason about a person (target type `USER`) is redacted when they delete their account.
+- Operations: an unreadable part is `null`, never zero; no host, credential or environment values. The heartbeat schema (`heartbeatSchema`) is strict.
+- A full rebuild only marks students (`@proofwork/shared/evidence`); it never calculates or sets a status.
 
 ## Transaction and data invariants
 

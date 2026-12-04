@@ -172,6 +172,19 @@ Journey 3 (search → candidate evidence → save → note → compare) is cover
 | Challenge text never runs or fetches anything | `features/challenges/challenges.flows.test.jsx` |
 | A page that fails to download shows the error page, which can reload | `app/lazyPages.test.jsx` |
 
+### Phase 13 guarantees
+
+| Guarantee | Tests |
+|---|---|
+| Only administrators reach any admin endpoint | `test/authzMatrix.test.js` |
+| Suspension ends access, including against writes in flight; administrators can't be suspended | `modules/admin/admin.test.js` |
+| Allow-listed account and audit fields; reasons redacted on deletion; searches not logged | `modules/admin/admin.test.js`, `modules/users/accountDeletion.test.js` |
+| Unknown is never shown as zero; heartbeats carry only the agreed fields | `modules/admin/operations.test.js`, `lib/operationsProbe.int.test.js`, `worker/src/heartbeat/*.test.js`, `features/admin/console.flows.test.jsx` |
+| One rebuild at a time, resumable, counted once | `modules/evidence/admin.test.js` |
+| The admin journey on the real stack, without a sandbox | `e2e/tests/admin.spec.js` |
+
+Not covered end to end: a heartbeat reporting `ready` or `unavailable` from the real sandbox.
+
 ## 5. Running tests
 
 ```text

@@ -192,7 +192,7 @@ Source code that hasn't been submitted exists only in the browser tab's memory (
 
 ## 9. Later phases (approved design, not built)
 
-### 9.1 Regrade and requeue (Phase 13)
+### 9.1 Regrade and requeue (not built; deferred in Phase 13)
 
 Admin actions, audited. How they relate to the claim count, and which version a regrade judges against, are decided then. A regrade adds an evaluation; it changes none.
 
