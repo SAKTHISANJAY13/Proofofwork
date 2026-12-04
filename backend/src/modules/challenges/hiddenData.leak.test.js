@@ -6,6 +6,7 @@ import {
   ChallengeValidation,
   ChallengeVersion,
   OrganizationMember,
+  StudentProfile,
   Submission,
   User,
 } from '@proofwork/shared/models';
@@ -59,6 +60,8 @@ const NEVER = {
 };
 const VISIBLE = 'zqVISIBLEzq'; // the current published content: the positive control
 const SOURCE = 'zqSOURCEzq'; // a student's code: theirs alone, and never logged
+/** An organization's private note: its members' alone, and never logged. */
+const NOTE = 'zqNOTEzq';
 /** What only the owner of the submissions may see, and only under their own. */
 const PINNED = [NEVER.old, NEVER.archived];
 
@@ -217,6 +220,21 @@ beforeAll(async () => {
 
   ids.student = String((await User.findOne({ email: 'student@example.com' }).lean())._id);
 
+  // The member's organization saves the student and writes a note (Phase 12).
+  ids.org = String((await OrganizationMember.findOne().lean()).orgId);
+  await StudentProfile.updateOne(
+    { userId: ids.student },
+    { $set: { 'visibility.discoverable': true } },
+    { upsert: true },
+  );
+  const shortlist = `/api/organizations/${ids.org}`;
+  const saved = await owner.client.put(`${shortlist}/saved-candidates/${ids.student}`);
+  expect(saved.status).toBe(204);
+  const noted = await owner.client.post(`${shortlist}/candidates/${ids.student}/notes`, {
+    body: NOTE,
+  });
+  expect(noted.status).toBe(201);
+
   ids.submissions = {
     old: await submissionFor('live', 1),
     current: await submissionFor('live', 2),
@@ -370,6 +388,11 @@ function requestsFor(client, testId) {
     ].map(get),
     get(`/api/candidates/${ids.student}`),
     get(`/api/candidates/${ids.student}/skills/strings`),
+    // The shortlist and notes. Writes by others are refused.
+    get(`/api/organizations/${ids.org}/saved-candidates`),
+    get(`/api/organizations/${ids.org}/candidates/${ids.student}/notes`),
+    () =>
+      client.post(`/api/organizations/${ids.org}/candidates/${ids.student}/notes`, { body: '' }),
   ];
 }
 
@@ -408,6 +431,10 @@ describe('hidden challenge data', () => {
           found(text).filter((marker) => !allowed.includes(marker)),
           where,
         ).toEqual([]);
+        // A note reaches members of its organization, from one address, and no one else.
+        expect(text.includes(NOTE), where).toBe(
+          name === 'member' && res.req.method === 'GET' && res.req.path.endsWith('/notes'),
+        );
         // Source code appears in exactly one place: its owner's detail view.
         const detail = new RegExp(`^${SUBMISSIONS}/[a-f0-9]{24}$`);
         expect(text.includes(SOURCE), where).toBe(
@@ -440,6 +467,7 @@ describe('hidden challenge data', () => {
     expect(found(logs)).toEqual([]);
     expect(logs).not.toContain(VISIBLE); // no response or request body at all
     expect(logs).not.toContain(SOURCE);
+    expect(logs).not.toContain(NOTE);
   });
 
   it('gives the owner of a submission that version’s public content, and nothing more', async () => {

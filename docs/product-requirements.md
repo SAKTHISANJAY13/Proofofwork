@@ -110,8 +110,8 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - Per-skill evidence: status, rule explanation, contributing challenges with difficulty and best result.
    - The **unproctored** disclaimer (E9).
    - Never shown: email, source code, hidden tests, or a list of individual failed submissions (P2, P4, P6).
-7. **Compare.** Select up to 4 candidates and see a side-by-side matrix: skill × status, unique passes by difficulty, recency. There is no single combined score.
-8. **Shortlist.** Save a candidate to the organization's shortlist and add private notes. All organization members see the shortlist and notes; nobody outside the organization does.
+7. **Compare.** Select 2 to 4 shortlisted candidates and see a side-by-side matrix: skill × status, unique passes by difficulty, recency. There is no single combined score or ranking; claims are labelled as unverified and missing evidence is never shown as failure.
+8. **Shortlist.** Save a candidate to the organization's shortlist and add private notes. All organization members see the shortlist and notes; nobody outside the organization does, and the student isn't told. A candidate who stops being discoverable shows only as "No longer available".
 9. **Lost access.** If the organization is suspended or the member removed, discovery and shortlist access stop immediately.
 
 ### 6.3 Admin

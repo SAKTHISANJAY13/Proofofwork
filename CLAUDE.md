@@ -14,7 +14,8 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | 9 Evidence, skill verification, minimal discovery                              | ✅ done                          |
 | 10 Student dashboard                                                           | ✅ done                          |
 | 11 Employer discovery                                                          | ✅ done                          |
-| 12–14                                                                          | not started (docs/roadmap.md)    |
+| 12 Shortlist, notes and comparison                                             | ✅ done                          |
+| 13–14                                                                          | not started (docs/roadmap.md)    |
 
 ## How we work
 
@@ -40,7 +41,7 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 | `challenges`    | challenges, versions, test cases, their audit entries   | serves `/api/challenges`, `/api/admin/challenges`; reads skills; content loader                                                      |
 | `submissions`   | submissions                                             | serves `/api/submissions`; reads challenges via `submissionAccess.js`; reads (and deletes with the account) the worker's evaluations |
 | `evidence`      | skillEvidence, evidenceStates (with `shared/evidence`)  | serves `/api/evidence`, `/api/admin/evidence`                                                                                        |
-| `candidates`    | —                                                       | serves `/api/candidates`; reads through evidence and students exports                                                                |
+| `candidates`    | savedCandidates, candidateNotes                         | serves `/api/candidates` and the shortlist under `/api/organizations/:orgId`; reads through evidence and students exports            |
 | `health`        | —                                                       |                                                                                                                                      |
 
 A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/evidence`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
@@ -124,6 +125,13 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Employers get `candidates.serializers.js` only: passed challenges, never submissions, attempts, verdicts, scores, email or code. Visibility is checked live.
 - Anything that retires a skill records `retiredAt` and `availabilityAtRetirement` and marks everyone due (`seedSkills`).
 - No manual way to set a status, for anyone.
+
+## Shortlist and notes (docs/api-contracts.md §11)
+
+- Every query filters by the `orgId` of the verified membership. Every write goes through `asActiveMember` (`shortlist.access.js`: `guardOrg`, re-check, `guardActiveUser`).
+- A candidate who isn't discoverable is only `{studentId, available: false, savedAt}`, and their notes are unreachable. Check live.
+- Note text goes to members of its organization and nowhere else: not students, public or candidate responses, logs or errors.
+- No scores, ranking or "best candidate" in comparison.
 
 ## Transaction and data invariants
 

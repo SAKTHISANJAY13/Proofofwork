@@ -292,6 +292,16 @@ Local development only. Nothing here approves public code execution.
 | P11-1 | Search stays by skill and minimum status; the phase improves the interface only. Name search, profile filters and sort options are deferred, unscheduled |
 | P11-2 | Employers see the same Demonstrated requirements list students see |
 
+## Approved for Phase 12 (shortlist, notes, comparison), 2026-12-04, implemented
+
+| ID | Decision |
+|---|---|
+| P12-1 | Removing a candidate from the shortlist keeps the organization's notes, hidden until the candidate is saved again |
+| P12-2 | No `/compare` endpoint: the comparison reads the candidate detail once per selected candidate |
+| P12-3 | At most 50 notes per candidate per organization; edits name a `revision` so they can't silently replace another |
+
+Still to decide before real users: how long notes are kept, and how a student's request to see or erase notes about them is handled. Notes are free text and students can't see them.
+
 ## Open — need your approval before the relevant phase
 
 None.

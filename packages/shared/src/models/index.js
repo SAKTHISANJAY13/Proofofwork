@@ -17,3 +17,5 @@ export { Evaluation } from './Evaluation.js';
 export { ChallengeValidation } from './ChallengeValidation.js';
 export { SkillEvidence } from './SkillEvidence.js';
 export { EvidenceState } from './EvidenceState.js';
+export { SavedCandidate } from './SavedCandidate.js';
+export { CandidateNote } from './CandidateNote.js';

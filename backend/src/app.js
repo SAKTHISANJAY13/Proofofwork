@@ -62,6 +62,10 @@ import { createEvidenceAdminRouter } from './modules/evidence/admin.routes.js';
 import { createCandidatesService } from './modules/candidates/candidates.service.js';
 import { createCandidatesController } from './modules/candidates/candidates.controller.js';
 import { createCandidatesRouter } from './modules/candidates/candidates.routes.js';
+import { createNotesService } from './modules/candidates/notes.service.js';
+import { createShortlistController } from './modules/candidates/shortlist.controller.js';
+import { createShortlistRouter } from './modules/candidates/shortlist.routes.js';
+import { createShortlistService } from './modules/candidates/shortlist.service.js';
 
 /** Routes under this path parse their own, larger bodies, after authorization. */
 const ADMIN_CHALLENGES = '/api/admin/challenges';
@@ -252,10 +256,24 @@ export function createApp({
       authenticate,
     }),
   );
+  const shortlistService = createShortlistService({ env, clock });
   app.use(
     '/api/candidates',
     createCandidatesRouter({
-      controller: createCandidatesController({ service: createCandidatesService({ env, clock }) }),
+      controller: createCandidatesController({
+        service: createCandidatesService({ env, clock, shortlist: shortlistService }),
+      }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    '/api/organizations/:orgId',
+    createShortlistRouter({
+      controller: createShortlistController({
+        shortlist: shortlistService,
+        notes: createNotesService({ clock }),
+      }),
       authenticate,
       limits,
     }),

@@ -24,6 +24,10 @@ import {
 } from '../organizations/organizations.deletion.js';
 import { removeEvaluations, removeSubmissions } from '../submissions/submissions.deletion.js';
 import { removeEvidenceState, removeSkillEvidence } from '../evidence/evidence.deletion.js';
+import {
+  clearShortlistReferences,
+  removeShortlistingOf,
+} from '../candidates/shortlist.deletion.js';
 
 /**
  * @typedef {object} DeletionContext
@@ -102,6 +106,10 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
     name: 'studentProfiles',
     run: ({ userId, session }) => StudentProfile.deleteMany({ userId }, { session }),
   },
+  // Phase 12: what organizations recorded about this person, and who they were as a
+  // member of one.
+  { name: 'candidateShortlisting', run: removeShortlistingOf },
+  { name: 'shortlistReferences', run: clearShortlistReferences },
   // Phase 5: membership (and the organization, if they were its only member), then
   // invitations and references, then the audit trail those steps write to.
   { name: 'organizationMembership', check: assertCanDeleteAccount, run: removeMembership },

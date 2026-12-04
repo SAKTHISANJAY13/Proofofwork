@@ -22,7 +22,9 @@ const toSkillName = (skill) => ({
   category: skill.category,
 });
 
-export const toSearchResult = ({ studentId, user, profile }, matchedSkills) => ({
+/** `saved`: on the shortlist of the caller's own organization. */
+export const toSearchResult = ({ studentId, user, profile }, matchedSkills, saved) => ({
+  saved,
   studentId: String(studentId),
   fullName: user.fullName,
   headline: profile.headline ?? null,
@@ -65,8 +67,9 @@ export function toCandidateSkill({ skill, claimed, standing, now }) {
   };
 }
 
-export function toCandidate({ studentId, user, profile, skills }) {
+export function toCandidate({ studentId, user, profile, skills, saved }) {
   return {
+    saved,
     studentId: String(studentId),
     fullName: user.fullName,
     headline: profile.headline ?? null,

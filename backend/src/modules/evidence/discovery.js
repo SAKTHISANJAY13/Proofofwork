@@ -60,6 +60,10 @@ export function findStudentsByEvidence({ skillIds, status, after, limit, visibil
   ]);
 }
 
+/** Every skill row of several students, without the work behind them. */
+export const rowsOfStudents = (studentIds) =>
+  SkillEvidence.find({ studentId: { $in: studentIds } }, { contributions: 0 }).lean();
+
 /** The rows of several students for several skills, in one query. */
 export const rowsFor = (studentIds, skillIds) =>
   SkillEvidence.find(

@@ -445,23 +445,31 @@ Discovery reads `skillEvidence` and checks `studentProfiles.visibility` and `use
 
 ### 2.17 `savedCandidates` (owner: candidates)
 
-| Field | Type |
-|---|---|
-| orgId, studentId, savedBy | ObjectId |
+| Field | Type | Notes |
+|---|---|---|
+| orgId, studentId | ObjectId | immutable |
+| savedBy | ObjectId → users \| null | cleared when that member deletes their account |
+| createdAt | Date | no `updatedAt` |
 
-Indexes: `{orgId: 1, studentId: 1}` unique · `{orgId: 1, createdAt: -1}`.
+Indexes: `{orgId: 1, studentId: 1}` unique · `{orgId: 1, createdAt: -1, _id: -1}` (the list) · `{studentId: 1}` (account deletion).
+
+One shortlist per organization. Nothing about the student is copied: who may be shown is checked on every read.
 
 ### 2.18 `candidateNotes` (owner: candidates)
 
 | Field | Type | Notes |
 |---|---|---|
-| orgId, studentId, authorId | ObjectId | |
+| orgId, studentId | ObjectId | immutable |
+| authorId | ObjectId → users \| null | cleared when the author deletes their account |
 | body | String ≤ 4000 | plain text |
-| editedAt | Date | |
+| revision | Number | an edit names the revision it read (P12-3) |
+| createdAt, editedAt | Date | |
 
-Index: `{orgId: 1, studentId: 1, createdAt: -1}`.
+Indexes: `{orgId: 1, studentId: 1, createdAt: -1}` · `{studentId: 1}` (account deletion).
 
-Notes are editable by their author and deletable by the author or an OWNER.
+Notes are editable by their author and deletable by the author or an OWNER, at most 50 per candidate per organization. Removing a candidate from the shortlist keeps them, unreachable until the candidate is saved again (P12-1).
+
+Every shortlist and note write runs in a transaction that calls `guardOrg`, re-checks membership and organization status, guards the acting user and, for saves and notes, locks the student's account. So none can be committed past a member's removal or either person's account deletion.
 
 ### 2.19 `auditLogs` (owner: admin)
 
@@ -528,18 +536,20 @@ Phase 13 will add further admin actions (suspend a user, retag, regrade, backfil
 | Audit entries by actor (account deletion) | auditLogs | `actorId, at` |
 | **Not indexed**, account deletion only | auditLogs `subjectId`; organizationInvites `invitedBy`, `acceptedBy`; organizations `createdBy` | Full collection scan. Fine at MVP size; add indexes before `auditLogs` grows large |
 | Discovery | skillEvidence | see §2.14 |
-| Organization shortlist | savedCandidates | `orgId, createdAt` |
+| Organization shortlist (cursor on `createdAt, _id`); is a candidate saved | savedCandidates | `orgId, createdAt, _id` / `orgId, studentId` |
+| Notes about a candidate; note counts | candidateNotes | `orgId, studentId, createdAt` |
+| Shortlist and notes about a student (account deletion) | savedCandidates, candidateNotes | `studentId` |
 | Recovery sweep | submissions | `state, dispatch.nextAttemptAt` / `state, lease.expiresAt` |
 
 ## 4. Deletion and archival behavior
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their steps: savedCandidates and candidateNotes about the student.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
-| User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. From Phase 12, notes they wrote stay with the organization with **`authorId` cleared** (shown as "Former member") |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `candidateShortlisting` (shortlist entries and notes about the person; Phase 12) → `shortlistReferences` (`savedBy`, `authorId`) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their own steps.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. Shortlist entries and notes they made stay with the organization with **`savedBy` and `authorId` cleared** (shown as "Former member") |
 | User suspend | `status=SUSPENDED`; sessions revoked; profile hidden |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
-| Organization delete | Only when its only member deletes their account: the organization (including the current review note) and its invitations are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
+| Organization delete | Only when its only member deletes their account: the organization (including the current review note), its invitations, shortlist and notes are hard-deleted. Audit entries stay, with free-text review reasons erased (§2.19) |
 | Skill | Set `INACTIVE`, never deleted. Inactive skills can't be newly claimed or tagged; existing claims and evidence stay intact and readable |
 | Challenge | Only a never-published challenge can be deleted, with its draft and test cases; its audit entries stay. A published one can only be archived, one way, with no draft pending (P6-9). Archived challenges keep every version and keep counting toward evidence (E7) |
 | Challenge version | A draft can be discarded (never the only version). Published versions are never changed or deleted |

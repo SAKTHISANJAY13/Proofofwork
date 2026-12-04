@@ -2,7 +2,7 @@
 
 Base path: `/api`. All bodies are JSON. Request bodies, path parameters and query strings are validated with strict zod schemas (unknown keys are rejected) wherever an endpoint reads them.
 
-**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6), §7.2 (Phase 7) describe the running API. The other sections are the approved plan for later phases.
+**Implementation status:** §2, §3 (Phase 3), §4–§6 (Phase 4), §9 and §12.1 (Phase 5), §7.1 and §12.2 (Phase 6), §7.2 (Phase 7), §10 (Phases 9, 11, 12) and §11 (Phase 12) describe the running API. The other sections are the approved plan for later phases.
 
 ## 1. Conventions
 
@@ -359,23 +359,34 @@ All endpoints require `employer+org`: role EMPLOYER, verified email, a membershi
 - Never: email, submission or evaluation ids, source code, verdicts, attempts, scores, or which challenges weren't passed (A6, P2, P4).
 - `404 NOT_FOUND` "This candidate is not available." is identical for hidden, suspended, unknown and non-student ids.
 
+### Added in Phase 12
+
+Results of `GET /` and `GET /:studentId` carry `saved: boolean`: whether the **caller's** organization has the candidate on its shortlist.
+
+**No `/compare` endpoint** (P12-2, replacing the planned `GET /compare?ids=`): the comparison page requests `GET /:studentId` once for each of the 2–4 candidates (D3), so it has exactly the checks and fields of viewing them. Each counts toward the 120 a minute.
+
 ### Planned
 
-Not scheduled (deferred from Phase 11, P11-1): name search, filters (`institution`, `degree`, graduation year, minimum passes, difficulty, recency) and sort options. Phase 12: `saved` and note counts, and `GET /compare?ids=` (2–4, D3).
+Not scheduled (deferred from Phase 11, P11-1): name search, filters (`institution`, `degree`, graduation year, minimum passes, difficulty, recency) and sort options.
 
-## 11. Shortlist & notes — `/api/organizations/:orgId/...`
+## 11. Shortlist & notes — `/api/organizations/:orgId/...` (implemented in Phase 12)
 
-All `employer+org`, and `:orgId` must be the caller's organization.
+All `employer+org`, and `:orgId` must be the caller's organization (another one is `404`). One shortlist per organization, shared by its OWNERs and RECRUITERs. `no-store`; reads share the candidate limit, writes are limited to 60 a minute per user.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/saved-candidates` | `cursor, limit` | `[{candidate summary, savedBy, savedAt}]`. Candidates who are no longer discoverable show as "No longer available" |
-| PUT | `/saved-candidates/:studentId` | — | `204` (idempotent) |
-| DELETE | `/saved-candidates/:studentId` | — | `204` |
-| GET | `/candidates/:studentId/notes` | — | `[{id, body, author, createdAt, editedAt}]` |
-| POST | `/candidates/:studentId/notes` | `{body}` | `201` |
-| PATCH | `/candidates/:studentId/notes/:noteId` | `{body}` | author only |
-| DELETE | `/candidates/:studentId/notes/:noteId` | — | author or owner |
+| GET | `/saved-candidates` | `cursor`, `limit` (≤ 50) | Newest first: `[{studentId, available: true, savedAt, savedBy, noteCount, fullName, headline, institution, graduationYear, skills: [{name, slug, status}]}]`, `skills` being assessed or better. A candidate no longer discoverable is only `{studentId, available: false, savedAt}` |
+| PUT | `/saved-candidates/:studentId` | — | `204`; repeating it changes nothing (the first `savedBy` and date stay) · `404` the candidate is not available |
+| DELETE | `/saved-candidates/:studentId` | — | `204`, also if not saved. Notes are kept (P12-1) |
+| GET | `/candidates/:studentId/notes` | — | Newest first: `[{id, body, author, mine, createdAt, editedAt, revision}]` |
+| POST | `/candidates/:studentId/notes` | `{body}` | `201` · `409` at 50 notes |
+| PATCH | `/candidates/:studentId/notes/:noteId` | `{body, revision}` | `200` · author only (`403`) · `409 STALE_REVISION` |
+| DELETE | `/candidates/:studentId/notes/:noteId` | — | `204` · author or OWNER |
+
+- Notes can be reached only while the candidate is saved **and** discoverable; otherwise `404`.
+- `body` is plain text, 1–4000 characters after trimming; control characters are removed or refused as for other multi-line fields.
+- `savedBy` and `author` are names of current members, otherwise `null`.
+- Nothing here is returned by any student, public or discovery endpoint. Students aren't told they were saved.
 
 ## 12. Admin — `/api/admin` (all `admin`)
 

@@ -16,7 +16,12 @@ import {
   SubmissionListPage,
   SkillEvidencePage,
 } from './submissionPages.jsx';
-import { CandidatePage, CandidateSearchPage } from './candidatePages.jsx';
+import {
+  CandidatePage,
+  CandidateSearchPage,
+  ComparePage,
+  ShortlistPage,
+} from './candidatePages.jsx';
 import HomePage from '../features/home/HomePage.jsx';
 import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
 import EvidenceAdminPage from '../features/admin/pages/EvidenceAdminPage.jsx';
@@ -108,6 +113,8 @@ export const routes = [
                   { path: 'organization/members', element: <MembersPage /> },
                   { path: 'candidates', element: <CandidateSearchPage /> },
                   { path: 'candidates/:studentId', element: <CandidatePage /> },
+                  { path: 'shortlist', element: <ShortlistPage /> },
+                  { path: 'shortlist/compare', element: <ComparePage /> },
                 ],
               },
             ],

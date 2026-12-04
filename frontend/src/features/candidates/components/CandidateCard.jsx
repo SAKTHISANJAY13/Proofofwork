@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import { ArrowRight } from 'lucide-react';
 import EvidenceStatusBadge from '../../../components/EvidenceStatusBadge.jsx';
 import { formatDate } from '../../../utils/formatDate.js';
+import SaveButton from '../../shortlist/components/SaveButton.jsx';
 
 const passed = (n) => `${n} ${n === 1 ? 'challenge' : 'challenges'} passed`;
 
@@ -9,7 +10,7 @@ const passed = (n) => `${n} ${n === 1 ? 'challenge' : 'challenges'} passed`;
  * One search result: only what the search returns. The name is the one link, and
  * covers the whole card. `search` is kept so the way back restores the filters.
  */
-export default function CandidateCard({ candidate, search }) {
+export default function CandidateCard({ candidate, search, onSaved }) {
   const education = [candidate.institution, candidate.graduationYear].filter(Boolean).join(' · ');
   return (
     <li className="relative rounded-lg border border-line bg-surface p-5 focus-within:border-accent hover:border-accent">
@@ -41,10 +42,20 @@ export default function CandidateCard({ candidate, search }) {
           </li>
         ))}
       </ul>
-      {/* A hint for sighted users; the link above is what is announced. */}
-      <p aria-hidden="true" className="mt-3 flex items-center gap-1.5 text-sm text-accent">
-        View evidence <ArrowRight className="size-4" />
-      </p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        {/* A hint for sighted users; the link above is what is announced. */}
+        <p aria-hidden="true" className="flex items-center gap-1.5 text-sm text-accent">
+          View evidence <ArrowRight className="size-4" />
+        </p>
+        {/* Above the stretched link, so it can be pressed. */}
+        <SaveButton
+          studentId={candidate.studentId}
+          name={candidate.fullName}
+          saved={candidate.saved}
+          onChange={onSaved}
+          className="relative z-10"
+        />
+      </div>
     </li>
   );
 }

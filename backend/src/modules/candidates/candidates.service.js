@@ -26,9 +26,10 @@ const byCategoryThenName = (a, b) => order(a) - order(b) || a.nameKey.localeComp
 
 /**
  * Candidate discovery for ACTIVE organizations. Visibility is checked live on every
- * request; nothing here writes anything.
+ * request; nothing here writes anything. `shortlist` only answers which candidates
+ * the caller's organization has saved.
  */
-export function createCandidatesService({ env, clock = systemClock }) {
+export function createCandidatesService({ env, clock = systemClock, shortlist }) {
   async function chosenSkills(slugs) {
     const found = await Skill.find({ slug: { $in: slugs } }).lean();
     const bySlug = new Map(found.map((s) => [s.slug, s]));
@@ -59,7 +60,7 @@ export function createCandidatesService({ env, clock = systemClock }) {
   }
 
   return {
-    async search({ skill: slugs, status, cursor, limit }) {
+    async search({ skill: slugs, status, cursor, limit }, orgId) {
       const skills = await chosenSkills(slugs);
       const skillIds = skills.map((s) => s._id);
       // The order of the first skill decides the order of the list, so it is part of
@@ -106,8 +107,14 @@ export function createCandidatesService({ env, clock = systemClock }) {
           return [toMatchedSkill(s, row, derived)];
         });
       const last = page.at(-1);
+      const saved = await shortlist.savedAmong(
+        orgId,
+        page.map((p) => p.studentId),
+      );
       return {
-        items: page.map((p) => toSearchResult(p, matched(p.studentId))),
+        items: page.map((p) =>
+          toSearchResult(p, matched(p.studentId), saved.has(String(p.studentId))),
+        ),
         meta: {
           limit,
           nextCursor:
@@ -121,7 +128,7 @@ export function createCandidatesService({ env, clock = systemClock }) {
       };
     },
 
-    async detail(studentId) {
+    async detail(studentId, orgId) {
       const { user, profile, claims, evidence, view } = await load(studentId);
       const ids = [...new Set([...claims.keys(), ...evidence.rows.keys()])];
       const skills = await Skill.find({ _id: { $in: ids } }).lean();
@@ -130,6 +137,7 @@ export function createCandidatesService({ env, clock = systemClock }) {
         user,
         profile,
         skills: skills.sort(byCategoryThenName).map(view),
+        saved: (await shortlist.savedAmong(orgId, [studentId])).has(String(studentId)),
       });
     },
 

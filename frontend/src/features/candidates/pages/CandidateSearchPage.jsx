@@ -35,6 +35,12 @@ function Results({ search, onReset }) {
     if (res.ok) setData((current) => append(current, res.result));
   }
 
+  const setSaved = (id, saved) =>
+    setData((current) => ({
+      ...current,
+      items: current.items.map((c) => (c.studentId === id ? { ...c, saved } : c)),
+    }));
+
   if (!results) {
     if (loading) return <Skeleton label="Searching…" lines={6} />;
     // The server refused the search itself (say, a retired skill in an old link), so
@@ -71,7 +77,12 @@ function Results({ search, onReset }) {
       )}
       <ul aria-label="Candidates" className="space-y-3">
         {results.items.map((candidate) => (
-          <CandidateCard key={candidate.studentId} candidate={candidate} search={key} />
+          <CandidateCard
+            key={candidate.studentId}
+            candidate={candidate}
+            search={key}
+            onSaved={(saved) => setSaved(candidate.studentId, saved)}
+          />
         ))}
       </ul>
       {more.error && <Alert tone="error">{errorMessage(more.error)}</Alert>}

@@ -158,6 +158,13 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       key: (req) => req.user.id,
       failClosed: false,
     }),
+    // Phase 12: shortlist and note changes; fails closed like other writes.
+    shortlistWriteUser: limiter({
+      name: 'shortlist-write-user',
+      windowMs: MINUTE,
+      limit: 60,
+      key: (req) => req.user.id,
+    }),
     sensitiveUser: limiter({
       name: 'sensitive-user',
       windowMs: 15 * MINUTE,

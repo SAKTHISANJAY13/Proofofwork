@@ -1,6 +1,7 @@
 import { Organization, OrganizationInvite, OrganizationMember } from '@proofwork/shared/models';
 import { AUDIT_ACTIONS, ORG_ROLES } from '@proofwork/shared/constants';
 import { assertNotLastOwner, lastOwner } from '../../lib/policies.js';
+import { removeOrganizationShortlist } from '../candidates/shortlist.deletion.js';
 import { revokeInvitesFrom } from './inviteStore.js';
 import { guardOrg, recordOrgAudit, redactReviewReasons } from './orgGuard.js';
 
@@ -52,6 +53,7 @@ export async function removeMembership({ userId, role, session, now }) {
 
   if (others === 0) {
     await OrganizationInvite.deleteMany({ orgId }, { session });
+    await removeOrganizationShortlist(orgId, session);
     await Organization.deleteOne({ _id: orgId }, { session });
     await redactReviewReasons(orgId, session);
     await recordOrgAudit(session, { action: AUDIT_ACTIONS.ORG_DELETED, orgId, actor, at: now });

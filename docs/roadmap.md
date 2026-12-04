@@ -127,9 +127,12 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - Nothing is cached for search; anything cached later must be removed in the request that turns discoverability off.
 - **Exit:** `explain()` confirms index use (`candidates.test.js`); privacy tests (no email or source code; hiding takes effect immediately).
 
-### Phase 12 — Compare, shortlist, notes
-- Compare (≤ 4), saved candidates, notes (organization-scoped).
-- **Exit:** E2E journey 4.
+### Phase 12 — Compare, shortlist, notes ✅
+- **Delivered:** the organization shortlist (save from search and the candidate page), private notes, and comparison of 2–4 shortlisted candidates. Collections `savedCandidates` and `candidateNotes`; `saved` on candidate results. No new dependency; no change to evidence rules or discoverability.
+- **Decisions:** P12-1 to P12-3 (open-decisions.md).
+- **Deferred:** ranking or scores, recommendations, notifications, messaging, pipeline stages, tags or folders, note history, exports, shortlist search and sorting.
+- **Before real users:** a retention and access-request policy for notes.
+- **Exit:** `e2e/tests/shortlist.spec.js`. (A pending organization being locked out is proven by API and frontend tests, not end to end.)
 
 ### Phase 13 — Admin
 - Admin UI: stats, users, skills, retag (retroactive), regrade, evaluation monitor, requeue, backfill, audit log. (Organization review was built in Phase 5, challenge management in Phase 6.)

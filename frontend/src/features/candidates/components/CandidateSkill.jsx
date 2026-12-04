@@ -12,7 +12,7 @@ import RequirementList from '../../evidence/components/RequirementList.jsx';
 import { candidatesApi } from '../api.js';
 import CandidateError from '../CandidateError.jsx';
 
-function PassedChallenges({ studentId, slug }) {
+export function PassedChallenges({ studentId, slug }) {
   const load = useCallback(
     (options) => candidatesApi.skill(studentId, slug, {}, options),
     [studentId, slug],

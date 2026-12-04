@@ -169,6 +169,29 @@ const MATRIX = [
   ['get', '/api/candidates?skill=strings', undefined, employerOnly(403)],
   ['get', `/api/candidates/${NO_ID}`, undefined, employerOnly(403)],
   ['get', `/api/candidates/${NO_ID}/skills/strings`, undefined, employerOnly(403)],
+  // ---- Phase 12: an organization's shortlist and notes (404: not their organization) ----
+  ['get', `/api/organizations/${NO_ID}/saved-candidates`, undefined, employerOnly(404)],
+  ['put', `/api/organizations/${NO_ID}/saved-candidates/${NO_ID}`, undefined, employerOnly(404)],
+  ['delete', `/api/organizations/${NO_ID}/saved-candidates/${NO_ID}`, undefined, employerOnly(404)],
+  ['get', `/api/organizations/${NO_ID}/candidates/${NO_ID}/notes`, undefined, employerOnly(404)],
+  [
+    'post',
+    `/api/organizations/${NO_ID}/candidates/${NO_ID}/notes`,
+    { body: 'x' },
+    employerOnly(404),
+  ],
+  [
+    'patch',
+    `/api/organizations/${NO_ID}/candidates/${NO_ID}/notes/${NO_ID}`,
+    { body: 'x', revision: 1 },
+    employerOnly(404),
+  ],
+  [
+    'delete',
+    `/api/organizations/${NO_ID}/candidates/${NO_ID}/notes/${NO_ID}`,
+    undefined,
+    employerOnly(404),
+  ],
   [
     'patch',
     '/api/students/me/visibility',

@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
 import {
   AuditLog,
+  CandidateNote,
   Evaluation,
+  SavedCandidate,
   EvidenceState,
   RefreshToken,
   Session,
@@ -169,6 +171,13 @@ describe('account deletion (D-*)', () => {
       (c) => String(c._id),
     );
     expect(victimClaimIds).toHaveLength(2);
+    // Phase 12 data: an organization saved both students and wrote about them.
+    const orgId = new mongoose.Types.ObjectId();
+    for (const name of ['victim', 'keeper']) {
+      const about = { orgId, studentId: idOf(name), createdAt: new Date() };
+      await SavedCandidate.create(about);
+      await CandidateNote.create({ ...about, body: `NOTE_ABOUT_${name.toUpperCase()}` });
+    }
 
     const res = await del(victim);
     expect(res.status).toBe(204);
@@ -194,12 +203,15 @@ describe('account deletion (D-*)', () => {
       'VICTIM_QUEUED_SOURCE',
       'VICTIM_HELD_SOURCE',
       'VICTIM_COMPILE_OUTPUT',
+      'NOTE_ABOUT_VICTIM',
       evaluated.submissionId,
       evaluated.evaluationId,
       ...victimEvidence.map((doc) => String(doc._id)),
     ]) {
       expect(dump).not.toContain(needle);
     }
+    expect(dump).toContain('NOTE_ABOUT_KEEPER');
+    expect(await SavedCandidate.countDocuments()).toBe(1);
     expect(dump).toContain('KEEPER_SOURCE');
     expect(dump).toContain('KEEPER_COMPILE_OUTPUT');
     expect(await Submission.countDocuments()).toBe(2);
@@ -245,6 +257,8 @@ describe('account deletion (D-*)', () => {
       'submissions',
       'studentSkills',
       'studentProfiles',
+      'candidateShortlisting', // Phase 12
+      'shortlistReferences', // Phase 12, member side: organizationDeletion.test.js
       'organizationMembership', // Phase 5 data: organizationDeletion.test.js
       'organizationReferences',
       'auditReferences',

@@ -205,6 +205,43 @@ describe('organization authorization matrix', () => {
     }
   }
 
+  // Phase 12: the shortlist and notes need membership of THAT organization, ACTIVE.
+  const PERSON = '0123456789abcdef01234567';
+  const NOTES = `${ORG}/candidates/${PERSON}/notes`;
+  const SHORTLIST = [
+    // [label, method, path, body, what a member of an ACTIVE organization gets]
+    ['list the shortlist', 'get', `${ORG}/saved-candidates`, undefined, 200],
+    ['save a candidate', 'put', `${ORG}/saved-candidates/${PERSON}`, undefined, 404],
+    ['remove a candidate', 'del', `${ORG}/saved-candidates/${PERSON}`, undefined, 204],
+    ['read notes', 'get', NOTES, undefined, 404],
+    ['add a note', 'post', NOTES, { body: 'x' }, 404],
+    ['edit a note', 'patch', `${NOTES}/${PERSON}`, { body: 'x', revision: 1 }, 404],
+    ['delete a note', 'del', `${NOTES}/${PERSON}`, undefined, 404],
+  ];
+  for (const [label, method, path, body, allowed] of SHORTLIST) {
+    const byActor = {
+      owner: allowed,
+      recruiter: allowed,
+      otherOwner: 404,
+      student: 403,
+      admin: 403,
+      anonymous: 401,
+    };
+    for (const actor of ACTORS) {
+      const expected = byActor[actor] ?? 403;
+      it(`shortlist: ${label} as ${actor} → ${expected}`, async () => {
+        const { person, target } = await arrange(actor);
+        await expectStatus({
+          person,
+          method,
+          path: fill(path, target, person.id),
+          body,
+          expected,
+        });
+      });
+    }
+  }
+
   // Candidate data: any member of an organization that is ACTIVE, and nobody else.
   const CANDIDATES = [
     // An unknown skill and an unknown candidate: only the caller who gets in learns that.

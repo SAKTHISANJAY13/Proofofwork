@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import mongoose from 'mongoose';
 import {
   AuditLog,
+  CandidateNote,
+  SavedCandidate,
   Organization,
   OrganizationInvite,
   OrganizationMember,
@@ -62,6 +64,13 @@ async function expectNoTrace(person) {
   expect(dump.toLowerCase()).not.toContain(person.user.email);
 }
 
+/** A shortlist entry and a note that `memberId` made for the organization. */
+async function shortlisted(orgId, memberId) {
+  const about = { orgId, studentId: new mongoose.Types.ObjectId(), createdAt: new Date() };
+  await SavedCandidate.create({ ...about, savedBy: memberId });
+  await CandidateNote.create({ ...about, authorId: memberId, body: 'A private note' });
+}
+
 const memberUrl = (orgId, id) => `${ORGS}/${orgId}/members/${id}`;
 const leave = (member) => member.client.del(memberUrl(member.orgId, member.id));
 const demote = (actor, target) =>
@@ -80,8 +89,15 @@ describe('deleting an employer account', () => {
     const rival = await makeOrg(ctx, { name: 'Rival' });
     await invite(ctx, rival.owner, 'solo@acme.example');
     await invite(ctx, rival.owner, 'unrelated@example.com');
+    await shortlisted(orgId, person.id);
+    await shortlisted(rival.orgId, rival.owner.id);
 
     expect((await deleteAccount(person)).status).toBe(204);
+
+    // The organization's shortlist and notes go with it; another's stay.
+    expect(await SavedCandidate.countDocuments({ orgId })).toBe(0);
+    expect(await CandidateNote.countDocuments({ orgId })).toBe(0);
+    expect(await CandidateNote.countDocuments({ orgId: rival.orgId })).toBe(1);
 
     expect(await Organization.countDocuments({ _id: orgId })).toBe(0);
     expect(await OrganizationMember.countDocuments({ orgId })).toBe(0);
@@ -135,9 +151,13 @@ describe('deleting an employer account', () => {
     const person = await employer(ctx, { email: 'leaver@acme.example' });
     const sent = await invite(ctx, owner, person.user.email);
     expect((await accept(person, sent.token)).status).toBe(200);
+    await shortlisted(orgId, person.id);
 
     expect((await deleteAccount(person)).status).toBe(204);
 
+    // The records stay with the organization, without saying who made them.
+    expect(await SavedCandidate.findOne().lean()).toMatchObject({ savedBy: null });
+    expect(await CandidateNote.findOne().lean()).toMatchObject({ authorId: null });
     expect(await OrganizationMember.countDocuments({ orgId })).toBe(1);
     expect(await OrganizationInvite.countDocuments()).toBe(0); // it held their address
     await expectNoTrace(person);

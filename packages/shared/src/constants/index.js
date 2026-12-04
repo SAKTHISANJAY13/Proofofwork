@@ -141,6 +141,15 @@ export const ORG_LIMITS = Object.freeze({
   INVITE_RETENTION_SECONDS: 30 * 24 * 60 * 60,
 });
 
+/** Phase 12: an organization's shortlist and notes. */
+export const SHORTLIST_LIMITS = Object.freeze({
+  NOTE_MAX: 4000,
+  NOTES_PER_CANDIDATE: 50,
+  /** Candidates side by side (decision D3). */
+  COMPARE_MIN: 2,
+  COMPARE_MAX: 4,
+});
+
 // ---------------------------------------------------------------------------
 // Phase 6: challenges
 // ---------------------------------------------------------------------------

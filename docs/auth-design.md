@@ -307,7 +307,7 @@ Candidate data (`/api/candidates`) needs an `ACTIVE` organization and a student 
 
 **Layer 2: state gates (route level).**
 - `requireVerified`: `emailVerifiedAt != null`, otherwise `403 EMAIL_NOT_VERIFIED`. Built in Phase 3. Applied to organization creation, invitation create and accept (Phase 5); and to submitting and retrying (Phase 7); Phase 11 applies it to all `/candidates`.
-- `requireActiveOrg` (built in Phase 5): loads the caller's own membership and organization and requires `status === ACTIVE`, otherwise `403 ORG_NOT_ACTIVE`. It will be applied to `/candidates` and to shortlists and notes (Phases 11 and 12).
+- `requireActiveOrg` (built in Phase 5): loads the caller's own membership and organization and requires `status === ACTIVE`, otherwise `403 ORG_NOT_ACTIVE`. It is applied to `/candidates` and to shortlists and notes (Phases 11 and 12); shortlist writes re-check membership and status inside their transaction.
 
 **Layer 3: resource policies** (service level, `lib/policies.js`, added by the phases that need them). Organization routes check membership in middleware (`requireOrgMember`) before reading the body, and again inside the transaction that writes:
 
@@ -368,7 +368,7 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | Create organization | — | ✓ verified (if none) | — | — | — |
 | Edit organization, members, invites | — | Owner: edit, view and remove members (below) | — | ✓ | review only |
 | Discover, view, compare candidates | — | ✗ | ✓ | ✓ | ✗ (admins use admin views) |
-| Shortlist & notes | — | ✗ | ✓ | ✓ (+ delete any note) | ✗ |
+| Shortlist & notes (edit a note: its author only) | — | ✗ | ✓ | ✓ (+ delete any note) | ✗ |
 | Read published challenges | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Write, publish and archive challenges; read hidden tests and reference solutions | — | — | — | — | ✓ |
 | Regrade (Phase 13) | — | — | — | — | ✓ |
@@ -393,7 +393,8 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | `POST /submissions` + retry | 5 / min **and** 100 / 24 h | user (S6) | reject (503) | implemented |
 | `GET /submissions*` | 240 / min | user | **allow** (own data; status polling) | implemented |
 | `GET /challenges*` | 120 / min | user | **allow** (read-only) | implemented |
-| `GET /candidates*` | 120 / min | user | allow | Phase 11 |
+| `GET /candidates*`; shortlist and note reads | 120 / min | user | allow | implemented |
+| Shortlist and note writes | 60 / min | user | reject (503) | implemented |
 | `POST /organizations` + resubmit | 5 / hour | user | reject (503) | implemented |
 | Organization invites | 20 / day | organization (from the verified membership) | reject (503) | implemented |
 | `POST /invites/preview` | 30 / 15 min | IP | reject (503) | implemented |

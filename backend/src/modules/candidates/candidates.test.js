@@ -84,6 +84,7 @@ describe('GET /api/candidates', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.data[0]).toEqual({
       studentId: expect.any(String),
+      saved: false,
       fullName: 'Demo',
       headline: 'Demo headline',
       institution: 'Anna University',
@@ -185,6 +186,7 @@ describe('candidate evidence', () => {
       'headline',
       'links',
       'location',
+      'saved',
       'skills',
       'studentId',
     ]);

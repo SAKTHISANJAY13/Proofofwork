@@ -68,7 +68,7 @@ proofwork/
 │       │   ├── challenges/      # ✅ explorer, authoring, versions, content loader
 │       │   ├── submissions/     # ✅ submit, history, detail, pinned version, retry
 │       │   ├── evidence/        # ✅ own evidence, admin status, recalculation requests
-│       │   ├── candidates/      # ✅ discovery by skill and status; other filters and sorting deferred
+│       │   ├── candidates/      # ✅ discovery, shortlist, private notes; other filters and sorting deferred
 │       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
 │       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
 │       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, seedChallenges, reconcileClaimCounts, seed/

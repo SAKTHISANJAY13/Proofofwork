@@ -41,6 +41,41 @@ export const visibleStudentStages = (idField) => [
   { $unwind: '$user' },
 ];
 
+/**
+ * Several students at once, for a list: only those who may be seen are in the map.
+ *
+ * @returns {Promise<Map<string, { user: object, profile: object }>>} by student id
+ */
+export async function visibleStudents(studentIds) {
+  const [profiles, users] = await Promise.all([
+    StudentProfile.find(
+      { userId: { $in: studentIds }, 'visibility.discoverable': true },
+      { userId: 1, headline: 1, education: 1 },
+    ).lean(),
+    User.find(
+      { _id: { $in: studentIds }, role: ROLES.STUDENT, status: USER_STATUS.ACTIVE },
+      { fullName: 1 },
+    ).lean(),
+  ]);
+  const userOf = new Map(users.map((u) => [String(u._id), u]));
+  return new Map(
+    profiles.flatMap((profile) => {
+      const id = String(profile.userId);
+      const user = userOf.get(id);
+      return user ? [[id, { user, profile }]] : [];
+    }),
+  );
+}
+
+/** For a transaction that records something about a student who must be visible now. */
+export async function isDiscoverable(studentId, session) {
+  return Boolean(
+    await StudentProfile.exists({ userId: studentId, 'visibility.discoverable': true }).session(
+      session,
+    ),
+  );
+}
+
 /** @returns {Promise<null | { user: object, profile: object }>} null: not to be seen */
 export async function visibleStudent(studentId) {
   const [profile, user] = await Promise.all([

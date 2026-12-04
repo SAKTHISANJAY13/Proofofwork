@@ -119,12 +119,15 @@ A Redis outage isn't part of E2E, because the Redis there is the developer's: it
 
 **Employer discovery** (Phase 11). `e2e/tests/candidates.spec.js` (`test:e2e`, no sandbox, 2 journeys): filters, a result, the candidate page, back to the same search, hiding, 390 px, and students and anonymous callers refused. Its evidence row is written straight into the E2E database; `evidence.spec.js` covers real grading. Below the browser level: filter, paging, stale-response and error states in `features/candidates/candidates.flows.test.jsx`; requirements and index use in `modules/candidates/candidates.test.js`.
 
+**Shortlist and comparison** (Phase 12). `e2e/tests/shortlist.spec.js` (`test:e2e`, no sandbox, 2 journeys): save from discovery, add and edit a note, compare two, back with the selection kept, remove, 390 px; another organization, a student and an anonymous caller are refused; a candidate who hides is no longer named. Below the browser level: roles, isolation, forced races and deletion in `modules/candidates/shortlist.test.js`, the deletion tests and the leak test; states, notes, selection limits and the matrix in `features/shortlist/shortlist.flows.test.jsx`.
+
 Journey 1 (a graded submission → the dashboard shows the change) is covered by `evidence.spec.js`. Journey 2 (a wrong answer, then an accepted one, on the same challenge → unique counts unchanged) is covered by `evidence.test.js`, not end to end: `evidence.spec.js` only repeats an accepted solution.
+
+Journey 3 (search → candidate evidence → save → note → compare) is covered across `candidates.spec.js` and `shortlist.spec.js`.
 
 **Planned for later phases:**
 
-3. As an employer with an approved organization → search for C++ + DSA → open the candidate → see the evidence explanation → save → add a note → compare 2 candidates.
-4. Pending-organization employer → discovery is locked.
+4. Pending-organization employer → discovery is locked (covered by API and frontend tests, not end to end).
 
 ## 4a. Guarantees with dedicated tests (implemented)
 

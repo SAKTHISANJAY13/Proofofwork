@@ -5,6 +5,9 @@ import ExternalLink from '../../../components/ExternalLink.jsx';
 import Section from '../../../components/Section.jsx';
 import Skeleton from '../../../components/Skeleton.jsx';
 import { useResource } from '../../../hooks/useResource.js';
+import NotesPanel from '../../shortlist/components/NotesPanel.jsx';
+import SaveButton from '../../shortlist/components/SaveButton.jsx';
+import { useDrafts } from '../../shortlist/useDrafts.js';
 import { candidatesApi } from '../api.js';
 import CandidateError from '../CandidateError.jsx';
 import CandidateSkill from '../components/CandidateSkill.jsx';
@@ -48,7 +51,8 @@ function Skills({ studentId, skills }) {
 
 function Candidate({ studentId, back }) {
   const load = useCallback((options) => candidatesApi.get(studentId, options), [studentId]);
-  const { data, error, loading, reload } = useResource(load);
+  const { data, error, loading, reload, setData } = useResource(load);
+  const drafts = useDrafts();
 
   if (!data) {
     return loading ? (
@@ -65,7 +69,18 @@ function Candidate({ studentId, back }) {
   const education = data.education;
   return (
     <>
-      <Section title={data.fullName} description={data.headline ?? undefined}>
+      <Section
+        title={data.fullName}
+        description={data.headline ?? undefined}
+        actions={
+          <SaveButton
+            studentId={studentId}
+            name={data.fullName}
+            saved={data.saved}
+            onChange={(saved) => setData((current) => ({ ...current, saved }))}
+          />
+        }
+      >
         <dl className="grid gap-4 sm:grid-cols-2">
           <Detail label="Location">{data.location}</Detail>
           <Detail label="Education">
@@ -92,6 +107,15 @@ function Candidate({ studentId, back }) {
       <Section title="Skills" description={data.disclaimer}>
         <Skills studentId={studentId} skills={data.skills} />
       </Section>
+      {data.saved && (
+        <Section title="Private notes">
+          <NotesPanel
+            studentId={studentId}
+            name={data.fullName}
+            onDirty={drafts(studentId).onDirty}
+          />
+        </Section>
+      )}
     </>
   );
 }
@@ -102,11 +126,15 @@ export default function CandidatePage() {
   const { state } = useLocation();
   // The search the visitor came from, read again so only known filters survive.
   const search = toSearch(readSearch(new URLSearchParams(state?.search))).toString();
-  const back = search ? `/employer/candidates?${search}` : '/employer/candidates';
+  // Or the shortlist or comparison, if that is where they came from.
+  const from = /^\/employer\/shortlist(\/compare)?(\?|$)/.test(state?.from) ? state.from : null;
+  const back = from ?? (search ? `/employer/candidates?${search}` : '/employer/candidates');
+  let label = 'Back to search';
+  if (from) label = from.includes('/compare') ? 'Back to comparison' : 'Back to shortlist';
   return (
     <>
       <Link to={back} className="inline-block text-sm text-accent hover:underline">
-        Back to search
+        {label}
       </Link>
       <Candidate key={studentId} studentId={studentId} back={back} />
     </>
