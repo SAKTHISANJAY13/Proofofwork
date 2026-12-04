@@ -117,6 +117,8 @@ A Redis outage isn't part of E2E, because the Redis there is the developer's: it
 
 **Dashboard** (Phase 10). `e2e/tests/dashboard.spec.js` (`test:e2e`, no sandbox, 2 journeys): an empty account, navigation, a link to a profile section, a claim, a submission shown as queued, 390 px, links to a submission and a skill. `evidence.spec.js` checks the dashboard after real grading. Below the browser level: `totals` in `modules/evidence/evidence.test.js` (including repeats and a challenge counting for several skills), and every state and next-step rule in `features/dashboard/dashboard.test.jsx`.
 
+**Employer discovery** (Phase 11). `e2e/tests/candidates.spec.js` (`test:e2e`, no sandbox, 2 journeys): filters, a result, the candidate page, back to the same search, hiding, 390 px, and students and anonymous callers refused. Its evidence row is written straight into the E2E database; `evidence.spec.js` covers real grading. Below the browser level: filter, paging, stale-response and error states in `features/candidates/candidates.flows.test.jsx`; requirements and index use in `modules/candidates/candidates.test.js`.
+
 Journey 1 (a graded submission → the dashboard shows the change) is covered by `evidence.spec.js`. Journey 2 (a wrong answer, then an accepted one, on the same challenge → unique counts unchanged) is covered by `evidence.test.js`, not end to end: `evidence.spec.js` only repeats an accepted solution.
 
 **Planned for later phases:**

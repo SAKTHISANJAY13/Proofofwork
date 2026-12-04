@@ -1,19 +1,14 @@
-import { useCallback, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import Alert from '../../../components/Alert.jsx';
-import Button from '../../../components/Button.jsx';
+import { useCallback } from 'react';
+import { Link, useLocation, useParams } from 'react-router';
 import Detail from '../../../components/Detail.jsx';
-import DifficultyBadge from '../../../components/DifficultyBadge.jsx';
-import EvidenceStatusBadge from '../../../components/EvidenceStatusBadge.jsx';
 import ExternalLink from '../../../components/ExternalLink.jsx';
 import Section from '../../../components/Section.jsx';
-import Spinner from '../../../components/Spinner.jsx';
+import Skeleton from '../../../components/Skeleton.jsx';
 import { useResource } from '../../../hooks/useResource.js';
-import { useSubmit } from '../../../hooks/useSubmit.js';
-import { errorMessage } from '../../../services/errors.js';
-import { formatDateTime } from '../../../utils/formatDate.js';
 import { candidatesApi } from '../api.js';
 import CandidateError from '../CandidateError.jsx';
+import CandidateSkill from '../components/CandidateSkill.jsx';
+import { readSearch, toSearch } from '../filters.js';
 
 const LINKS = [
   ['github', 'GitHub'],
@@ -21,100 +16,50 @@ const LINKS = [
   ['portfolio', 'Portfolio'],
 ];
 
-function PassedChallenges({ studentId, slug }) {
-  const load = useCallback(
-    (options) => candidatesApi.skill(studentId, slug, {}, options),
-    [studentId, slug],
-  );
-  const { data, error, loading, reload, setData } = useResource(load);
-  const [loadMore, more] = useSubmit(candidatesApi.skill);
+/** Strongest evidence first; claims last and apart, so they can't read as evidence. */
+const GROUPS = [
+  ['DEMONSTRATED', 'Demonstrated'],
+  ['PARTIALLY_DEMONSTRATED', 'Partially demonstrated'],
+  ['ASSESSED', 'Assessed'],
+  ['CLAIMED', 'Claimed only, not verified'],
+];
 
-  async function onMore() {
-    const res = await loadMore(studentId, slug, { cursor: data.nextCursor });
-    if (!res.ok) return;
-    setData((current) => ({
-      ...current,
-      challenges: [...current.challenges, ...res.result.challenges],
-      nextCursor: res.result.nextCursor,
-    }));
-  }
-
-  if (!data) {
-    return loading ? (
-      <Spinner label="Loading passed challenges…" />
-    ) : (
-      <CandidateError title="Couldn't load the challenges" error={error} onRetry={reload} />
-    );
-  }
-  if (data.challenges.length === 0) {
-    return <p className="text-xs text-muted">No challenges passed.</p>;
-  }
+function Skills({ studentId, skills }) {
+  if (skills.length === 0) return <p className="text-sm text-muted">No skills listed.</p>;
   return (
-    <div className="space-y-2">
-      <ul aria-label="Passed challenges" className="divide-y divide-line">
-        {data.challenges.map((c, index) => (
-          <li key={index} className="py-2">
-            <p className="text-sm break-words">{c.title}</p>
-            <p className="flex flex-wrap gap-x-3 text-xs text-muted">
-              <DifficultyBadge difficulty={c.difficulty} />
-              <span>Version {c.versionNumber}</span>
-              <span>{formatDateTime(c.passedAt)}</span>
-            </p>
-          </li>
-        ))}
-      </ul>
-      {more.error && <Alert tone="error">{errorMessage(more.error)}</Alert>}
-      {data.nextCursor && (
-        <Button variant="secondary" loading={more.submitting} onClick={onMore}>
-          Load more
-        </Button>
-      )}
+    <div className="space-y-5">
+      {GROUPS.map(([status, title]) => {
+        const group = skills.filter((s) => s.status === status);
+        if (!group.length) return null;
+        return (
+          <div key={status}>
+            <h3 className="text-sm font-semibold text-muted">{title}</h3>
+            <ul className="divide-y divide-line">
+              {group.map((skill) => (
+                <CandidateSkill key={skill.slug} studentId={studentId} skill={skill} />
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function Skill({ studentId, skill }) {
-  const [open, setOpen] = useState(false);
-  const { evidence } = skill;
-  return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium break-words">{skill.name}</p>
-        <EvidenceStatusBadge status={skill.status} />
-      </div>
-      <p className="mt-1 text-xs text-muted">
-        {skill.claimed ? 'Claimed by the student' : 'Not claimed by the student'}
-        {evidence
-          ? ` · ${evidence.passed} of ${evidence.assessed} assessed challenges passed (Easy ${evidence.passedByDifficulty.EASY}, Medium ${evidence.passedByDifficulty.MEDIUM}, Hard ${evidence.passedByDifficulty.HARD})`
-          : ' · Not assessed'}
-        {evidence?.stale && ' · Latest assessment over a year old'}
-      </p>
-      {evidence?.passed > 0 && (
-        <>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            className="mt-1 text-xs text-accent hover:underline"
-          >
-            {open ? 'Hide' : 'Show'} passed challenges for {skill.name}
-          </button>
-          {open && <PassedChallenges studentId={studentId} slug={skill.slug} />}
-        </>
-      )}
-    </li>
-  );
-}
-
-function Candidate({ studentId }) {
+function Candidate({ studentId, back }) {
   const load = useCallback((options) => candidatesApi.get(studentId, options), [studentId]);
   const { data, error, loading, reload } = useResource(load);
 
   if (!data) {
     return loading ? (
-      <Spinner label="Loading candidate…" />
+      <Skeleton label="Loading candidate…" lines={6} />
     ) : (
-      <CandidateError title="Couldn't load this candidate" error={error} onRetry={reload} />
+      <CandidateError
+        title="Couldn't load this candidate"
+        error={error}
+        onRetry={reload}
+        back={back}
+      />
     );
   }
   const education = data.education;
@@ -145,15 +90,7 @@ function Candidate({ studentId }) {
         )}
       </Section>
       <Section title="Skills" description={data.disclaimer}>
-        {data.skills.length === 0 ? (
-          <p className="text-sm text-muted">No skills listed.</p>
-        ) : (
-          <ul className="divide-y divide-line">
-            {data.skills.map((skill) => (
-              <Skill key={skill.slug} studentId={studentId} skill={skill} />
-            ))}
-          </ul>
-        )}
+        <Skills studentId={studentId} skills={data.skills} />
       </Section>
     </>
   );
@@ -162,12 +99,16 @@ function Candidate({ studentId }) {
 /** /employer/candidates/:studentId */
 export default function CandidatePage() {
   const { studentId } = useParams();
+  const { state } = useLocation();
+  // The search the visitor came from, read again so only known filters survive.
+  const search = toSearch(readSearch(new URLSearchParams(state?.search))).toString();
+  const back = search ? `/employer/candidates?${search}` : '/employer/candidates';
   return (
     <>
-      <Link to="/employer/candidates" className="inline-block text-sm text-accent hover:underline">
+      <Link to={back} className="inline-block text-sm text-accent hover:underline">
         Back to search
       </Link>
-      <Candidate key={studentId} studentId={studentId} />
+      <Candidate key={studentId} studentId={studentId} back={back} />
     </>
   );
 }

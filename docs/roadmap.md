@@ -121,10 +121,11 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Deferred:** status history (needs new stored data); a solved/attempted filter, and with it suggestions of a particular challenge.
 - **Exit:** journeys 1 (E2E) and 2 (API integration test, not E2E) of testing-strategy §4. Journey 3 includes saving, notes and comparison, which belong to Phase 12.
 
-### Phase 11 — Employer discovery
-- Add to the Phase 9 search: profile filters (`studentProfiles.educationKeys`), recency, sort options, and a search index only if measurements call for one.
-- Anything cached for search must be removed in the request that turns discoverability off.
-- **Exit:** `explain()` confirms index use; privacy tests (no email or source code; hiding takes effect immediately).
+### Phase 11 — Employer discovery ✅
+- **Delivered:** the search page at `/employer/candidates` (assessable skills grouped by category, minimum status, removable chosen skills, reset, result cards, loading, empty, rejected and failed states) and the candidate page (skills grouped by status, claims apart, what Demonstrated requires, passed challenges, a way back to the same search). One API addition: `requirements` on the employer skill view. No new endpoint, collection, index or dependency.
+- **Deferred (P11-1):** name search, profile filters (`studentProfiles.educationKeys`), recency, sort options, and a search index (only if measurements call for one).
+- Nothing is cached for search; anything cached later must be removed in the request that turns discoverability off.
+- **Exit:** `explain()` confirms index use (`candidates.test.js`); privacy tests (no email or source code; hiding takes effect immediately).
 
 ### Phase 12 — Compare, shortlist, notes
 - Compare (≤ 4), saved candidates, notes (organization-scoped).

@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import ErrorState from '../../components/ErrorState.jsx';
 
 /** Why candidate data couldn't be shown. */
-export default function CandidateError({ title, error, onRetry }) {
+export default function CandidateError({ title, error, onRetry, back = '/employer/candidates' }) {
   if (error?.code === 'ORG_NOT_ACTIVE' || error?.code === 'EMAIL_NOT_VERIFIED') {
     return (
       <p className="text-sm text-muted">
@@ -19,7 +19,7 @@ export default function CandidateError({ title, error, onRetry }) {
     return (
       <p className="text-sm text-muted">
         This candidate is not available.{' '}
-        <Link to="/employer/candidates" className="text-accent hover:underline">
+        <Link to={back} className="text-accent hover:underline">
           Back to search
         </Link>
       </p>

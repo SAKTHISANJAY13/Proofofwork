@@ -346,20 +346,22 @@ All endpoints require `employer+org`: role EMPLOYER, verified email, a membershi
 
 **Only students who are discoverable and active are returned, checked on every request.**
 
-### Implemented in Phase 9
+### Implemented in Phases 9 and 11
+
+`status=CLAIMED` is refused: a claim alone can't be searched for. Pages are keyed on passes in the first skill, so someone whose count changes between two pages can appear twice (the web app drops repeats) or be skipped.
 
 | Method | Path | Input | Response |
 |---|---|---|---|
 | GET | `/` | `skill` (1–5 slugs, repeated), `status` (`ASSESSED`, `PARTIALLY_DEMONSTRATED`, default `DEMONSTRATED`: the minimum for **every** skill), `cursor`, `limit` (≤ 50) | `[{studentId, fullName, headline, institution, graduationYear, matchedSkills: [{name, slug, category, status, uniquePassed, lastAssessedAt}]}]`, most passes on the first skill first. `400` for no or an unknown skill |
-| GET | `/:studentId` | — | `{studentId, fullName, headline, bio, location, education, links, skills: [{name, slug, category, claimed, status, available, evidence: {assessed, passed, passedMediumOrHard, passedByDifficulty, lastAssessedAt, stale} \| null}], disclaimer}` |
+| GET | `/:studentId` | — | `{studentId, fullName, headline, bio, location, education, links, skills: [{name, slug, category, claimed, status, available, requirements: [{key, required, actual, met}], evidence: {assessed, passed, passedMediumOrHard, passedByDifficulty, lastAssessedAt, stale} \| null}], disclaimer}`. `requirements` is what Demonstrated needs, as students see it (P11-2); `[]` for a claim-only skill. The `skill` object of `/:studentId/skills/:slug` has the same shape |
 | GET | `/:studentId/skills/:slug` | `cursor`, `limit` | `{studentId, fullName, skill, challenges: [{title, difficulty, versionNumber, passedAt}]}`: **passed** challenges only |
 
 - Never: email, submission or evaluation ids, source code, verdicts, attempts, scores, or which challenges weren't passed (A6, P2, P4).
 - `404 NOT_FOUND` "This candidate is not available." is identical for hidden, suspended, unknown and non-student ids.
 
-### Planned (Phases 11–12)
+### Planned
 
-Filters (`institution`, `degree`, graduation year, minimum passes, difficulty, recency), sort options, `saved` and note counts, and `GET /compare?ids=` (2–4, D3).
+Not scheduled (deferred from Phase 11, P11-1): name search, filters (`institution`, `degree`, graduation year, minimum passes, difficulty, recency) and sort options. Phase 12: `saved` and note counts, and `GET /compare?ids=` (2–4, D3).
 
 ## 11. Shortlist & notes — `/api/organizations/:orgId/...`
 

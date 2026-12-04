@@ -68,7 +68,7 @@ proofwork/
 │       │   ├── challenges/      # ✅ explorer, authoring, versions, content loader
 │       │   ├── submissions/     # ✅ submit, history, detail, pinned version, retry
 │       │   ├── evidence/        # ✅ own evidence, admin status, recalculation requests
-│       │   ├── candidates/      # ✅ minimal discovery; filters and sorting in Phase 11
+│       │   ├── candidates/      # ✅ discovery by skill and status; other filters and sorting deferred
 │       │   └── admin/           # Phase 13 (organization review already lives in organizations/)
 │       ├── lib/                 # errors, responses, cookies, tokens, transactions, guards, cursor, policies
 │       ├── scripts/             # createAdmin, ensureIndexes, seedSkills, seedChallenges, reconcileClaimCounts, seed/
@@ -298,7 +298,7 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-3 | npm workspaces with `packages/shared` | Duplicate models; publish a package | One schema definition, no publishing | Workspace setup |
 | ADR-4 | Evidence = full recalculation per student from the source data | Incrementing counters | Idempotent; handles regrades, retags, rule changes and duplicate jobs naturally | Recalculation reads all of a student's evaluations (small: bounded by number of challenges × attempts) |
 | ADR-5 | Each submission pins a challenge version and snapshots its tags and difficulty | Always use current content | Evidence doesn't silently change when content is edited (E6), and a submission is judged against what it was sent for; retroactive re-tag is an explicit admin action | Slightly more logic in effective-skill resolution |
-| ADR-6 | Discovery queries `skillEvidence` and checks visibility live (replaces the planned `candidateSearchIndex`) | A copied search read model | Nothing to keep in step; hiding takes effect at once; indexed and fast at current sizes | Profile filters in Phase 11 may need an index or a read model |
+| ADR-6 | Discovery queries `skillEvidence` and checks visibility live (replaces the planned `candidateSearchIndex`) | A copied search read model | Nothing to keep in step; hiding takes effect at once; indexed and fast at current sizes | Profile filters, if added, may need an index or a read model |
 | ADR-7 | Expected outputs never enter the sandbox | Compare inside the container | Program can't read answers | Output streamed back to worker (capped) |
 | ADR-8 | Evidence rules in code, versioned | Admin-editable thresholds in the database | Reviewable, testable, reproducible (E10) | Threshold change requires a deploy + backfill |
 | ADR-9 | Short JWT access token + rotating opaque refresh token | Long-lived JWT; server sessions only | Revocable sessions, theft detection, cheap request authentication | Refresh complexity on the client |

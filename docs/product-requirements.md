@@ -102,8 +102,8 @@ More languages · a "Run on examples" button (D4) · server-pushed (SSE/WebSocke
    - An admin can suspend an organization: it becomes read-only, though owners can still remove members and cancel invitations.
    - The only owner can't leave. Deleting the only member's account deletes the organization (P5-7).
 5. **Discover candidates.**
-   - Filters: skills, minimum evidence status, college, degree, graduation-year range, minimum unique challenges passed, difficulty passed, assessed within N days.
-   - Sorting: most demonstrated skills, most recently assessed, most unique passes.
+   - Built: filters by skills (1–5) and minimum evidence status; ordered by passes on the first chosen skill.
+   - Later (deferred, P11-1): college, degree, graduation-year range, minimum unique challenges passed, difficulty passed, assessed within N days; sorting by most demonstrated skills, most recently assessed or most unique passes.
    - Results are paginated server-side.
 6. **Inspect a candidate.**
    - Profile and education (location only if the student provided it); claimed and evidenced skills.

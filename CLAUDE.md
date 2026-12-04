@@ -13,7 +13,8 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | 8 Code execution and evaluation                                                | ✅ done (local development only) |
 | 9 Evidence, skill verification, minimal discovery                              | ✅ done                          |
 | 10 Student dashboard                                                           | ✅ done                          |
-| 11–14                                                                          | not started (docs/roadmap.md)    |
+| 11 Employer discovery                                                          | ✅ done                          |
+| 12–14                                                                          | not started (docs/roadmap.md)    |
 
 ## How we work
 

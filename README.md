@@ -4,7 +4,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 
 Students solve coding challenges. Their evaluated submissions become skill evidence that can be traced back to its source, and employers find candidates by what they have demonstrated.
 
-> **Status:** Phases 1–10 are complete (Phase 10 added the student dashboard): authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Graded results become skill evidence, which students see on their profile and approved employers can search. `npm run evidence:rebuild` recalculates it (needed once for results stored before Phase 9; it only marks students, and the worker calculates). See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** Phases 1–11 are complete (Phase 10 added the student dashboard, Phase 11 the employer discovery pages): authentication and authorization; student profiles with a skill taxonomy (claimed skills, visibility, shareable public profiles); organizations (admin review, owner and recruiter roles, email invitations); challenge management (versioned challenges, hidden tests, a student explorer); submissions with a recoverable queue; and sandboxed C++ execution with verdicts. **Code execution is for local development only** and needs a separate set-up (below). Graded results become skill evidence, which students see on their profile and approved employers can search. `npm run evidence:rebuild` recalculates it (needed once for results stored before Phase 9; it only marks students, and the worker calculates). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -162,7 +162,7 @@ Full design: [docs/auth-design.md](docs/auth-design.md).
 Full contract: [docs/api-contracts.md](docs/api-contracts.md) §4–§6.
 
 - **Claimed skills are self-reported.** They're always shown as "Claimed"; nothing lets a student mark a skill as demonstrated. Up to 30 per student.
-- **Discoverability** is off by default and needs a verified email to turn on. Employer search doesn't exist yet.
+- **Discoverability** is off by default and needs a verified email to turn on. Approved employers can search discoverable students by skill evidence.
 - **Public links** look like `/p#<token>`. The token is shown once, only its hash is stored, and replacing or revoking it takes effect immediately. The page sends it to the API in the `X-Profile-Token` header.
 
 ## Organizations in brief

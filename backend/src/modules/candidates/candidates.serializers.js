@@ -2,7 +2,8 @@
  * What an employer sees of a discoverable student (allow-list). No email, no ids of
  * work, no attempts, scores, failed challenges or code (docs/api-contracts.md §10).
  */
-import { isStale } from '@proofwork/shared/evidence';
+import { SKILL_KIND } from '@proofwork/shared/constants';
+import { isStale, requirementsFor } from '@proofwork/shared/evidence';
 import { PUBLIC_DISCLAIMER } from '../students/students.serializers.js';
 
 const toEducation = (e) =>
@@ -44,6 +45,9 @@ export function toCandidateSkill({ skill, claimed, standing, now }) {
     claimed,
     status,
     available,
+    // Why the status is what it is: the same list the student sees (P11-2).
+    requirements:
+      skill.kind === SKILL_KIND.CLAIM_ONLY ? [] : requirementsFor({ facts: row, available, rules }),
     evidence: row
       ? {
           assessed: row.uniqueAssessed,

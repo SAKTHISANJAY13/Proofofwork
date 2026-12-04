@@ -285,6 +285,13 @@ Local development only. Nothing here approves public code execution.
 | A7 | Discovery requires 1–5 skills |
 | A8 | The archive dialog warns when a skill would drop below 4 |
 
+## Approved for Phase 11 (employer discovery), 2026-12-04, implemented
+
+| ID | Decision |
+|---|---|
+| P11-1 | Search stays by skill and minimum status; the phase improves the interface only. Name search, profile filters and sort options are deferred, unscheduled |
+| P11-2 | Employers see the same Demonstrated requirements list students see |
+
 ## Open — need your approval before the relevant phase
 
 None.

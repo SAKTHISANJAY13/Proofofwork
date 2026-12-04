@@ -1,6 +1,5 @@
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
-import { CircleCheck, CircleDashed } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import DifficultyBadge from '../../../components/DifficultyBadge.jsx';
@@ -17,33 +16,8 @@ import { useAuth } from '../../auth/useAuth.js';
 import { SLUG_PATTERN } from '../../challenges/constants.js';
 import { evidenceApi } from '../api.js';
 import CalculationNotice from '../components/CalculationNotice.jsx';
-import { requirementLabel, standingSentence } from '../sentences.js';
-
-function Requirements({ requirements }) {
-  return (
-    <Section title="What Demonstrated requires">
-      <ul className="space-y-2 text-sm">
-        {requirements.map((r) => {
-          const Icon = r.met ? CircleCheck : CircleDashed;
-          return (
-            <li key={r.key} className="flex gap-2">
-              <Icon
-                className={`mt-0.5 size-4 shrink-0 ${r.met ? 'text-success' : 'text-muted'}`}
-                aria-hidden="true"
-              />
-              <span>
-                {requirementLabel(r)}
-                <span className="block text-xs text-muted">
-                  {r.met ? 'Met' : 'Not met'}: {r.actual} of {r.required}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </Section>
-  );
-}
+import RequirementList from '../components/RequirementList.jsx';
+import { standingSentence } from '../sentences.js';
 
 function Contribution({ item }) {
   return (
@@ -138,7 +112,11 @@ function Detail({ slug }) {
         </Alert>
       )}
       <CalculationNotice calculation={data.calculation} onRefresh={reload} />
-      {data.requirements.length > 0 && <Requirements requirements={data.requirements} />}
+      {data.requirements.length > 0 && (
+        <Section title="What Demonstrated requires">
+          <RequirementList requirements={data.requirements} />
+        </Section>
+      )}
 
       <Section title="Assessed challenges" description="Each challenge counts once.">
         {data.contributions.length === 0 ? (

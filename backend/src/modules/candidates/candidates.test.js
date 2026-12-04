@@ -3,6 +3,8 @@ import { Organization, StudentProfile, StudentSkill, User } from '@proofwork/sha
 import { buildTestApp, clearDb, connectTestDb, disconnectTestDb } from '../../test/helpers.js';
 import { evidenceSkills, graded, runEvidence, storedChallenge } from '../../test/evidence.js';
 import { makeOrg } from '../../test/organizations.js';
+import { findStudentsByEvidence } from '../evidence/discovery.js';
+import { visibleStudentStages } from '../students/candidateAccess.js';
 
 beforeAll(connectTestDb);
 afterAll(disconnectTestDb);
@@ -145,6 +147,29 @@ describe('GET /api/candidates', () => {
   });
 });
 
+describe('discovery index', () => {
+  /** Every value of `field` anywhere in a query plan. */
+  const found = (node, field) =>
+    node && typeof node === 'object'
+      ? Object.entries(node).flatMap(([key, value]) =>
+          key === field ? [value] : key === 'rejectedPlans' ? [] : found(value, field),
+        )
+      : [];
+
+  it('finds students through the discovery index, without a collection scan', async () => {
+    await candidate('Demo', 4);
+    const plan = await findStudentsByEvidence({
+      skillIds: [skills.sorting._id],
+      status: 'ASSESSED',
+      after: null,
+      limit: 21,
+      visibility: visibleStudentStages('studentId'),
+    }).explain('queryPlanner');
+    expect(found(plan, 'indexName')).toContain('skillId_1_uniquePassed_-1_studentId_1_level_1');
+    expect(found(plan, 'stage')).not.toContain('COLLSCAN');
+  });
+});
+
 describe('candidate evidence', () => {
   it('shows passed challenges and counts, and nothing about the work itself', async () => {
     const id = await candidate('Demo', 3, { failed: 1 });
@@ -193,6 +218,23 @@ describe('candidate evidence', () => {
         /zqEMAIL|submissionId|evaluationId|sourceCode|verdict|attempts|score|Challenge 4/,
       );
     }
+  });
+
+  it('explains each status with the requirements and nothing else', async () => {
+    const id = await candidate('Partial', 2);
+    await StudentSkill.create({ studentId: id, skillId: skills.react._id });
+    const profile = await detail(id);
+    const bySlug = Object.fromEntries(profile.body.data.skills.map((s) => [s.slug, s]));
+    expect(bySlug.sorting.requirements).toEqual([
+      { key: 'UNIQUE_PASSED', required: 3, actual: 2, met: false },
+      { key: 'PASSED_MEDIUM_OR_HARD', required: 1, actual: 0, met: false },
+      { key: 'AVAILABLE_CHALLENGES', required: 4, actual: 4, met: true },
+    ]);
+    // A claim-only skill can't be assessed, so nothing is required of it.
+    expect(bySlug.react.requirements).toEqual([]);
+    expect((await skillOf(id, 'sorting')).body.data.skill.requirements).toEqual(
+      bySlug.sorting.requirements,
+    );
   });
 
   it('hides and suspends take effect on the very next request, with one answer for all', async () => {
