@@ -31,3 +31,23 @@ describe('asking for a reset link while email can’t be delivered', () => {
     expect(await screen.findByText(/we've sent a link/)).toBeInTheDocument();
   });
 });
+
+describe('opening the check-your-email page directly', () => {
+  const open = (headers) => {
+    installFakeBackend({
+      'GET /auth/me': () => ({ ...fail(401, 'UNAUTHENTICATED'), headers }),
+    });
+    renderApp('/check-email');
+  };
+
+  it('learns from the signed-out answer that nothing was sent', async () => {
+    open({ 'x-email-delivery': 'unavailable' });
+    expect(await screen.findByText(/no verification email has/)).toBeInTheDocument();
+    expect(screen.queryByText(/We've sent next steps/)).toBeNull();
+  });
+
+  it('says what it always did otherwise', async () => {
+    open({});
+    expect(await screen.findByText(/We've sent next steps/)).toBeInTheDocument();
+  });
+});

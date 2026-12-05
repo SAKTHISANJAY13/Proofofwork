@@ -63,6 +63,19 @@ describe('creating an organization', () => {
     expect(sent(fake, 'POST', '/organizations')).toHaveLength(0);
   });
 
+  it('promises no decision email while email can’t be delivered', async () => {
+    const { fake } = await openForm();
+    const create = fake.routes['POST /organizations'];
+    fake.routes['POST /organizations'] = async (call) => ({
+      ...(await create(call)),
+      headers: { 'x-email-delivery': 'unavailable' },
+    });
+    type('Organization name', 'Acme Labs');
+    click('Send for review');
+    expect(await screen.findByText(/check this page for the decision/)).toBeInTheDocument();
+    expect(screen.queryByText(/We'll email the owners/)).toBeNull();
+  });
+
   it('sends only what was filled in, then shows it waiting for review', async () => {
     const { fake } = await openForm();
     type('Organization name', '  Acme Labs  ');

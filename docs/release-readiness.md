@@ -238,7 +238,7 @@ Expected size (an estimate, not measured): about 4,000 input and 1,500 output to
 
 The workflow (not yet pushed): Ubuntu 22.04, actions pinned by commit, Node from `.nvmrc`, `npm ci`, a Redis container, `npm run ci` (lint, format, unit, script tests, integration, build, `npm audit`), and a separate end-to-end job. No secrets, no deploy. Sandbox checks need the VM and run only locally. **It has never run on GitHub.**
 
-Proposed release flow: pull request (both jobs required) → merge to `main` (same checks) → build once → back up → `npm run db:indexes` → deploy jobs worker, then API, then frontend → check readiness, a sign-in and the operations page → on failure redeploy the previous build in reverse order (deployment §2a; no `--drop-stale`). Deployment stays manual until a host exists.
+Proposed release flow: pull request (both jobs required) → merge to `main` (same checks) → build once → back up → `npm run db:indexes` → deploy API, then jobs worker, then frontend (the order for this release; deployment §4 step 5) → check readiness, a sign-in and the operations page → on failure redeploy the previous build in reverse order (deployment §2a; no `--drop-stale`). Deployment stays manual until a host exists.
 
 ## 15. Tests executed in this stage
 

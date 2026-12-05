@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import Section from '../../../components/Section.jsx';
+import { isEmailUnavailable } from '../../../services/emailDelivery.js';
 import ResendVerificationButton from '../../auth/ResendVerificationButton.jsx';
 import { useAuth } from '../../auth/useAuth.js';
 import CreateOrganizationForm from '../components/CreateOrganizationForm.jsx';
@@ -69,7 +70,9 @@ export default function OrganizationOverviewPage() {
     <>
       {submitted && membership.organization.status === 'PENDING' && (
         <Alert tone="success" title="Sent for review">
-          We'll email the owners when a decision has been made.
+          {isEmailUnavailable()
+            ? 'Email delivery is unavailable, so check this page for the decision.'
+            : "We'll email the owners when a decision has been made."}
         </Alert>
       )}
       <StatusNotice membership={membership} onChanged={changed} onReload={reload} />

@@ -1,5 +1,5 @@
 import { Writable } from 'node:stream';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AiUsage,
   Challenge,
@@ -32,6 +32,7 @@ import {
 
 beforeAll(connectTestDb);
 afterAll(disconnectTestDb);
+afterEach(() => vi.restoreAllMocks());
 
 const PATH = '/api/insights/me/analysis';
 const AGREE = { consent: { version: INSIGHT_LIMITS.CONSENT_VERSION, adult: true } };
@@ -327,6 +328,26 @@ describe('failure and limits', () => {
     await client.del(PATH);
     release();
     expect(code(await first)).toBe('CONSENT_REQUIRED');
+    expect(await SkillInsight.countDocuments()).toBe(0);
+  });
+
+  it('sends nothing if consent is withdrawn before the call starts', async () => {
+    await withResults();
+    await generate();
+    await graded(studentId, versions[1], { verdict: 'ACCEPTED' }); // something new to ask about
+    await runEvidence();
+
+    // Withdraw just after the request's first look at the stored consent.
+    const findOne = SkillInsight.findOne.bind(SkillInsight);
+    vi.spyOn(SkillInsight, 'findOne').mockImplementationOnce((...args) => ({
+      lean: async () => {
+        const record = await findOne(...args).lean();
+        await client.del(PATH);
+        return record;
+      },
+    }));
+    expect(code(await generate({}))).toBe('CONSENT_REQUIRED');
+    expect(ai.calls).toHaveLength(1); // only the first generation
     expect(await SkillInsight.countDocuments()).toBe(0);
   });
 

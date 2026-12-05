@@ -129,8 +129,12 @@ export function createInsightsService({ env, logger, clock = systemClock, provid
     });
   }
 
-  /** Record consent and take the one generation slot this student has. */
-  function takeLease(studentId, token) {
+  /**
+   * Record consent and take the one generation slot this student has. Consent is judged
+   * again here: it may have been withdrawn since `generate` first read it.
+   * @param {boolean} consenting whether this request itself carries consent
+   */
+  function takeLease(studentId, token, consenting) {
     const now = clock.now();
     return withTransaction(async (session) => {
       await guardActiveUser(studentId, session);
@@ -143,6 +147,7 @@ export function createInsightsService({ env, logger, clock = systemClock, provid
         );
       }
       const agreed = record?.consentVersion === INSIGHT_LIMITS.CONSENT_VERSION;
+      if (!agreed && !consenting) throw consentRequired();
       await SkillInsight.updateOne(
         { studentId },
         {
@@ -260,10 +265,10 @@ export function createInsightsService({ env, logger, clock = systemClock, provid
     async generate(studentId, { consent }) {
       if (!provider) throw unavailable();
       const record = await stored(studentId);
-      const agreed =
-        record?.consentVersion === INSIGHT_LIMITS.CONSENT_VERSION ||
-        consent?.version === INSIGHT_LIMITS.CONSENT_VERSION;
-      if (!agreed) throw consentRequired();
+      const consenting = consent?.version === INSIGHT_LIMITS.CONSENT_VERSION;
+      if (record?.consentVersion !== INSIGHT_LIMITS.CONSENT_VERSION && !consenting) {
+        throw consentRequired();
+      }
 
       const gathered = await gather(studentId);
       const blocked = blockedBy(gathered);
@@ -280,7 +285,7 @@ export function createInsightsService({ env, logger, clock = systemClock, provid
       }
 
       const token = randomUUID();
-      await takeLease(studentId, token);
+      await takeLease(studentId, token, consenting);
       try {
         await reserveCall();
         await save(studentId, token, request, await ask(request));

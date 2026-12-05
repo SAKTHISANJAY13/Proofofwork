@@ -102,6 +102,8 @@ http.interceptors.response.use(
     return response;
   },
   async (error) => {
+    // Errors say it too: a signed-out visitor's first answer is a 401.
+    if (error.response) noteEmailDelivery(error.response.headers);
     const apiError = toApiError(error);
     const config = error.config;
     if (!config) throw apiError;

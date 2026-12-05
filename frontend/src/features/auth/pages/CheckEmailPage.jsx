@@ -1,7 +1,7 @@
 import { Link, useLocation } from 'react-router';
 import { MailCheck } from 'lucide-react';
 import Alert from '../../../components/Alert.jsx';
-import { isEmailUnavailable } from '../../../services/emailDelivery.js';
+import { useEmailUnavailable } from '../../../services/emailDelivery.js';
 import { pendingInvite } from '../../invites/pendingInvite.js';
 import AuthCard from '../AuthCard.jsx';
 
@@ -11,7 +11,7 @@ import AuthCard from '../AuthCard.jsx';
  */
 export default function CheckEmailPage() {
   const email = useLocation().state?.email;
-  if (isEmailUnavailable()) {
+  if (useEmailUnavailable()) {
     // As generic as the page below: it must not say whether an account existed (Q1).
     return (
       <AuthCard

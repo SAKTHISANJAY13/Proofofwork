@@ -43,6 +43,12 @@ Needed from outside this repository: the database service or host, off-site stor
 - `--oplog` covers the whole server, so the URI must not name a database, and the user needs the `backup` role (`restore` to restore). `BACKUP_OPLOG=false` is for a server without an oplog.
 - **Not provided:** a scheduler, off-site copy, immutable storage, alert delivery, key storage. Keep the key apart from the backups: without it they are unreadable.
 
+**Known limitations, not yet fixed.** Fix these before relying on the tool or monitoring it.
+
+- A `BACKUP_MAX_AGE_HOURS` that isn't a plain number (for example `26h`) makes `check` accept a backup of any age. Leave it unset or give a number.
+- `restore` ignores a failure of its second decryption: if the file changes after verification and `mongorestore` still exits 0, success is reported.
+- A killed `create` can leave a `.partial` file, which pruning never removes.
+
 **Tested (2026-12-05).** `npm run test:scripts` (stand-in tools: encryption, tampering, wrong key, failed dump, pruning, staleness). By hand, with MongoDB 7.0 and tools 100.20.1 in two disposable containers, 500 dummy accounts: `create`, `check`, `restore`; the restore had the same 25 collections, 94 indexes and `dbHash`; a second restore was refused (`TARGET_NOT_EMPTY`); the quarantine step (§4) ran on it.
 
 **Not tested:** a dump while the application writes, realistic size or duration, authentication and TLS, a managed service's restore, point-in-time recovery, off-site copy, scheduling, and the application serving from a restored database.
