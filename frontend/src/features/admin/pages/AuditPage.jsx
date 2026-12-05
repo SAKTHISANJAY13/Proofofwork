@@ -24,7 +24,7 @@ export default function AuditPage() {
     );
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Audit log">
         Actions that took effect, newest first. Refused and failed attempts aren’t recorded. Entries
         can’t be changed here.

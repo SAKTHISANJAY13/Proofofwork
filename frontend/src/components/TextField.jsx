@@ -1,3 +1,5 @@
+import { fieldClass } from './styles.js';
+
 /**
  * Labelled input with hint and error text wired up for screen readers
  * (aria-invalid + aria-describedby). Every form field in the app uses this.
@@ -26,7 +28,7 @@ export default function TextField({
           type={type}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className={`block w-full rounded-md border bg-canvas px-3 py-2 text-sm text-fg placeholder:text-muted/60 focus:outline-2 focus:outline-offset-0 focus:outline-accent ${error ? 'border-danger' : 'border-line'} ${trailing ? 'pr-10' : ''}`}
+          className={fieldClass(error, trailing ? 'pr-10' : '')}
           {...inputProps}
         />
         {trailing && (

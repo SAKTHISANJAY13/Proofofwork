@@ -24,7 +24,7 @@ export function createSubmissionRecovery({ env, logger, clock = systemClock, onS
         maxRetriesPerRequest: 1,
         connectionName: 'worker-sweeper',
       });
-      connection.on('error', (err) => logger.warn({ err: err.message }, 'Sweeper Redis error'));
+      connection.on('error', (err) => logger.warn({ err }, 'Sweeper Redis error'));
       producer = createRecoveringQueue(() => {
         const queue = new Queue(QUEUES.EVALUATION, { connection });
         queue.on('error', () => {}); // the connection reports its own errors
@@ -44,7 +44,7 @@ export function createSubmissionRecovery({ env, logger, clock = systemClock, onS
           onSuccess?.();
         },
         intervalMs: env.SWEEP_INTERVAL_MS,
-        onError: (err) => logger.error({ err: err.message }, 'Submission sweep failed'),
+        onError: (err) => logger.error({ err }, 'Submission sweep failed'),
       });
       loop.start();
       logger.info({ intervalMs: env.SWEEP_INTERVAL_MS }, 'Recovering submissions');

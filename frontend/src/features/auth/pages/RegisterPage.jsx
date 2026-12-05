@@ -16,6 +16,7 @@ import {
   validateFullName,
   validateNewPassword,
 } from '../validation.js';
+import Form from '../../../components/Form.jsx';
 
 const ROLE_OPTIONS = [
   {
@@ -80,7 +81,7 @@ export default function RegisterPage() {
         </>
       }
     >
-      <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <Form onSubmit={onSubmit} className="space-y-4">
         {showFormError && (
           <Alert tone="error" title="Couldn't create your account">
             {errorMessage(error)}
@@ -142,7 +143,7 @@ export default function RegisterPage() {
         <Button type="submit" loading={submitting} className="w-full">
           Create account
         </Button>
-      </form>
+      </Form>
     </AuthCard>
   );
 }

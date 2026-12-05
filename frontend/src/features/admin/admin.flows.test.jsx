@@ -106,8 +106,18 @@ describe('review list', () => {
       'href',
       LIST,
     );
-    const nav = screen.getByRole('navigation', { name: 'Account' });
-    expect(within(nav).getByRole('link', { name: 'Review' })).toHaveAttribute('href', LIST);
+    const nav = screen.getByRole('navigation', { name: 'Administration' });
+    expect(within(nav).getByRole('link', { name: 'Organizations' })).toHaveAttribute('href', LIST);
+  });
+
+  it('draws the overview before the counts arrive, never as zero', async () => {
+    installReviewBackend().routes['GET /admin/stats'] = () => new Promise(() => {});
+    renderApp('/admin');
+    const platform = await screen.findByRole('region', { name: 'Platform' });
+    expect(within(platform).getByText('Students')).toBeInTheDocument();
+    expect(platform).toHaveTextContent('–');
+    expect(platform).not.toHaveTextContent('0');
+    expect(screen.getByText('Loading counts…')).toBeInTheDocument();
   });
 
   it('is not for employers', async () => {
@@ -152,6 +162,7 @@ describe('reviewing an organization', () => {
     confirming();
     click('Reject');
     expect(screen.getByText('Give a reason.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Reason for not approving')).toHaveFocus();
     expect(posts(fake)).toHaveLength(0);
 
     type('Reason for not approving', '  Add a description.  ');

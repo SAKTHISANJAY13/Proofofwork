@@ -21,6 +21,12 @@ describe('createShutdown', () => {
     expect(exit).toHaveBeenCalledWith(0);
   });
 
+  it('exits with the given code after a clean stop, so a crash is not taken for success', async () => {
+    const exit = vi.fn();
+    await createShutdown({ logger, exit, tasks: [] })('unhandledRejection', 1);
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
   it('runs only once when signalled repeatedly', async () => {
     const task = vi.fn();
     const exit = vi.fn();

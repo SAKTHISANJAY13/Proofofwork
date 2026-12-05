@@ -100,7 +100,7 @@ export default function CandidateSkill({ studentId, skill }) {
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
-            className="block text-left text-xs text-accent hover:underline"
+            className="block text-left text-xs text-accent hover:underline pointer-coarse:min-h-11"
           >
             {open ? 'Hide' : 'Show'} passed challenges for {skill.name}
           </button>

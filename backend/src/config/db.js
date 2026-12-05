@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { modelsMissingIndexes } from '@proofwork/shared/indexes';
 
 // Fail fast instead of silently queueing queries while disconnected.
 mongoose.set('bufferCommands', false);
@@ -74,15 +75,16 @@ export async function prepareIndexes(logger, { create }) {
  * configuration error and is rethrown so startup fails.
  * Once connected, the MongoDB driver handles reconnection by itself.
  *
- * After connecting, missing indexes are built when `autoIndex` is set (development),
- * and only reported otherwise (production runs `npm run db:indexes` per deploy).
+ * After connecting, missing indexes are built when `autoIndex` is set (development).
+ * Otherwise nothing is built (production runs `npm run db:indexes` per deploy): they
+ * are reported, and `onIndexesMissing` lets the server refuse to run without them.
  */
-export async function connectDb(uri, logger, { autoIndex = true } = {}) {
+export async function connectDb(uri, logger, { autoIndex = true, onIndexesMissing } = {}) {
   const conn = mongoose.connection;
   conn.on('connected', () => logger.info('MongoDB connected'));
   conn.on('disconnected', () => logger.warn('MongoDB disconnected'));
   conn.on('reconnected', () => logger.info('MongoDB reconnected'));
-  conn.on('error', (err) => logger.error({ err: err.message }, 'MongoDB connection error'));
+  conn.on('error', (err) => logger.error({ err }, 'MongoDB connection error'));
 
   let attempt = 0;
   const tryConnect = async () => {
@@ -94,13 +96,17 @@ export async function connectDb(uri, logger, { autoIndex = true } = {}) {
       attempt += 1;
       const delay = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), RETRY_MAX_MS);
       logger.warn(
-        { err: err.message, attempt, retryInMs: delay },
+        { err, attempt, retryInMs: delay },
         'MongoDB unreachable; retrying in background',
       );
       retryTimer = setTimeout(() => void tryConnect().catch(() => {}), delay);
       return;
     }
     await prepareIndexes(logger, { create: autoIndex });
+    if (!autoIndex && onIndexesMissing) {
+      const missing = await modelsMissingIndexes(Object.values(mongoose.models));
+      if (missing.length) onIndexesMissing(missing);
+    }
   };
 
   await tryConnect();

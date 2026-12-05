@@ -40,7 +40,7 @@ export function createSandboxHealth({ executor, logger, intervalMs = 15_000 }) {
       // Sandbox errors carry fixed messages. Said once per outage.
       if (!reported) {
         logger?.warn(
-          { err: err.name, code: err.code, reason: err.message },
+          { err, reason: err.name === 'SandboxError' ? err.message : undefined },
           'The sandbox can’t be used; evaluation is paused',
         );
         reported = true;

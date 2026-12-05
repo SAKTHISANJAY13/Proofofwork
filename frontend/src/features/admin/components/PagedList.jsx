@@ -48,7 +48,7 @@ export default function PagedList({ list, params, label, empty, children }) {
           {errorMessage(error)}
         </Alert>
       )}
-      <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-5">
+      <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-5 shadow-card">
         {page.items.map(children)}
       </ul>
       {more.error && <Alert tone="error">{errorMessage(more.error)}</Alert>}

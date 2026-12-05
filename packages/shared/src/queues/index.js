@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SANDBOX_STATE } from '../constants/index.js';
+import { CAPABILITY_STATE, SANDBOX_STATE } from '../constants/index.js';
 
 /** Queue names. One definition so producer (API) and consumer (worker) can't drift. */
 export const QUEUES = Object.freeze({
@@ -52,8 +52,10 @@ export const emailJobSchema = z.discriminatedUnion('template', [
 
 /** BullMQ job options for email: retry, and never keep job data after it finishes. */
 export const EMAIL_JOB_OPTIONS = Object.freeze({
-  attempts: 3,
-  backoff: { type: 'exponential', delay: 5000 },
+  // Waits of 30 s, 1, 2 and 4 minutes: rides out a short provider outage while a
+  // 30-minute reset link is still good. The worker checks the token on every attempt.
+  attempts: 5,
+  backoff: { type: 'exponential', delay: 30_000 },
   removeOnComplete: true,
   removeOnFail: true,
 });
@@ -193,6 +195,7 @@ export const deliverValidationJob = (queue, challengeVersionId, { timeoutMs }) =
 // ---------------------------------------------------------------------------
 
 const time = z.iso.datetime().nullable();
+const capability = z.enum(Object.values(CAPABILITY_STATE));
 
 /** Everything a heartbeat may say: no host, process, socket, image or environment. */
 export const heartbeatSchema = z.strictObject({
@@ -203,4 +206,14 @@ export const heartbeatSchema = z.strictObject({
   sandbox: z.enum(Object.values(SANDBOX_STATE)).nullable(),
   /** When each loop of the jobs role last finished a turn without failing. */
   loops: z.strictObject({ recovery: time, evidence: time }),
+  /** Only what this worker's roles do. Optional: older workers don't send it. */
+  capabilities: z
+    .strictObject({
+      email: capability,
+      recovery: capability,
+      evidence: capability,
+      evaluation: capability,
+    })
+    .partial()
+    .optional(),
 });

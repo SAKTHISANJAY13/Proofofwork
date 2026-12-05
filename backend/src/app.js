@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
+import { safeError } from '@proofwork/shared/logging';
 import { requestId } from './middleware/requestId.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -59,6 +60,9 @@ import { createEvidenceAdmin } from './modules/evidence/admin.service.js';
 import { createEvidenceRebuild } from './modules/evidence/rebuild.service.js';
 import { createEvidenceAdminController } from './modules/evidence/admin.controller.js';
 import { createEvidenceAdminRouter } from './modules/evidence/admin.routes.js';
+import { createInsightsService } from './modules/insights/insights.service.js';
+import { createInsightsController } from './modules/insights/insights.controller.js';
+import { createInsightsRouter } from './modules/insights/insights.routes.js';
 import { createCandidatesService } from './modules/candidates/candidates.service.js';
 import { createCandidatesController } from './modules/candidates/candidates.controller.js';
 import { createCandidatesRouter } from './modules/candidates/candidates.routes.js';
@@ -99,6 +103,8 @@ const maskUserSearch = (url) =>
  * @param {import('ioredis').Redis | null} [deps.rateLimitRedis] null → in-memory store
  * @param {{ now: () => Date }} [deps.clock]
  * @param {object} [deps.deletionSteps] override (tests only)
+ * @param {{ name: string, model: string, generate: Function } | null}
+ *   [deps.aiProvider] null → no AI explanations
  */
 export function createApp({
   env,
@@ -111,6 +117,7 @@ export function createApp({
   rateLimitRedis = null,
   clock = systemClock,
   deletionSteps,
+  aiProvider = null,
 }) {
   const app = express();
   app.set('trust proxy', env.TRUST_PROXY ?? 0);
@@ -126,6 +133,7 @@ export function createApp({
       // Applies to every log line pino-http writes for a request: "request completed",
       // "request errored" and 4xx/5xx. Express route params are masked too.
       serializers: {
+        err: safeError,
         req(req) {
           const url = maskUserSearch(maskSensitiveUrl(req.url));
           if (url !== req.url) req.query = {};
@@ -145,7 +153,23 @@ export function createApp({
   app.use(helmet({ referrerPolicy: { policy: 'no-referrer' } }));
 
   // Exactly one allowed browser origin, with credentials (cookies).
-  app.use(cors({ origin: env.FRONTEND_URL, credentials: true }));
+  app.use(
+    cors({
+      origin: env.FRONTEND_URL,
+      credentials: true,
+      exposedHeaders: ['X-Email-Delivery'],
+    }),
+  );
+
+  // Nothing this API answers may be kept by a browser or proxy: it is personal, or
+  // tied to a session. Set first, so errors and unknown routes carry it too.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    // On every answer alike, so it says nothing about any account. Statuses and
+    // bodies are unchanged (api-contracts §1).
+    if (env.EMAIL_DELIVERY === 'disabled') res.set('X-Email-Delivery', 'unavailable');
+    next();
+  });
 
   const jsonBody = express.json({ limit: '100kb' });
   app.use((req, res, next) => {
@@ -254,6 +278,16 @@ export function createApp({
     '/api/evidence',
     createEvidenceRouter({
       controller: createEvidenceController({ service: createEvidenceService({ env, clock }) }),
+      authenticate,
+      limits,
+    }),
+  );
+  app.use(
+    '/api/insights',
+    createInsightsRouter({
+      controller: createInsightsController({
+        service: createInsightsService({ env, logger, clock, provider: aiProvider }),
+      }),
       authenticate,
       limits,
     }),

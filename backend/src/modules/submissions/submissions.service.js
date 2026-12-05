@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { loggableError } from '@proofwork/shared/logging';
 import { Submission } from '@proofwork/shared/models';
 import { SUBMISSION_STATE } from '@proofwork/shared/constants';
 import {
@@ -40,8 +41,7 @@ async function withoutSource(work) {
   } catch (err) {
     if (err instanceof AppError) throw err;
     const kind = [err?.name ?? 'Error', err?.code].filter(Boolean).join(' ');
-    // eslint-disable-next-line preserve-caught-error -- the cause holds the values
-    throw new Error(`Submission could not be stored (${kind})`);
+    throw loggableError(`Submission could not be stored (${kind})`);
   }
 }
 
@@ -119,7 +119,7 @@ export function createSubmissionsService({ env, logger, clock, submissionQueue }
       } catch (err) {
         delivered = false;
         logger.warn(
-          { submissionId, err: err.message },
+          { submissionId, err },
           'Submission not queued yet; the sweeper will deliver it',
         );
       }

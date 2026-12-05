@@ -1,3 +1,5 @@
+import { fieldClass } from './styles.js';
+
 /** Labelled native select (keyboard and screen-reader friendly by default). */
 export default function Select({ id, label, error, hint, options, className = '', ...props }) {
   const errorId = error ? `${id}-error` : undefined;
@@ -11,7 +13,7 @@ export default function Select({ id, label, error, hint, options, className = ''
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={errorId ?? hintId}
-        className={`block w-full rounded-md border bg-canvas px-3 py-2 text-sm text-fg focus:outline-2 focus:outline-offset-0 focus:outline-accent ${error ? 'border-danger' : 'border-line'}`}
+        className={fieldClass(error)}
         {...props}
       >
         {options.map((o) => (

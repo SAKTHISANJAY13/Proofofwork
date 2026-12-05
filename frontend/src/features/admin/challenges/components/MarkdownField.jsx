@@ -21,7 +21,7 @@ export default function MarkdownField({ id, label, value, ...props }) {
         aria-controls={`${id}-preview`}
         aria-label={`${preview ? 'Hide' : 'Show'} the ${label.toLowerCase()} preview`}
         onClick={() => setPreview(!preview)}
-        className="text-xs text-accent hover:underline"
+        className="text-xs text-accent hover:underline pointer-coarse:min-h-11"
       >
         {preview ? 'Hide preview' : 'Preview'}
       </button>

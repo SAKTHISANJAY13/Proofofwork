@@ -16,11 +16,13 @@ function fakeRedis() {
   return {
     multi() {
       let key;
+      let step;
       const chain = {
-        incr: (k) => ((key = k), chain),
+        incr: (k) => ((key = k), (step = 1), chain),
+        decr: (k) => ((key = k), (step = -1), chain),
         pexpire: () => chain,
         exec: async () => {
-          counts.set(key, (counts.get(key) ?? 0) + 1);
+          counts.set(key, (counts.get(key) ?? 0) + step);
           return [
             [null, counts.get(key)],
             [null, 1],
@@ -33,6 +35,7 @@ function fakeRedis() {
 }
 
 function setup({ findUser = async () => user, findOrganization, findInvite, clock } = {}) {
+  const findToken = async () => true;
   const sent = [];
   const processor = createEmailProcessor({
     env,
@@ -42,6 +45,7 @@ function setup({ findUser = async () => user, findOrganization, findInvite, cloc
     findUser,
     findOrganization,
     findInvite,
+    findToken,
     clock,
     transport: { send: async (msg) => sent.push(msg) },
   });
@@ -105,6 +109,7 @@ describe('email processor', () => {
         jobKey,
         redis: fakeRedis(),
         findUser: async () => account,
+        findToken: async () => true,
         transport: {
           // The first attempt fails in delivery, so the queue will run the job again.
           send: async (message) => {
@@ -116,7 +121,9 @@ describe('email processor', () => {
           },
         },
       });
-      await expect(processor({ id: 'retry', data })).rejects.toThrow('mail server unavailable');
+      await expect(processor({ id: 'retry', data })).rejects.toThrow(
+        'Email could not be sent (Error)',
+      );
       await expect(processor({ id: 'retry', data })).resolves.toMatchObject({ status: 'dropped' });
       expect(sent).toHaveLength(0);
     });
@@ -309,6 +316,7 @@ describe('email processor', () => {
         logger,
         jobKey,
         findUser: async () => account,
+        findToken: async () => true,
         redis: {
           // The delivery cap is counted after the lookup: delete the account there.
           multi: () => {
@@ -363,6 +371,7 @@ describe('email processor', () => {
       jobKey,
       redis: fakeRedis(),
       findUser: async () => user,
+      findToken: async () => true,
       transport: { send: async (m) => sent.push(m) },
     });
     const token = 'secret-reset-token-abcdefghijklmnop';

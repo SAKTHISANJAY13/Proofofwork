@@ -179,7 +179,7 @@ test('an administrator writes a challenge, manages its tests and publishes it', 
 }) => {
   admin = await signedInAdmin(browser);
   await admin
-    .getByRole('navigation', { name: 'Account' })
+    .getByRole('navigation', { name: 'Administration' })
     .getByRole('link', { name: 'Challenges' })
     .click();
   await expect(heading(admin, 'Manage challenges')).toBeVisible();

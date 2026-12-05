@@ -74,7 +74,7 @@ export function createAuthService({ env, logger, clock, emailQueue }) {
     try {
       await emailQueue.enqueue(job);
     } catch (err) {
-      logger.warn({ err: err.message, template }, 'Failed to enqueue email');
+      logger.warn({ err, template }, 'Failed to enqueue email');
       if (required) {
         throw new AppError(
           'SERVICE_UNAVAILABLE',

@@ -11,8 +11,12 @@ import { sendError } from '../lib/response.js';
  */
 export function errorHandler(logger) {
   // Express recognises error middleware by its four parameters.
-  return (err, req, res, next) => {
-    if (res.headersSent) return next(err);
+  return (err, req, res, _next) => {
+    // Too late to answer. Not passed on: Express would print the whole error.
+    if (res.headersSent) {
+      logger.error({ err, requestId: req.id }, 'Error after the response started');
+      return req.socket.destroy();
+    }
 
     const requestId = req.id;
 

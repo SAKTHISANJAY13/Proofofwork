@@ -9,7 +9,7 @@ import { LIMITS, formatBytes } from '../rules.js';
 import { linkButton, refusalNotice } from './shared.js';
 
 const iconButton =
-  'inline-flex size-9 items-center justify-center rounded-md border border-line text-fg hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex size-9 items-center justify-center rounded-md border border-line text-fg hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 
 /** The first characters of a test's data, on one line. */
 const Preview = ({ label, text }) => (

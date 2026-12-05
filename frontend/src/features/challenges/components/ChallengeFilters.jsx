@@ -73,7 +73,7 @@ export default function ChallengeFilters({ filters, onChange, children }) {
         open={open}
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
-        <summary className="cursor-pointer px-3 py-2 text-sm">
+        <summary className="cursor-pointer px-3 py-2 text-sm pointer-coarse:min-h-11">
           Topics{chosen > 0 && <span className="text-muted"> · {chosen} selected</span>}
         </summary>
         <div className="space-y-2 border-t border-line p-3">

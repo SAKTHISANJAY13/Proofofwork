@@ -6,6 +6,10 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 
 ## 1. Conventions
 
+Every response under `/api`, errors included, sends `Cache-Control: no-store`.
+
+While the API is configured with `EMAIL_DELIVERY=disabled`, every response under `/api` also sends `X-Email-Delivery: unavailable` (exposed to the browser by CORS). Statuses and bodies don't change, and the header is the same whatever the request, so it reveals nothing about an account. A client must then not claim that an email was sent. Email jobs are still queued, and wait.
+
 ### Success
 ```json
 { "data": { ... }, "meta": { "nextCursor": "eyJ...", "limit": 20 } }
@@ -388,6 +392,8 @@ All `employer+org`, and `:orgId` must be the caller's organization (another one 
 - `savedBy` and `author` are names of current members, otherwise `null`.
 - Nothing here is returned by any student, public or discovery endpoint. Students aren't told they were saved.
 
+The organization is the one in the URL. If the caller's membership changes while the request is being checked, it answers `404` rather than using either organization.
+
 ## 12. Admin — `/api/admin` (all `admin`)
 
 ### 12.1 Organization review — `/api/admin/organizations` (implemented in Phase 5)
@@ -485,12 +491,13 @@ AU3/AU4: `403` for any administrator account · `404` · `409 CONFLICT` if alrea
 
 ### 12.6 Operations — `GET /api/admin/operations` (implemented in Phase 13)
 
-`{checkedAt, api: {database, redis: "up"|"down"}, workers, queues, submissions, evidence}`
+`{checkedAt, api: {database, redis: "up"|"down"}, workers, queues, submissions, evidence, emailDelivery}`
 
 | Part | Shape | What it does not show |
 |---|---|---|
-| `workers` | `[{roles, startedAt, at, sandbox, loops: {recovery, evidence}}]` from heartbeats under 45 s old; `sandbox` is `ready`, `unavailable`, `not-configured` or `null` (no execution role) | that jobs succeed |
-| `queues` | `{email, evaluation, validation: {waiting, delayed}}` | failures: finished and failed jobs are removed |
+| `workers` | `[{roles, startedAt, at, sandbox, loops: {recovery, evidence}, capabilities?}]` from heartbeats under 45 s old; `sandbox` is `ready`, `unavailable`, `not-configured` or `null` (no execution role). `capabilities` holds `email`, `recovery`, `evidence`, `evaluation` for what that worker's roles do, each `starting`, `ok`, `failing` or `stopped` (deployment §5a) | that jobs succeed |
+| `queues` | `{email, evaluation, validation: {waiting, active, delayed}}`; a delayed email job is waiting to be retried | failures: finished and failed jobs are removed |
+| `emailDelivery` | `{days: 7, accepted, retried, failed, dropped}` (MongoDB counts, UTC days) | delivery to an inbox, or who any email was for |
 | `submissions` | `{queued, oldestQueuedAt, processing, leaseExpired, internalErrors}` (MongoDB) | whether a backlog is a problem |
 | `evidence` | `{pending, failing, rebuild}` | |
 
@@ -506,3 +513,50 @@ Skill editing (P13-2) · retroactive re-tag and regrade (E6), requeue, and an au
 |---|---|---|---|
 | GET | `/api/health` | public | `{status: "ok"}` (liveness) |
 | GET | `/api/health/ready` | public | checks MongoDB and Redis; `503` if either is down |
+
+## 14. Skill guidance — `/api/insights/me` (implemented in Phase 14)
+
+Role `STUDENT`, own data only: no id in any path, query or body. `Cache-Control: no-store`. Advisory: nothing here changes a status, result or ranking. Employers and administrators have no access.
+
+| Method | Path | Body | Success | Notes |
+|---|---|---|---|---|
+| GET | `/api/insights/me` | — | `200` | Never calls the AI provider |
+| POST | `/api/insights/me/analysis` | `{consent?: {version, adult: true}}` | `200`, same shape as GET | Verified email. Returns the stored analysis, without a call, if its input is unchanged |
+| DELETE | `/api/insights/me/analysis` | — | `204` | Withdraws consent and deletes the analysis |
+
+GET response:
+
+```text
+{ calculation,                         // as in §8
+  skills: [{slug, name, group, status, claimed, active, assessed, passed, available,
+            demonstratedReachable}],
+  recommendations: [Challenge],        // chosen by fixed rules, at most 5
+  ai: { state, consented,
+        provider?, consentVersion?, blocked?,   // when AI is configured
+        generatedAt?, analysis?: { summary, skillNotes: [{slug, name, note}],
+                                   recommendations: [Challenge] } } }
+Challenge = {slug, title, version, difficulty, skills: [{slug, name}],
+             previouslyAttempted, reason, evidence}
+```
+
+- `group`: `DEMONSTRATED`, `PARTIAL`, `FAILED` (attempted, none passed), `NOT_ASSESSED` (unknown, not a weakness), `NOT_ASSESSABLE`. `status` is the evidence status of §8, or `null`.
+- `ai.state`: `UNAVAILABLE` (not configured), `CONSENT_REQUIRED`, `NOT_GENERATED`, `CURRENT`, `OUTDATED`. `blocked`: `EVIDENCE_PENDING`, `NOTHING_TO_ANALYZE` or `null`.
+- Challenges are published with a validated current version and not yet passed. A stored AI recommendation whose challenge was archived, re-versioned or passed is left out.
+- `title`, `difficulty`, `skills` and `evidence` always come from the database. Only `summary`, `note` and an AI recommendation's `reason` are model text: plain text, to be rendered as such.
+
+| Status | Code | When |
+|---|---|---|
+| 403 | `EMAIL_NOT_VERIFIED` | Generating without a verified email |
+| 409 | `CONSENT_REQUIRED` | No consent to the current wording, or it was withdrawn during the call |
+| 409 | `EVIDENCE_PENDING`, `NOTHING_TO_ANALYZE`, `GENERATION_IN_PROGRESS` | |
+| 429 | `RATE_LIMITED` | auth-design §9 |
+| 502 | `AI_INVALID_RESPONSE` | The answer failed validation, was refused or cut off. Nothing is stored |
+| 503 | `AI_UNAVAILABLE` | Not configured, the provider failed, or the platform's daily cap is reached |
+
+Provider error text is never passed through.
+
+### 14.1 What is sent to the provider
+
+Skill slugs, names, group, claimed flag, counts, available challenges and unmet requirements; up to 20 recent attempts and 12 candidate challenges (title, difficulty, skill slugs, passed, attempt count, opaque ref). **Never** name, email, profile text, ids, challenge statements, test data, source code, notes or anything about another person.
+
+Database text is sent as JSON data under fixed instructions, with no tools. The answer is accepted whole or not at all: exact shape, only skills and refs that were sent, no duplicates, length limits, no links, markup or percentages. This can't prove a sentence is accurate; the server's facts beside it are what counts.

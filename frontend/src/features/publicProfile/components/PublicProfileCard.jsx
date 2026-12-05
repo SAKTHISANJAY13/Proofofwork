@@ -29,7 +29,9 @@ export default function PublicProfileCard({ profile }) {
       <header className="flex flex-wrap items-start gap-4 p-6">
         <Avatar name={fullName} className="size-16 text-xl" />
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight break-words">{fullName}</h1>
+          <h1 className="text-xl font-semibold tracking-tight break-words sm:text-2xl">
+            {fullName}
+          </h1>
           {headline && <p className="mt-1 text-sm">{headline}</p>}
           {location && (
             <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-muted">

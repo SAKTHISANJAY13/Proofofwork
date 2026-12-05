@@ -2,7 +2,7 @@
 
 ProofWork is a skill verification and talent discovery platform built on evidence. Students prove skills by solving coding challenges. The platform turns their evaluated submissions into skill evidence that can be traced back to its source. Employers then find candidates by what those candidates have demonstrated.
 
-> **Status:** Phases 1–13 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, challenge management, submissions with a recoverable queue, and sandboxed code execution with grading. Execution is approved for **local development only**. Evidence, the student dashboard (Phase 10) employer discovery (Phase 11) shortlisting with comparison (Phase 12) and administration with an operations snapshot (Phase 13) are built; next is Phase 14. See [open-decisions.md](open-decisions.md) for the decision log and the items still pending.
+> **Status:** Phases 1–14 are done: architecture, repository foundation, authentication & authorization, student profiles with the skill taxonomy, organizations, challenge management, submissions with a recoverable queue, and sandboxed code execution with grading. Execution is approved for **local development only**. Evidence, the student dashboard (Phase 10) employer discovery (Phase 11) shortlisting with comparison (Phase 12) and administration with an operations snapshot (Phase 13) are built, as is AI skill guidance (Phase 14); next is Phase 15. See [open-decisions.md](open-decisions.md) for the decision log and the items still pending. Whether it can be released, and what blocks that, is in [release-readiness.md](release-readiness.md).
 
 ## Reading order
 
@@ -20,6 +20,7 @@ ProofWork is a skill verification and talent discovery platform built on evidenc
 | 10 | [deployment.md](deployment.md) | Local development stack, the zero-budget path, production requirements |
 | 11 | [roadmap.md](roadmap.md) | Phased implementation plan with dependencies and exit criteria |
 | 12 | [open-decisions.md](open-decisions.md) | Approved decisions (E/P/S/D/R/Q/P4–P8 IDs) and remaining questions |
+| 13 | [backup-recovery.md](backup-recovery.md) | Backup and restore (proposed; what has and hasn't been tested), and what a Redis outage or loss does |
 
 ## Non-negotiable rules (summary)
 

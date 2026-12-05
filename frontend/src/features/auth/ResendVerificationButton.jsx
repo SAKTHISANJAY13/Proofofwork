@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Button from '../../components/Button.jsx';
 import { useSubmit } from '../../hooks/useSubmit.js';
+import { isEmailUnavailable } from '../../services/emailDelivery.js';
 import { errorMessage } from '../../services/errors.js';
 import { authApi } from './api.js';
 import { useAuth } from './useAuth.js';
@@ -26,10 +27,15 @@ export default function ResendVerificationButton({ variant = 'secondary', classN
         onClick={onClick}
         className={className}
       >
-        {sent ? 'Email sent' : 'Resend verification email'}
+        {sent && !isEmailUnavailable() ? 'Email sent' : 'Resend verification email'}
       </Button>
       <span aria-live="polite" className="text-xs">
-        {sent && <span className="text-success">Check your inbox for a new link.</span>}
+        {sent &&
+          (isEmailUnavailable() ? (
+            <span className="text-warning">Email delivery is unavailable: nothing was sent.</span>
+          ) : (
+            <span className="text-success">Check your inbox for a new link.</span>
+          ))}
         {error && error.code !== 'ALREADY_VERIFIED' && (
           <span className="text-danger">{errorMessage(error)}</span>
         )}

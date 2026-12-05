@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { X } from 'lucide-react';
 import EvidenceStatusBadge from '../../../components/EvidenceStatusBadge.jsx';
@@ -61,7 +61,7 @@ function Cell({ column, slug }) {
             aria-expanded={open}
             aria-label={`${open ? 'Hide' : 'Show'} passed challenges of ${name} for ${skill.name}`}
             onClick={() => setOpen((v) => !v)}
-            className="text-accent hover:underline"
+            className="text-accent hover:underline pointer-coarse:min-h-11"
           >
             {open ? 'Hide' : 'Show'} challenges
           </button>
@@ -72,19 +72,43 @@ function Cell({ column, slug }) {
   );
 }
 
-const STICKY = 'sticky left-0 z-10 w-28 bg-canvas p-2 text-left align-top sm:w-40';
+const STICKY =
+  'sticky left-0 z-10 w-28 border-r border-line bg-surface p-3 text-left align-top sm:w-40';
+
+/** Whether the element holds more than fits across it. */
+function useOverflows(ref, columns) {
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (el) setOverflows(el.scrollWidth > el.clientWidth + 1);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [ref, columns]);
+  return overflows;
+}
 
 export default function ComparisonTable({ columns, onRemove, back }) {
   const groups = skillRows(columns);
   const disclaimer = columns.find((c) => c.data)?.data.disclaimer;
+  const scroller = useRef(null);
+  const overflows = useOverflows(scroller, columns);
   return (
     <>
+      {overflows && (
+        <p className="text-xs text-muted">
+          Scroll the table sideways to see every candidate. The skill names stay in place.
+        </p>
+      )}
       {/* Scrolls sideways on a narrow screen, keeping rows and columns aligned. */}
       <div
+        ref={scroller}
         role="region"
         aria-label="Comparison"
         tabIndex={0}
-        className="overflow-x-auto rounded-lg border border-line"
+        className="overflow-x-auto rounded-lg border border-line bg-surface shadow-card"
       >
         <table className="w-full border-collapse text-xs">
           <thead>
@@ -95,7 +119,7 @@ export default function ComparisonTable({ columns, onRemove, back }) {
               {columns.map((column, i) => {
                 const name = column.data?.fullName ?? `Candidate ${i + 1}`;
                 return (
-                  <th key={column.id} scope="col" className="min-w-44 p-2 text-left align-top">
+                  <th key={column.id} scope="col" className="min-w-44 p-3 text-left align-top">
                     <div className="flex items-start justify-between gap-2">
                       {column.data ? (
                         <Link
@@ -110,6 +134,7 @@ export default function ComparisonTable({ columns, onRemove, back }) {
                       )}
                       <button
                         type="button"
+                        data-touch
                         onClick={() => onRemove(column.id)}
                         aria-label={`Remove ${name} from the comparison`}
                         className="rounded p-1 text-muted hover:text-fg"
@@ -133,7 +158,7 @@ export default function ComparisonTable({ columns, onRemove, back }) {
           <tbody>
             {groups.map(({ category, skills }) => (
               <Fragment key={category}>
-                <tr className="border-b border-line bg-surface">
+                <tr className="border-b border-line bg-canvas">
                   <th colSpan={columns.length + 1} scope="colgroup" className="p-2 text-left">
                     <span className="sticky left-2">{category}</span>
                   </th>
@@ -144,7 +169,7 @@ export default function ComparisonTable({ columns, onRemove, back }) {
                       {skill.name}
                     </th>
                     {columns.map((column) => (
-                      <td key={column.id} className="p-2 align-top">
+                      <td key={column.id} className="p-3 align-top">
                         <Cell column={column} slug={skill.slug} />
                       </td>
                     ))}

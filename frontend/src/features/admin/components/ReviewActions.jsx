@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import Section from '../../../components/Section.jsx';
 import TextArea from '../../../components/TextArea.jsx';
+import { useErrorFocus } from '../../../hooks/useErrorFocus.js';
 import { useUnsavedChanges } from '../../../hooks/useUnsavedChanges.js';
 import { errorMessage, fieldErrors } from '../../../services/errors.js';
 import { ORG_LIMITS, validateReason } from '../../organizations/validation.js';
@@ -37,6 +38,8 @@ export default function ReviewActions({ organization, onDecided, onOutOfDate }) 
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
   const copy = REASON_COPY[status];
+  const fields = useRef(null);
+  const attempt = useErrorFocus(fields);
 
   useUnsavedChanges(
     copy && reason.trim() ? "You've typed a reason but not sent it. Leave anyway?" : null,
@@ -72,6 +75,7 @@ export default function ReviewActions({ organization, onDecided, onOutOfDate }) 
 
   /** Reject and suspend both need a reason. */
   function withReason(kind) {
+    attempt();
     const problem = validateReason(reason);
     setReasonError(problem);
     if (problem) return;
@@ -87,7 +91,7 @@ export default function ReviewActions({ organization, onDecided, onOutOfDate }) 
 
   return (
     <Section title="Decision">
-      <div className="space-y-4">
+      <div ref={fields} className="space-y-4">
         {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
 
         {copy && (

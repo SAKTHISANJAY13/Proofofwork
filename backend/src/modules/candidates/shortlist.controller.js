@@ -1,8 +1,18 @@
+import { organizationNotFound } from '../../lib/policies.js';
 import { sendSuccess } from '../../lib/response.js';
 
-/** The organization is the one `requireOrgMember` checked, never one from a body. */
+/**
+ * The organization is the one in the URL, which `requireOrgMember` checked, never one
+ * from a body. `requireActiveOrg` then replaces `req.membership` with the caller's
+ * membership as it is now: if they moved meanwhile, the request is refused rather than
+ * answered for either organization.
+ */
 export function createShortlistController({ shortlist, notes }) {
-  const org = (req) => String(req.membership.orgId);
+  const org = (req) => {
+    const { orgId } = req.valid.params;
+    if (String(req.membership.orgId) !== orgId) throw organizationNotFound();
+    return orgId;
+  };
   const noContent = (res) => res.status(204).end();
 
   return {

@@ -42,9 +42,9 @@ describe('operations probe', () => {
     await queue.add('x', {}, { delay: 60_000 });
     const probe = createOperationsProbe(redis);
     expect(await probe.queues()).toEqual({
-      email: { waiting: 1, delayed: 1 },
-      evaluation: { waiting: 0, delayed: 0 },
-      validation: { waiting: 0, delayed: 0 },
+      email: { waiting: 1, active: 0, delayed: 1 },
+      evaluation: { waiting: 0, active: 0, delayed: 0 },
+      validation: { waiting: 0, active: 0, delayed: 0 },
     });
     await probe.close();
     await queue.close();

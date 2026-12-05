@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { modelsMissingIndexes } from '@proofwork/shared/indexes';
+import * as models from '@proofwork/shared/models';
 import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createGrading } from './evaluation/runtime.js';
@@ -41,6 +43,10 @@ const heartbeat = env.REDIS_URL
       roles: env.WORKER_ROLES,
       sandbox: sandboxProbe(env.WORKER_ROLES, grading?.health),
       logger,
+      intervals: env.WORKER_ROLES.includes('jobs')
+        ? { recovery: env.SWEEP_INTERVAL_MS, evidence: env.EVIDENCE_INTERVAL_MS }
+        : {},
+      consumers: () => consumers.capabilities(),
     })
   : null;
 const recovery = env.WORKER_ROLES.includes('jobs')
@@ -63,9 +69,15 @@ const shutdown = createShutdown({
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
+// Without this Node prints the whole error, data included, as it exits.
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'Uncaught exception');
+  process.exit(1);
+});
 process.on('unhandledRejection', (reason) => {
   logger.fatal({ err: reason }, 'Unhandled promise rejection');
-  void shutdown('unhandledRejection');
+  // Not 0: a supervisor must see a crash, not a deliberate stop.
+  void shutdown('unhandledRejection', 1);
 });
 
 logger.info({ env: env.NODE_ENV }, 'Worker starting');
@@ -73,6 +85,14 @@ if (usesDb) {
   mongoose.set('bufferCommands', false);
   await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 10_000, autoIndex: false });
   logger.info('MongoDB connected');
+  // As the API does (F12): results and evidence depend on unique indexes.
+  if (env.NODE_ENV === 'production') {
+    const missing = await modelsMissingIndexes(Object.values(models));
+    if (missing.length) {
+      logger.fatal({ models: missing }, 'Database indexes are missing; run npm run db:indexes');
+      process.exit(1);
+    }
+  }
 }
 await consumers.start();
 recovery?.start();

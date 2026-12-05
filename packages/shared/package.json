@@ -10,12 +10,15 @@
   "exports": {
     "./constants": "./src/constants/index.js",
     "./models": "./src/models/index.js",
+    "./indexes": "./src/models/indexes.js",
     "./queues": "./src/queues/index.js",
     "./crypto": "./src/crypto/index.js",
     "./text": "./src/text/index.js",
     "./submissions": "./src/submissions/index.js",
     "./validation": "./src/validation/index.js",
-    "./evidence": "./src/evidence/index.js"
+    "./evidence": "./src/evidence/index.js",
+    "./logging": "./src/logging/index.js",
+    "./config": "./src/config/index.js"
   },
   "scripts": {
     "test": "vitest run"

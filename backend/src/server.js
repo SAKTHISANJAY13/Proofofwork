@@ -6,6 +6,7 @@ import { createEmailQueue } from './lib/emailQueue.js';
 import { createSubmissionQueue } from './lib/submissionQueue.js';
 import { createValidationQueue } from './lib/validationQueue.js';
 import { createOperationsProbe } from './lib/operationsProbe.js';
+import { createAnthropicProvider } from './modules/insights/provider/anthropic.js';
 import { createApp } from './app.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -22,9 +23,16 @@ try {
 const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' });
 
 try {
-  await connectDb(env.MONGODB_URI, logger, { autoIndex: env.NODE_ENV !== 'production' });
+  await connectDb(env.MONGODB_URI, logger, {
+    autoIndex: env.NODE_ENV !== 'production',
+    // Uniqueness rules depend on them: serving without them would corrupt data (F12).
+    onIndexesMissing: (models) => {
+      logger.fatal({ models }, 'Database indexes are missing; run npm run db:indexes. Stopping');
+      process.exit(1);
+    },
+  });
 } catch (err) {
-  logger.fatal({ err: err.message }, 'Invalid MongoDB configuration');
+  logger.fatal({ err }, 'Invalid MongoDB configuration');
   process.exit(1);
 }
 
@@ -37,8 +45,17 @@ const emailQueue = createEmailQueue(redis);
 const submissionQueue = createSubmissionQueue(redis);
 const validationQueue = createValidationQueue(redis);
 const operations = createOperationsProbe(redis);
+// Off unless configured: everything else works without a paid account.
+const aiProvider = env.AI_INSIGHTS_ENABLED
+  ? createAnthropicProvider({
+      apiKey: env.ANTHROPIC_API_KEY,
+      model: env.AI_MODEL,
+      timeoutMs: env.AI_TIMEOUT_MS,
+    })
+  : null;
 
 const app = createApp({
+  aiProvider,
   env,
   logger,
   health: {
@@ -59,12 +76,12 @@ const server = app.listen(env.API_PORT, () => {
 });
 
 server.on('error', (err) => {
-  logger.fatal({ err: err.message }, 'HTTP server failed to start');
+  logger.fatal({ err }, 'HTTP server failed to start');
   process.exit(1);
 });
 
 let shuttingDown = false;
-async function shutdown(signal) {
+async function shutdown(signal, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, 'Shutting down API');
@@ -86,16 +103,22 @@ async function shutdown(signal) {
     redis.disconnect();
     await disconnectDb();
     logger.info('API stopped cleanly');
-    process.exit(0);
+    process.exit(exitCode);
   } catch (err) {
-    logger.error({ err: err.message }, 'Error during shutdown');
+    logger.error({ err }, 'Error during shutdown');
     process.exit(1);
   }
 }
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
+// Without this Node prints the whole error, data included, as it exits.
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'Uncaught exception');
+  process.exit(1);
+});
 process.on('unhandledRejection', (reason) => {
   logger.fatal({ err: reason }, 'Unhandled promise rejection');
-  void shutdown('unhandledRejection');
+  // Not 0: a supervisor must see a crash, not a deliberate stop.
+  void shutdown('unhandledRejection', 1);
 });

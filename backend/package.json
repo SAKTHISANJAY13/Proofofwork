@@ -12,6 +12,7 @@
     "test": "vitest run --project unit",
     "test:watch": "vitest",
     "test:integration": "vitest run --project integration",
+    "db:quarantine-restore": "node src/scripts/quarantineRestore.js",
     "db:indexes": "node src/scripts/ensureIndexes.js",
     "admin:create": "node src/scripts/createAdmin.js",
     "seed:skills": "node src/scripts/seedSkills.js",
@@ -20,6 +21,7 @@
     "evidence:rebuild": "node src/scripts/rebuildEvidence.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@proofwork/shared": "^0.1.0",
     "argon2": "^0.45.2",
     "bullmq": "^6.7.10",

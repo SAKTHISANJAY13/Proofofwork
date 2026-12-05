@@ -62,8 +62,10 @@ export function createOperationsProbe(redis, { timeoutMs = TIMEOUT_MS } = {}) {
   async function counts() {
     const entries = await Promise.all(
       producers.map(async ([name, producer]) => {
-        const { waiting, delayed } = await producer.get().getJobCounts('waiting', 'delayed');
-        return [name, { waiting, delayed }];
+        const { waiting, active, delayed } = await producer
+          .get()
+          .getJobCounts('waiting', 'active', 'delayed');
+        return [name, { waiting, active, delayed }];
       }),
     );
     return Object.fromEntries(entries);

@@ -83,12 +83,13 @@ describe('the evidence loop', () => {
     });
     updates.start();
     try {
-      await vi.waitFor(() => expect(onSuccess).toHaveBeenCalled(), { timeout: 10_000 });
+      await vi.waitFor(async () => expect(await pending()).toBe(0), { timeout: 10_000 });
     } finally {
       await updates.stop();
       spy.mockRestore();
     }
-    expect(await pending()).toBe(0);
+    // The turn did its other work but is not reported as healthy.
+    expect(onSuccess).not.toHaveBeenCalled();
     expect(lines.join('')).toContain('Evidence rebuild failed');
     expect(lines.join('')).toContain('TypeError');
     expect(lines.join('')).not.toContain('SECRET_DETAIL');

@@ -1,5 +1,5 @@
-import { EvidenceRebuild, EvidenceState, Submission } from '@proofwork/shared/models';
-import { SUBMISSION_STATE } from '@proofwork/shared/constants';
+import { EmailStat, EvidenceRebuild, EvidenceState, Submission } from '@proofwork/shared/models';
+import { EMAIL_STATS_DAYS, SUBMISSION_STATE } from '@proofwork/shared/constants';
 import { toRebuildView } from '../evidence/rebuildView.js';
 
 /** null when it can't be read: never a zero that means "no idea". */
@@ -52,15 +52,30 @@ export function createOperationsService({ clock, health, probe }) {
     return { pending: waiting, failing, rebuild: rebuild ? toRebuildView(rebuild) : null };
   }
 
+  /** Totals only: the counts hold nothing about who an email was for. */
+  async function emailDelivery() {
+    const since = new Date(clock.now().getTime() - (EMAIL_STATS_DAYS - 1) * 86_400_000);
+    const rows = await EmailStat.find({ day: { $gte: since.toISOString().slice(0, 10) } }).lean();
+    const total = (name) => rows.reduce((sum, row) => sum + (row[name] ?? 0), 0);
+    return {
+      days: EMAIL_STATS_DAYS,
+      accepted: total('accepted'),
+      retried: total('retried'),
+      failed: total('failed'),
+      dropped: total('dropped'),
+    };
+  }
+
   return {
     async snapshot() {
-      const [database, redis, workers, queues, work, derived] = await Promise.all([
+      const [database, redis, workers, queues, work, derived, email] = await Promise.all([
         up(() => health.pingDb()),
         up(() => health.pingRedis()),
         orNull(() => probe.workers()),
         orNull(() => probe.queues()),
         orNull(submissions),
         orNull(evidence),
+        orNull(emailDelivery),
       ]);
       return {
         checkedAt: clock.now(),
@@ -69,6 +84,7 @@ export function createOperationsService({ clock, health, probe }) {
         queues,
         submissions: work,
         evidence: derived,
+        emailDelivery: email,
       };
     },
   };

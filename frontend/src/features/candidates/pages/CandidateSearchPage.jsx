@@ -3,9 +3,11 @@ import { useSearchParams } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import Skeleton from '../../../components/Skeleton.jsx';
+import { EMPTY } from '../../../components/styles.js';
 import { useResource } from '../../../hooks/useResource.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
+import { useOrganization } from '../../organizations/useOrganization.js';
 import { candidatesApi } from '../api.js';
 import CandidateError from '../CandidateError.jsx';
 import CandidateCard from '../components/CandidateCard.jsx';
@@ -61,7 +63,7 @@ function Results({ search, onReset }) {
   }
   if (results.items.length === 0 && !results.nextCursor) {
     return (
-      <p className="text-sm text-muted">
+      <p className={EMPTY}>
         No discoverable students match. Try fewer skills or a lower minimum status. Demonstrated
         also needs enough published challenges for the skill.
       </p>
@@ -75,6 +77,10 @@ function Results({ search, onReset }) {
           {errorMessage(error)}
         </Alert>
       )}
+      <p role="status" className="text-sm text-muted">
+        {results.items.length} {results.items.length === 1 ? 'candidate' : 'candidates'} shown
+        {results.nextCursor && ', with more to load'}
+      </p>
       <ul aria-label="Candidates" className="space-y-3">
         {results.items.map((candidate) => (
           <CandidateCard
@@ -101,6 +107,11 @@ export default function CandidateSearchPage() {
   const search = readSearch(params);
   const change = (next) => setParams(toSearch(next), { replace: true });
   const reset = () => setParams({}, { replace: true });
+  const { membership } = useOrganization();
+  // No form for a search the server would refuse. It still decides every request.
+  if (membership?.organization.status !== 'ACTIVE') {
+    return <CandidateError error={{ code: 'ORG_NOT_ACTIVE' }} />;
+  }
   return (
     <>
       <header>
@@ -110,14 +121,16 @@ export default function CandidateSearchPage() {
           unproctored challenges. A skill a student only claims does not match.
         </p>
       </header>
-      <SearchFilters search={search} onChange={change} onReset={reset} />
-      {search.skills.length === 0 ? (
-        <p className="text-sm text-muted">Choose a skill to see candidates.</p>
-      ) : (
-        <section aria-label="Results">
-          <Results key={toSearch(search).toString()} search={search} onReset={reset} />
-        </section>
-      )}
+      <div className="grid items-start gap-6 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <SearchFilters search={search} onChange={change} onReset={reset} />
+        {search.skills.length === 0 ? (
+          <p className={EMPTY}>Choose a skill to see candidates.</p>
+        ) : (
+          <section aria-label="Results" className="min-w-0">
+            <Results key={toSearch(search).toString()} search={search} onReset={reset} />
+          </section>
+        )}
+      </div>
     </>
   );
 }

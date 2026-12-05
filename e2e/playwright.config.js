@@ -17,6 +17,8 @@ const apiEnv = {
   FRONTEND_URL: E2E.frontendUrl,
   MONGODB_URI: E2E.mongoUri,
   REDIS_URL: E2E.redisUrl,
+  // Never a paid call from these tests, whatever backend/.env says.
+  AI_INSIGHTS_ENABLED: 'false',
 };
 
 export default defineConfig({

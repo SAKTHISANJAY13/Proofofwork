@@ -1,0 +1,53 @@
+# Checks only: nothing is deployed or published, and no secrets are used.
+# The commands live in scripts/ci.mjs, so `npm run ci` reproduces them locally.
+# The code-execution sandbox checks are NOT run here (no gVisor VM).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, tests, build, audit
+    # Pinned: the in-memory MongoDB used by the tests has no binary for newer images.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: docker compose --profile test up -d --wait redis-test
+      - run: npm run ci
+
+  e2e:
+    name: End to end (without code execution)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Throwaway secrets for this run only.
+      - run: npm run setup:env
+      - run: npm run infra:up -- --wait
+      - run: npm run ci -- e2e

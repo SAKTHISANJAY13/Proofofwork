@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import Alert from '../../../../components/Alert.jsx';
 import Button from '../../../../components/Button.jsx';
@@ -40,12 +40,21 @@ export default function LifecyclePanel({ challenge, onChanged, onOutOfDate, onDe
   const [notice, setNotice] = useState(null);
   const ready = draft && publishIssues.length === 0;
 
+  // A busy button is disabled, which drops keyboard focus. Give it back once the button
+  // is enabled again, unless the person has moved on.
+  const [returnTo, setReturnTo] = useState(null);
+  useEffect(() => {
+    if (busy || !returnTo?.isConnected) return;
+    if (document.activeElement === document.body) returnTo.focus();
+  }, [busy, returnTo]);
+
   useUnsavedChanges(
     draft && note.trim() ? "You've typed a change note but not published. Leave anyway?" : null,
   );
 
   /** Confirm, run, and show the outcome. */
   async function act(key, question, action, done) {
+    const pressed = document.activeElement;
     setBusy(key);
     setNotice(null);
     try {
@@ -60,6 +69,7 @@ export default function LifecyclePanel({ challenge, onChanged, onOutOfDate, onDe
       }
     } finally {
       setBusy(null);
+      setReturnTo(pressed);
     }
   }
 

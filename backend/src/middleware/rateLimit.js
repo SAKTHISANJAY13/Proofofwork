@@ -1,7 +1,7 @@
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { hmac } from '@proofwork/shared/crypto';
-import { ADMIN_LIMITS, SUBMISSION_LIMITS } from '@proofwork/shared/constants';
+import { ADMIN_LIMITS, INSIGHT_LIMITS, SUBMISSION_LIMITS } from '@proofwork/shared/constants';
 import { AppError } from '../lib/AppError.js';
 
 const MINUTE = 60 * 1000;
@@ -36,7 +36,7 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       // Route the library's own warnings (e.g. Redis unavailable) into pino.
       logger: logger
         ? {
-            error: (err, msg) => logger.warn({ err: err?.message, limiter: name }, msg),
+            error: (err, msg) => logger.warn({ err, limiter: name }, msg),
             warn: (msg) => logger.warn({ limiter: name }, msg),
           }
         : undefined,
@@ -170,6 +170,26 @@ export function createAuthRateLimiters({ env, redis, logger }) {
       name: 'admin-write-user',
       windowMs: MINUTE,
       limit: ADMIN_LIMITS.WRITES_PER_MINUTE,
+      key: (req) => req.user.id,
+    }),
+    // Phase 14: reading skill guidance. Calls no provider, so it fails OPEN.
+    insightReadUser: limiter({
+      name: 'insight-read-user',
+      windowMs: MINUTE,
+      limit: 120,
+      key: (req) => req.user.id,
+      failClosed: false,
+    }),
+    insightHour: limiter({
+      name: 'insight-hour',
+      windowMs: HOUR,
+      limit: INSIGHT_LIMITS.PER_HOUR,
+      key: (req) => req.user.id,
+    }),
+    insightDay: limiter({
+      name: 'insight-day',
+      windowMs: DAY,
+      limit: INSIGHT_LIMITS.PER_DAY,
       key: (req) => req.user.id,
     }),
     sensitiveUser: limiter({

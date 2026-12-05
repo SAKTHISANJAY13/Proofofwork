@@ -4,27 +4,32 @@
  * ProofWork design tokens (Tailwind CSS v4: configured in CSS, not tailwind.config.js).
  * Each --color-* token becomes utilities such as bg-surface, text-fg, border-line.
  * Components use these semantic names, never raw hex values, so the palette can
- * change in one place.
+ * change in one place. Contrast of every text pair is checked by tokens.test.js.
  */
 @theme {
   /* Surfaces */
-  --color-canvas: #171e26; /* main background */
-  --color-surface: #202a35; /* cards, panels */
-  --color-elevated: #293642; /* menus, popovers, hover rows */
-  --color-line: #3a4753; /* borders, dividers */
+  --color-canvas: #f6f7f9; /* page background, wells */
+  --color-surface: #ffffff; /* cards, panels, inputs, sidebar */
+  --color-elevated: #eef0f4; /* hover and selected rows */
+  --color-line: #e1e4ea; /* decorative borders, dividers */
+  --color-control: #858d9c; /* borders of inputs and switches (3:1) */
 
   /* Text */
-  --color-fg: #e8edf0; /* primary text */
-  --color-muted: #a7b3bc; /* secondary text */
+  --color-fg: #1a1f2b; /* primary text */
+  --color-muted: #525b6b; /* secondary text */
+  --color-on-accent: #ffffff; /* text on accent and danger fills */
 
   /* Accents */
-  --color-accent: #4f9d91; /* primary actions, focus */
-  --color-accent-2: #d6a45d; /* secondary emphasis */
+  --color-accent: #4338ca; /* primary actions, links, focus */
+  --color-accent-2: #6d28d9; /* secondary emphasis: pending, partial */
 
   /* Status */
-  --color-success: #72b58a;
-  --color-warning: #d6a45d;
-  --color-danger: #d97777;
+  --color-success: #166534;
+  --color-warning: #8a4b06;
+  --color-danger: #b42318;
+
+  /* Elevation: one quiet shadow */
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.05);
 
   /* Typography */
   --font-sans:
@@ -34,7 +39,7 @@
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   body {
@@ -44,5 +49,50 @@
   /* Visible keyboard focus everywhere; mouse clicks don't show the ring. */
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-accent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/*
+ * Touch screens: 44px targets without changing the layout for a mouse. Unlayered, so
+ * it applies over utilities. Controls made from components/ have their own classes.
+ */
+@media (pointer: coarse) {
+  /* Text links. Padding on an inline link enlarges its tap area, not the line. */
+  main a:not([class*='rounded-md'], [class*='after:inset-0']) {
+    padding-block: 0.9375rem;
+  }
+
+  main label:has(> input:is([type='checkbox'], [type='radio'])) {
+    min-height: 2.75rem;
+    align-content: center;
+  }
+
+  main summary:not([class*='py-']) {
+    padding-block: 0.875rem;
+  }
+
+  /* Small controls drawn at their own size get a larger area around them. */
+  [data-touch] {
+    position: relative;
+  }
+
+  [data-touch]::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
   }
 }

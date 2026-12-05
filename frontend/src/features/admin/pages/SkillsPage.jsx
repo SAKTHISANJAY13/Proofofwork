@@ -47,7 +47,7 @@ function Skills() {
 /** /admin/skills: read only. */
 export default function SkillsPage() {
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Skills">
         Read only. The taxonomy is changed in the seed file and loaded with a command.
       </PageHeader>

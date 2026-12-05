@@ -3,6 +3,7 @@ import {
   AuthToken,
   RefreshToken,
   Session,
+  SkillInsight,
   StudentProfile,
   StudentSkill,
   User,
@@ -98,6 +99,11 @@ export const ACCOUNT_DELETION_STEPS = Object.freeze([
   // Phase 9: what was derived from the results.
   { name: 'skillEvidence', run: removeSkillEvidence },
   { name: 'evidenceStates', run: removeEvidenceState },
+  // Phase 14: consent to AI guidance and the latest analysis.
+  {
+    name: 'skillInsights',
+    run: ({ userId, session }) => SkillInsight.deleteMany({ studentId: userId }, { session }),
+  },
   // Phase 13: a rebuild in progress may stand at this account.
   { name: 'evidenceRebuildCursor', run: removeRebuildCursor },
   // Phases 7 and 8: results first, then the submissions and their source code.

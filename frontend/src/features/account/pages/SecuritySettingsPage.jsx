@@ -11,6 +11,7 @@ import { errorMessage } from '../../../services/errors.js';
 import ResendVerificationButton from '../../auth/ResendVerificationButton.jsx';
 import { useAuth } from '../../auth/useAuth.js';
 import { PASSWORD_MIN, compact, validateNewPassword } from '../../auth/validation.js';
+import Form from '../../../components/Form.jsx';
 
 function EmailStatus() {
   const { user } = useAuth();
@@ -74,7 +75,7 @@ function ChangePassword() {
 
   return (
     <Section title="Password" description="Changing your password signs out every other device.">
-      <form onSubmit={onSubmit} noValidate className="max-w-sm space-y-4">
+      <Form onSubmit={onSubmit} className="max-w-sm space-y-4">
         {done && (
           <Alert tone="success" title="Password changed">
             You're still signed in here. Other devices have been signed out.
@@ -109,7 +110,7 @@ function ChangePassword() {
         <Button type="submit" loading={submitting}>
           Change password
         </Button>
-      </form>
+      </Form>
     </Section>
   );
 }
@@ -160,7 +161,7 @@ function DeleteAccount() {
 
   return (
     <Section title="Delete account" tone="danger" description={DELETES[user.role]}>
-      <form onSubmit={onSubmit} noValidate className="max-w-sm space-y-4">
+      <Form onSubmit={onSubmit} className="max-w-sm space-y-4">
         {error?.code === 'LAST_OWNER' && (
           <Alert tone="error" title="Your organization needs an owner">
             {error.message}{' '}
@@ -196,14 +197,14 @@ function DeleteAccount() {
         <Button type="submit" variant="danger" loading={submitting} disabled={!ready}>
           Permanently delete my account
         </Button>
-      </form>
+      </Form>
     </Section>
   );
 }
 
 export default function SecuritySettingsPage() {
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Account security</h1>
         <p className="mt-1 text-sm text-muted">Manage how you sign in to ProofWork.</p>

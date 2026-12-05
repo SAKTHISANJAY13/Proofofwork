@@ -204,6 +204,8 @@ describe('forgot and reset password', () => {
     expect(await screen.findByText(/If an account exists for/)).toHaveTextContent(
       'anyone@example.com',
     );
+    // The pressed button is gone: focus moves to what replaced the form.
+    expect(screen.getByRole('heading', { name: 'Check your email' })).toHaveFocus();
   });
 
   it('reset: checks the confirmation, submits the token, then asks the user to sign in', async () => {
@@ -216,7 +218,7 @@ describe('forgot and reset password', () => {
     expect(await screen.findByText("Passwords don't match.")).toBeInTheDocument();
     type('Confirm new password', 'a brand new passphrase');
     click('Update password');
-    expect(await screen.findByRole('heading', { name: 'Password updated' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Password updated' })).toHaveFocus();
     expect(fake.calls.find((c) => c.path === '/auth/reset-password').body).toEqual({
       token: 'tok_reset_abcdefghijklmnop',
       newPassword: 'a brand new passphrase',
@@ -239,6 +241,7 @@ describe('forgot and reset password', () => {
     expect(
       await screen.findByRole('link', { name: 'Request a new reset link' }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /invalid or has expired/ })).toHaveFocus();
   });
 });
 
@@ -275,11 +278,29 @@ describe('route guards (W-07)', () => {
     for (const control of controls) expect(control.querySelector('.hidden')).toBeNull();
   });
 
+  it('opens and closes the small-screen menu, returning focus on Escape', async () => {
+    installFakeBackend(baseRoutes(signedInAs(student)));
+    const { router } = renderApp('/student');
+    const menu = await screen.findByRole('button', { name: 'Menu' });
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(menu);
+    expect(menu).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveFocus();
+
+    fireEvent.click(menu);
+    const nav = screen.getByRole('navigation', { name: 'Account' });
+    fireEvent.click(within(nav).getByRole('link', { name: 'Security' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/security'));
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('shows the unverified-email banner to unverified users', async () => {
     installFakeBackend(baseRoutes(signedInAs({ ...student, emailVerified: false })));
     renderApp('/student');
     expect(
-      await screen.findByText(/Verify your email address to submit solutions/),
+      await screen.findByText(/Verify your email address to submit solutions\./),
     ).toBeInTheDocument();
   });
 });

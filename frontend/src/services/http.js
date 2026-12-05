@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { noteEmailDelivery } from './emailDelivery.js';
 import { refreshSession } from './sessionRefresh.js';
 
 /**
@@ -96,8 +97,13 @@ http.interceptors.request.use(async (config) => {
 // Response: normalize errors; recover from a stale CSRF token or an expired access
 // token by retrying the original request exactly once.
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    noteEmailDelivery(response.headers);
+    return response;
+  },
   async (error) => {
+    // Errors say it too: a signed-out visitor's first answer is a 401.
+    if (error.response) noteEmailDelivery(error.response.headers);
     const apiError = toApiError(error);
     const config = error.config;
     if (!config) throw apiError;

@@ -137,6 +137,7 @@ describe('editing basic info', () => {
     expect(screen.getByText('Enter your full name.')).toBeInTheDocument();
     expect(screen.getByText(/city and\/or country only, e\.g/)).toBeInTheDocument();
     expect(screen.getByText('Use at most 120 characters.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Full name')).toHaveFocus();
     expect(patches(fake)).toHaveLength(0);
   });
 
@@ -155,6 +156,7 @@ describe('editing basic info', () => {
     expect(await screen.findByText('Server says no.')).toBeInTheDocument();
     expect(screen.getByLabelText('Headline (optional)')).toHaveValue('Rejected headline');
     expect(screen.getByLabelText('Headline (optional)')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Headline (optional)')).toHaveFocus();
   });
 
   it('shows other failures above the form without losing input', async () => {

@@ -102,7 +102,7 @@ export function createFakeValidationQueue() {
 
 /** What the operations page reads from Redis; `fail` makes reading it fail. */
 export function createFakeOperationsProbe() {
-  const empty = { waiting: 0, delayed: 0 };
+  const empty = { waiting: 0, active: 0, delayed: 0 };
   return {
     beats: [],
     counts: { email: empty, evaluation: empty, validation: empty },
@@ -143,6 +143,7 @@ export function buildTestApp(options = {}) {
     rateLimitRedis: options.rateLimitRedis ?? null,
     clock,
     deletionSteps: options.deletionSteps,
+    aiProvider: options.aiProvider ?? null,
   });
 
   /** Decrypt the token inside the most recent email job of a template. */

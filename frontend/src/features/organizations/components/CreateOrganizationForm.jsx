@@ -9,6 +9,7 @@ import { organizationsApi } from '../api.js';
 import { submitErrorMessage } from '../errors.js';
 import { createPayload, validateOrganization } from '../validation.js';
 import OrganizationFields from './OrganizationFields.jsx';
+import Form from '../../../components/Form.jsx';
 
 const EMPTY = { name: '', website: '', description: '' };
 
@@ -44,7 +45,7 @@ export default function CreateOrganizationForm({ onCreated, onAlreadyMember }) {
       title="Create your organization"
       description="An administrator reviews new organizations before you can invite your team."
     >
-      <form onSubmit={onSubmit} noValidate aria-label="Create your organization">
+      <Form onSubmit={onSubmit} aria-label="Create your organization">
         {showFormError && (
           <Alert tone="error" title="Couldn't create the organization" className="mb-4">
             {submitErrorMessage(error)}
@@ -56,7 +57,7 @@ export default function CreateOrganizationForm({ onCreated, onAlreadyMember }) {
             Send for review
           </Button>
         </fieldset>
-      </form>
+      </Form>
     </Section>
   );
 }

@@ -1,3 +1,5 @@
+import { fieldClass } from './styles.js';
+
 /** Labelled multi-line input with hint, error and a live character count. */
 export default function TextArea({ id, label, hint, error, maxLength, value = '', ...props }) {
   const hintId = hint ? `${id}-hint` : undefined;
@@ -16,7 +18,7 @@ export default function TextArea({ id, label, hint, error, maxLength, value = ''
         value={value}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
-        className={`block min-h-28 w-full rounded-md border bg-canvas px-3 py-2 text-sm text-fg placeholder:text-muted/60 focus:outline-2 focus:outline-offset-0 focus:outline-accent ${error ? 'border-danger' : 'border-line'}`}
+        className={fieldClass(error, 'min-h-28')}
         {...props}
       />
       <div className="flex justify-between gap-3 text-xs">

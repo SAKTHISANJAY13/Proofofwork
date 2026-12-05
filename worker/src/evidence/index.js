@@ -67,7 +67,7 @@ export function createRebuildStep({ clock, logger, stopping, batch }) {
 
 /**
  * @param {object} options
- * @param {() => void} [options.onSuccess] after a turn that completed
+ * @param {() => void} [options.onSuccess] after a turn that completed, rebuild included
  */
 export function createEvidenceUpdates({ env, logger, clock = systemClock, onSuccess }) {
   let stopped = false;
@@ -77,14 +77,17 @@ export function createEvidenceUpdates({ env, logger, clock = systemClock, onSucc
     task: async () => {
       // One batch of marks, then everyone due: a large rebuild never starves new results.
       // A failing rebuild must not hold up the evidence of students already due.
+      let rebuilt = true;
       try {
         await rebuild();
       } catch (err) {
+        rebuilt = false;
         logger.error({ err: err.name, code: err.code }, 'Evidence rebuild failed');
       }
       const updated = await sweep();
       if (updated > 0) logger.info({ students: updated }, 'Evidence recalculated');
-      onSuccess?.();
+      // A rebuild that keeps failing must not be reported as a healthy turn.
+      if (rebuilt) onSuccess?.();
     },
     intervalMs: env.EVIDENCE_INTERVAL_MS,
     onError: (err) => logger.error({ err: err.name, code: err.code }, 'Evidence sweep failed'),

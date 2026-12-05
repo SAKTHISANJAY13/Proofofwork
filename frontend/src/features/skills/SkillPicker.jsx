@@ -6,6 +6,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
 import { useResource } from '../../hooks/useResource.js';
 import { skillsApi } from './api.js';
 import { KIND_LABELS, SEARCH_MAX_LENGTH } from './constants.js';
+import { fieldClass } from '../../components/styles.js';
 
 export const SEARCH_DEBOUNCE_MS = 250;
 
@@ -104,7 +105,7 @@ export default function SkillPicker({
               }}
               onKeyDown={onKeyDown}
               placeholder="e.g. dynamic programming"
-              className="block w-full rounded-md border border-line bg-canvas py-2 pr-3 pl-9 text-sm placeholder:text-muted/60 focus:outline-2 focus:outline-accent"
+              className={fieldClass(false, 'pl-9')}
             />
           </div>
         </div>

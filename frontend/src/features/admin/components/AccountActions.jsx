@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import Section from '../../../components/Section.jsx';
 import TextArea from '../../../components/TextArea.jsx';
+import { useErrorFocus } from '../../../hooks/useErrorFocus.js';
 import { useUnsavedChanges } from '../../../hooks/useUnsavedChanges.js';
 import { errorMessage, fieldErrors } from '../../../services/errors.js';
 import { adminApi } from '../api.js';
@@ -26,6 +27,8 @@ export default function AccountActions({ account, onChanged, onOutOfDate }) {
   const [reasonError, setReasonError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  const fields = useRef(null);
+  const attempt = useErrorFocus(fields);
 
   useUnsavedChanges(
     status === 'ACTIVE' && reason.trim()
@@ -52,6 +55,7 @@ export default function AccountActions({ account, onChanged, onOutOfDate }) {
   }
 
   function suspend() {
+    attempt();
     const text = reason.trim();
     if (!text) return setReasonError('Give a reason.');
     const orphaned = leavesNoOwner(account)
@@ -77,7 +81,7 @@ export default function AccountActions({ account, onChanged, onOutOfDate }) {
 
   return (
     <Section title="Account status">
-      <div className="space-y-4">
+      <div ref={fields} className="space-y-4">
         {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
         {leavesNoOwner(account) && (
           <Alert tone="warning" title={`${organization.name} has no other active owner`}>

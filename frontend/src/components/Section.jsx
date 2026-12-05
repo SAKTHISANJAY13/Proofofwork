@@ -6,10 +6,10 @@ export default function Section({ title, description, tone, actions, children })
   return (
     <section
       aria-labelledby={headingId}
-      className={`rounded-lg border bg-surface p-5 sm:p-6 ${tone === 'danger' ? 'border-danger/40' : 'border-line'}`}
+      className={`rounded-lg border bg-surface p-5 shadow-card sm:p-6 ${tone === 'danger' ? 'border-danger/40' : 'border-line'}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-48">
           <h2 id={headingId} className="text-base font-semibold">
             {title}
           </h2>

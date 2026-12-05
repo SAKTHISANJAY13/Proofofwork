@@ -8,6 +8,7 @@ import { useResource } from '../../../hooks/useResource.js';
 import { errorMessage } from '../../../services/errors.js';
 import { formatDateTime } from '../../../utils/formatDate.js';
 import { adminApi } from '../api.js';
+import { CAPABILITIES } from '../health.js';
 import PageHeader from '../components/PageHeader.jsx';
 
 const SANDBOX = {
@@ -15,6 +16,7 @@ const SANDBOX = {
   unavailable: 'Unavailable',
   'not-configured': 'Not configured',
 };
+const CAPABILITY_NAMES = { ...CAPABILITIES, evaluation: 'code evaluation' };
 const REACH = { up: 'Reachable', down: 'Not reachable' };
 const QUEUE_LABELS = {
   email: 'Email',
@@ -39,6 +41,18 @@ function Workers({ workers }) {
             <Detail label="Sandbox" empty="Not this worker’s job">
               {SANDBOX[worker.sandbox]}
             </Detail>
+            {worker.capabilities && (
+              <Detail label="Doing" empty="Nothing">
+                {/* The worker's own words for each state; only the names are spelled out. */}
+                <ul>
+                  {Object.entries(worker.capabilities).map(([name, state]) => (
+                    <li key={name}>
+                      {CAPABILITY_NAMES[name] ?? name}: {state}
+                    </li>
+                  ))}
+                </ul>
+              </Detail>
+            )}
             <Detail label="Running since">{when(worker.startedAt)}</Detail>
             <Detail label="Last beat">{when(worker.at)}</Detail>
             {worker.roles.includes('jobs') && (
@@ -67,7 +81,7 @@ function Snapshot() {
       <ErrorState title="Couldn't check the platform" error={error} onRetry={reload} />
     );
   }
-  const { api, workers, queues, submissions, evidence } = data;
+  const { api, workers, queues, submissions, evidence, emailDelivery } = data;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -113,18 +127,36 @@ function Snapshot() {
       </Section>
       <Section
         title="Queues"
-        description="Finished and failed jobs aren’t kept, so failures don’t show here. Failed emails appear only in the worker’s log."
+        description="Finished and failed jobs aren’t kept here. Delayed email jobs are waiting to be retried."
       >
         {queues ? (
           <dl className="grid gap-4 sm:grid-cols-3">
             {Object.entries(queues).map(([name, counts]) => (
               <Detail key={name} label={QUEUE_LABELS[name] ?? name}>
-                {counts.waiting} waiting, {counts.delayed} delayed
+                {counts.waiting} waiting, {counts.active ?? 0} being processed, {counts.delayed}{' '}
+                delayed
               </Detail>
             ))}
           </dl>
         ) : (
           <Unknown what="Queue status" />
+        )}
+      </Section>
+      <Section
+        title="Email"
+        description="Accepted means handed to the mail transport, not delivered to an inbox."
+      >
+        {emailDelivery ? (
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <Detail label={`Accepted, last ${emailDelivery.days} days`}>
+              {emailDelivery.accepted}
+            </Detail>
+            <Detail label="Attempts retried">{emailDelivery.retried}</Detail>
+            <Detail label="Given up">{emailDelivery.failed}</Detail>
+            <Detail label="Not sent on purpose">{emailDelivery.dropped}</Detail>
+          </dl>
+        ) : (
+          <Unknown what="Email status" />
         )}
       </Section>
       <Section title="Evidence">
@@ -144,7 +176,7 @@ function Snapshot() {
 /** /admin/operations: a snapshot, refreshed only when asked. */
 export default function OperationsPage() {
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Operations">A snapshot, not monitoring: nothing here alerts.</PageHeader>
       <Snapshot />
     </div>

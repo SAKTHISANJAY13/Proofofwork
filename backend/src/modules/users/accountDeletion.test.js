@@ -11,6 +11,7 @@ import {
   Session,
   Skill,
   SkillEvidence,
+  SkillInsight,
   StudentProfile,
   StudentSkill,
   Submission,
@@ -194,6 +195,17 @@ describe('account deletion (D-*)', () => {
       details: { reason: 'VICTIM_SUSPENSION_REASON' },
     });
 
+    // Phase 14 data: consent and an analysis for each.
+    for (const name of ['victim', 'keeper']) {
+      await SkillInsight.create({
+        studentId: idOf(name),
+        consentVersion: 'v',
+        consentedAt: new Date(),
+        analysis: { summary: `ANALYSIS_OF_${name.toUpperCase()}` },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+    }
+
     const res = await del(victim);
     expect(res.status).toBe(204);
     expect(victim.cookie('pw_at')).toBeUndefined();
@@ -220,6 +232,7 @@ describe('account deletion (D-*)', () => {
       'VICTIM_COMPILE_OUTPUT',
       'NOTE_ABOUT_VICTIM',
       'VICTIM_SUSPENSION_REASON',
+      'ANALYSIS_OF_VICTIM',
       evaluated.submissionId,
       evaluated.evaluationId,
       ...victimEvidence.map((doc) => String(doc._id)),
@@ -227,6 +240,7 @@ describe('account deletion (D-*)', () => {
       expect(dump).not.toContain(needle);
     }
     expect(dump).toContain('NOTE_ABOUT_KEEPER');
+    expect(dump).toContain('ANALYSIS_OF_KEEPER');
     expect(await SavedCandidate.countDocuments()).toBe(1);
     expect(dump).toContain('KEEPER_SOURCE');
     expect(dump).toContain('KEEPER_COMPILE_OUTPUT');
@@ -269,6 +283,7 @@ describe('account deletion (D-*)', () => {
       'authTokens',
       'skillEvidence', // Phase 9
       'evidenceStates',
+      'skillInsights', // Phase 14
       'evidenceRebuildCursor', // Phase 13
       'evaluations',
       'submissions',

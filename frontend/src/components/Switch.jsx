@@ -17,17 +17,18 @@ export default function Switch({ id, label, description, checked, onChange, disa
         id={id}
         type="button"
         role="switch"
+        data-touch
         aria-checked={checked}
         aria-labelledby={`${id}-label`}
         aria-describedby={descriptionId}
         aria-busy={busy || undefined}
         disabled={disabled || busy}
         onClick={() => onChange(!checked)}
-        className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-60 ${checked ? 'border-accent bg-accent' : 'border-line bg-elevated'}`}
+        className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-60 ${checked ? 'border-accent bg-accent' : 'border-control bg-control'}`}
       >
         <span
           aria-hidden="true"
-          className={`inline-block size-4 rounded-full bg-fg transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`}
+          className={`inline-block size-4 rounded-full bg-surface shadow-card transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`}
         />
       </button>
     </div>

@@ -54,12 +54,26 @@ describe('creating an organization', () => {
     click('Send for review');
     expect(screen.getByLabelText('Organization name')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('Enter the organization name.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Organization name')).toHaveFocus();
 
     type('Organization name', 'Acme Labs');
     type('Website (optional)', 'http://acme.example');
     click('Send for review');
     expect(screen.getByText('Use a full https:// address on a public domain')).toBeInTheDocument();
     expect(sent(fake, 'POST', '/organizations')).toHaveLength(0);
+  });
+
+  it('promises no decision email while email can’t be delivered', async () => {
+    const { fake } = await openForm();
+    const create = fake.routes['POST /organizations'];
+    fake.routes['POST /organizations'] = async (call) => ({
+      ...(await create(call)),
+      headers: { 'x-email-delivery': 'unavailable' },
+    });
+    type('Organization name', 'Acme Labs');
+    click('Send for review');
+    expect(await screen.findByText(/check this page for the decision/)).toBeInTheDocument();
+    expect(screen.queryByText(/We'll email the owners/)).toBeNull();
   });
 
   it('sends only what was filled in, then shows it waiting for review', async () => {

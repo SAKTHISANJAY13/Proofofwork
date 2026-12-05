@@ -92,7 +92,7 @@ export function createReviewService({ env, logger, clock = systemClock, emailQue
       }
     } catch (err) {
       logger.warn(
-        { err: err.message, orgId: String(orgId), template },
+        { err, orgId: String(orgId), template },
         'Could not queue the organization email',
       );
     }

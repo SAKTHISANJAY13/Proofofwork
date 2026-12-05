@@ -8,7 +8,14 @@ import { shortlistApi } from '../api.js';
 import { removalQuestion } from '../removalQuestion.js';
 
 /** Save a candidate to the organization's shortlist, or take them off it. */
-export default function SaveButton({ studentId, name, saved, onChange, className = '' }) {
+export default function SaveButton({
+  studentId,
+  name,
+  saved,
+  onChange,
+  hasDraft = false,
+  className = '',
+}) {
   const { membership } = useOrganization();
   const orgId = membership.organization.id;
   const [done, setDone] = useState('');
@@ -17,7 +24,7 @@ export default function SaveButton({ studentId, name, saved, onChange, className
   );
 
   async function onClick() {
-    if (saved && !window.confirm(removalQuestion(name))) return;
+    if (saved && !window.confirm(removalQuestion(name, hasDraft))) return;
     setDone('');
     const res = await toggle(saved);
     if (!res.ok) return;

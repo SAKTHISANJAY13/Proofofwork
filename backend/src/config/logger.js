@@ -1,4 +1,5 @@
 import pino from 'pino';
+import { safeError } from '@proofwork/shared/logging';
 
 /**
  * Structured JSON logger. In development the output is piped through pino-pretty
@@ -10,6 +11,8 @@ export function createLogger({ level = 'info', pretty = false, destination } = {
     {
       level,
       base: { service: 'api' },
+      // Never an error's message: it can quote stored data.
+      serializers: { err: safeError },
       redact: {
         paths: [
           'req.headers.cookie',

@@ -18,6 +18,7 @@ import { adminChallengesApi } from '../api.js';
 import MarkdownField from '../components/MarkdownField.jsx';
 import { FIELD_LABELS, rebase, toChanges, toForm, toFormErrors } from '../draftForm.js';
 import { LIMITS, validateDraft } from '../rules.js';
+import Form from '../../../../components/Form.jsx';
 
 const DIFFICULTY_OPTIONS = Object.entries(DIFFICULTY_LABELS).map(([value, label]) => ({
   value,
@@ -98,7 +99,7 @@ function DraftForm({ initial }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate aria-label="Edit the draft" className="space-y-6">
+    <Form onSubmit={onSubmit} aria-label="Edit the draft" className="space-y-6">
       <fieldset disabled={saving} className="min-w-0 space-y-6">
         <Section title="Basics">
           <div className="space-y-4">
@@ -198,7 +199,7 @@ function DraftForm({ initial }) {
 
         <Section
           title="Reference solution"
-          description="Optional C++17. Kept for checking in a later release. Students never see it."
+          description="C++17. Not needed to publish, but submissions wait until it passes every test in the sandbox. Students never see it."
         >
           <TextArea
             id="draft-solution"
@@ -230,7 +231,7 @@ function DraftForm({ initial }) {
           </Link>
         </div>
       </fieldset>
-    </form>
+    </Form>
   );
 }
 
@@ -259,7 +260,7 @@ function Editor({ id }) {
 export default function EditDraftPage() {
   const { id } = useParams();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link
         to={`/admin/challenges/${id}`}
         className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline"

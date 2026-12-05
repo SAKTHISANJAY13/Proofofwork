@@ -117,7 +117,7 @@ proofwork/
 | Code execution | The local sandbox VM, for the developer only | Only after the checklist in execution-security §8 |
 | Secrets | `.env` (git-ignored) | Platform secret stores |
 
-**Code execution is off unless configured.** Without `SANDBOX_DOCKER_SOCKET` and `SANDBOX_IMAGE` the worker builds no evaluator and submissions stay queued; with `NODE_ENV=production` it refuses those settings (P8-1). There is no separate switch (P7-12). Whether a public deployment should accept submissions at all is decided at Phase 14.
+**Code execution is off unless configured.** Without `SANDBOX_DOCKER_SOCKET` and `SANDBOX_IMAGE` the worker builds no evaluator and submissions stay queued; with `NODE_ENV=production` it refuses those settings (P8-1). There is no separate switch (P7-12). Whether a public deployment should accept submissions at all is decided at Phase 15.
 
 **gVisor on macOS.** It runs inside the Linux sandbox VM (arm64), so local development uses the same runtime a production host would. The earlier plan to develop with `runc` was dropped (P8-2).
 
@@ -191,13 +191,17 @@ Each feature folder keeps its API calls in an `api.js` and its pages and compone
 - **Invitations** (`features/invites/`): the token is read from `/invite#token=…`, held only in memory (so it survives signing in), removed from the address bar, and sent only in request bodies.
 - **Mirrored rules.** The client repeats the link rules and limits for quick feedback; `rules.parity.test.js` (in `students/`, `organizations/`, `admin/challenges/` and `submissions/`) imports the server code and fails if they drift. The server is the authority.
 - **URL as state.** Challenge filters (and, later, discovery filters) live in query parameters, so results can be shared and the back button works. Lists are sent as repeated parameters (`skill=a&skill=b`).
-- **Challenge text** is turned into markup in one place, `components/Markdown.jsx` (`react-markdown`): raw HTML shows as text, images are left out, and only http(s) links work.
+- **Challenge text** is turned into markup in one place, `components/Markdown.jsx` (`react-markdown`): raw HTML shows as text, images are left out, and only http(s) links work. It is plain CommonMark, so tables show as text.
+- **Private notes** (`features/shortlist/components/NotesPanel.jsx`): not loaded through `useResource`, because a refusal must discard what is held. A 401, 403 or 404 drops saved notes and keeps typed text read only; an answer to a request made before the refusal is ignored; one write runs at a time. A session that ends redirects to sign-in and discards typed text on purpose: drafts are never put in browser storage or sent on their own.
+- **Forms with validation** use `components/Form.jsx` (`hooks/useErrorFocus.js`): after a failed attempt, focus goes to the first `aria-invalid` field, or back to the pressed control when the failure is shown as an alert. Typing, a key press or a click cancels this, so a late error doesn't take focus. Field messages are not live regions, to avoid announcing them twice.
+- **Document titles.** Each route carries fixed text in `handle.title`; `AppLayout` sets `<title> | ProofWork` (`hooks/useDocumentTitle.js`). Never put names or content in a title.
+- **Focus and touch.** When a submit replaces or disables the pressed control, focus moves to what says the outcome (`SubmitPanel`, `AuthCard`, `NotesPanel`). On coarse pointers, controls are at least 44 px, except links inside a sentence.
 - **Challenge editing** sends the revision on screen. After `STALE_REVISION` the editor keeps this person's edits on top of the latest draft, names fields both changed, and saves only when asked again.
 - **Pages on demand.** Challenge and submission pages (`app/challengePages.jsx`, `app/submissionPages.jsx`) load when first opened, with the Markdown library; a failed download shows the error page, which can reload.
 - **Polling** (`features/submissions/useSubmissionPolling.js`): waits 1 s, then 1.5×, capped at 5 s. It stops at a final state (loading the result once it is `COMPLETED`), after 2 minutes of waiting, when the session ends or the page closes; pauses while the tab is hidden; doubles the wait on errors (≤ 30 s) and waits 30 s on a `429`.
 - **Unsubmitted code** (`features/submissions/draftStore.js`): memory only, keyed by user and challenge. It survives moving around and signing in again after an expired session; sign-out (in any tab), account deletion or another account discards it; closing the tab asks first (P7-15).
 - **Data fetching.** Plain Axios plus small hooks for the MVP. React Query is not added unless caching or invalidation pain shows up.
-- **Design tokens.** Tailwind v4 is configured in CSS: the palette from the spec is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `fg`, `muted`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter.
+- **Design tokens.** Tailwind v4 is configured in CSS: a light palette (Phase 15, stage 5, replacing the earlier dark one) is defined in an `@theme` block in `src/styles/index.css` (there is no `tailwind.config.js`), using semantic names (`canvas`, `surface`, `elevated`, `line`, `control`, `fg`, `muted`, `on-accent`, `accent`, `accent-2`, `success`, `warning`, `danger`). Each one becomes utilities such as `bg-surface`, `text-fg`, `border-line`. Components use the semantic names, never hex values. The font is Inter. Contrast is checked by `styles/tokens.test.js`. Shared button, field and panel classes are in `components/styles.js`. The shell is a sidebar from the `lg` breakpoint (1024 px) and a menu button below it, with each role's links in `layouts/navigation.js`; there is a skip link, Escape closes the menu, and reduced-motion preferences are respected.
 - **Status semantics.** `EvidenceStatusBadge` is the single place that maps a status to its color, icon and label. The labels are always: Claimed, Assessed, Partially demonstrated, Demonstrated.
 
 ## 5. Backend architecture
@@ -216,6 +220,8 @@ x.test.js         # integration tests (supertest)
 ```
 
 **Boundaries today.** `skills` owns the `skills` collection and exports its serializer. `students` owns `studentProfiles` and `studentSkills`, reads skills, and writes only `users.fullName` and `users.dataVersion`. It also serves the public router (`/api/public`). `organizations` owns `organizations`, `organizationMembers`, `organizationInvites` and its audit entries; it serves `/api/organizations`, `/api/invites` and `/api/admin/organizations`, reads users, writes only `users.dataVersion` (guards), and exports its account-deletion step. `challenges` owns `challenges`, `challengeVersions`, `challengeTestCases` and its audit entries; it serves `/api/challenges` and `/api/admin/challenges`, reads skills, writes only `skills.claimVersion` (the skill guard), and includes the content loader (`npm run seed:challenges`). It stores no user ids, so it has no account-deletion step. `submissions` owns `submissions`, reads `evaluations` (written by the worker) and deletes them with the account, serves `/api/submissions`, writes only `users.dataVersion` (the account guard), reads challenges through the challenges module (`submissionAccess.js`) and exports its account-deletion step. The worker changes a submission's processing fields and result through `@proofwork/shared/submissions`, adds `evaluations` and `challengeValidations`, and sets a version's `validatedAt` through `@proofwork/shared/validation`. `users` owns account deletion, which runs each module's deletion step in one transaction.
+
+**Skill guidance (Phase 14).** `insights` owns `skillInsights` and `aiUsage`, serves `/api/insights`, reads evidence, claims, skills and open challenges (`challenges/insightAccess.js`), writes nothing else (apart from the account guard) and exports no result to any other module. Rules choose the candidates; a model only picks among them and words an explanation. `insights/provider/anthropic.js` is the only code that calls an outside AI service: one request with no tools, made synchronously in the API (30 s timeout, one retry), off unless configured. There is one injected `generate()` function, not a multi-provider layer. It never touches student code.
 
 **Request pipeline**
 
@@ -243,6 +249,7 @@ requestId → pino-http → helmet → cors (allow-list) → json(limit 100kb)¹
 worker/src/index.js
   reads WORKER_ROLES ("execution", "jobs", or both)
   jobs      → Worker('email', emailProcessor, {concurrency: 2})                 ✅
+              (not started with EMAIL_TRANSPORT=none: its jobs wait)
               recovery sweep on a timer (SWEEP_INTERVAL_MS)                     ✅
               evidence loop (a timer over MongoDB; no queue), rebuild batches    ✅
   any       → heartbeat in Redis every 15 s, expiring after 45 s                ✅
@@ -250,6 +257,8 @@ worker/src/index.js
               Worker('evaluation') and Worker('validation'), paused while the sandbox
               can't be used; validation sweep and container cleanup on timers      ✅
 ```
+
+Email availability doesn't decide whether the worker runs: submission recovery and evidence updates need MongoDB and Redis only (recovery both, evidence MongoDB).
 
 | Queue | Job | Producer | Payload | Job ID (deduplication) |
 |---|---|---|---|---|
@@ -308,7 +317,7 @@ Solve:    GET /api/challenges/:slug → current published version → public tes
 | ADR-10 | Load the user from the database on every authenticated request | Trust JWT claims | Suspension and role changes take effect immediately | One indexed lookup per request |
 | ADR-11 | Status polling | SSE/WebSocket | Simple, works through any proxy (D8) | Small request overhead |
 | ADR-12 | Offset-free cursor pagination | `skip`/`limit` | Stable, efficient at depth | Cursor encoding per sort |
-| ADR-13 | ~~`EXECUTION_ENABLED` kill switch~~ Withdrawn in Phase 7 (P7-12): evaluation exists only when a sandbox is configured, and never in production (P8-1) | A flag that only refuses submissions | A setting shouldn't imply an executor exists | A public deployment that must refuse submissions needs another answer (Phase 14) |
+| ADR-13 | ~~`EXECUTION_ENABLED` kill switch~~ Withdrawn in Phase 7 (P7-12): evaluation exists only when a sandbox is configured, and never in production (P8-1) | A flag that only refuses submissions | A setting shouldn't imply an executor exists | A public deployment that must refuse submissions needs another answer (Phase 15) |
 | ADR-14 | Refresh tokens: `sessions` + `refreshTokens`, successor derived by HMAC (auth-design §2.4) | One token per session record; storing raw tokens to replay them | Duplicate refreshes get the same token (Q5) while only hashes are stored | A 10 s replay window, documented and accepted |
 | ADR-15 | Account deletion as an ordered list of steps in one transaction, after a committed session revocation | Background cleanup jobs; soft delete | A hard delete with no partial states (R5); later modules plug in a step + test | Each module must remember to register its step, which the no-leftovers test enforces |
 | ADR-16 | Public profile link: 256-bit token, only its hash stored, carried in the URL fragment and then the `X-Profile-Token` header | A stored slug; the token in the API path | A database leak yields no usable links; the token stays out of web-server and request-path logs; revocable | The link can be shown only once; the browser's own history may keep it |

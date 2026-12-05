@@ -7,7 +7,10 @@ import {
   StudentProfile,
   User,
 } from '@proofwork/shared/models';
+import { createLogger } from '../../config/logger.js';
+import { hashPassword } from '../../lib/passwords.js';
 import {
+  STRONG_PASSWORD,
   buildTestApp,
   clearDb,
   connectTestDb,
@@ -18,6 +21,7 @@ import {
 import { evidenceSkills, graded, runEvidence, storedChallenge } from '../../test/evidence.js';
 import { addMember, deleteAccount, makeOrg } from '../../test/organizations.js';
 import { interleave } from '../../test/interleave.js';
+import { createAccountDeletionService } from '../users/accountDeletion.service.js';
 import { createNotesService } from './notes.service.js';
 import { createShortlistService } from './shortlist.service.js';
 
@@ -201,6 +205,26 @@ describe('shortlist', () => {
 });
 
 describe('notes', () => {
+  it('keeps note text out of the response and logs when storing fails', async () => {
+    const lines = [];
+    const logger = createLogger({ destination: { write: (line) => lines.push(line) } });
+    const { id } = await savedWithNote();
+    const logged = buildTestApp({ logger, env: ctx.env });
+    const who = await createClient(logged.app).init();
+    await who.post('/api/auth/login', { email: recruiter.user.email, password: STRONG_PASSWORD });
+    const text = 'zqPRIVATENOTE not for any log';
+    vi.spyOn(CandidateNote, 'create').mockRejectedValueOnce(
+      Object.assign(new Error(`write failed: ${text}`), { op: { body: text } }),
+    );
+
+    const res = await addNote({ client: who }, id, text);
+
+    expect(res.status).toBe(500);
+    expect(res.text).not.toContain('zqPRIVATENOTE');
+    expect(lines.join('')).toContain('Note could not be stored');
+    expect(lines.join('')).not.toContain('zqPRIVATENOTE');
+  });
+
   it('are created, edited by their author, and listed newest first', async () => {
     const { id, note } = await savedWithNote();
     expect(note).toEqual({
@@ -273,6 +297,46 @@ describe('notes', () => {
     await OrganizationMember.deleteOne({ userId: recruiter.id });
     expect((await notes(owner, id)).body.data[0].author).toBeNull();
     expect((await notes(recruiter, id)).status).toBe(404);
+  });
+});
+
+describe('access', () => {
+  it('needs a verified email on every shortlist and note route', async () => {
+    const { id, note } = await savedWithNote();
+    await User.updateOne({ _id: owner.id }, { $set: { emailVerifiedAt: null } });
+    const responses = [
+      await list(owner),
+      await save(owner, id),
+      await unsave(owner, id),
+      await notes(owner, id),
+      await addNote(owner, id, 'x'),
+      await editNote(owner, id, note.id, 'x', 1),
+      await dropNote(owner, id, note.id),
+    ];
+    for (const res of responses) {
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+    }
+    expect(await SavedCandidate.countDocuments()).toBe(1);
+    expect((await CandidateNote.findOne().lean()).body).toBe('zqNOTE strong DSA');
+  });
+
+  it('answers the same for a hidden candidate with notes and without', async () => {
+    const { id: noted, note } = await savedWithNote();
+    const bare = await candidate('Bare');
+    await save(owner, bare);
+    await hide(noted);
+    await hide(bare);
+    const answers = async (id) => {
+      const responses = [
+        await notes(owner, id),
+        await addNote(owner, id, 'x'),
+        await editNote(owner, id, note.id, 'x', 1),
+        await dropNote(owner, id, note.id),
+      ];
+      return responses.map((res) => [res.status, res.body.error.code, res.body.error.message]);
+    };
+    expect(await answers(noted)).toEqual(await answers(bare));
   });
 });
 
@@ -420,6 +484,31 @@ describe('concurrency', () => {
     );
     expect(await User.exists({ _id: id })).toBeNull();
     expect(await SavedCandidate.countDocuments()).toBe(0);
+  });
+
+  it.each([
+    ['save', SavedCandidate, (id) => shortlist().save(owner.id, orgId, id)],
+    ['note', CandidateNote, (id) => noteService().create(owner.id, orgId, id, { body: 'late' })],
+  ])('leaves nothing when a real account deletion overlaps a %s', async (kind, Model, write) => {
+    const id = await candidate();
+    await User.updateOne(
+      { _id: id },
+      { $set: { passwordHash: await hashPassword(STRONG_PASSWORD) } },
+    );
+    if (kind === 'note') await save(owner, id);
+    const deletion = createAccountDeletionService({ clock: ctx.clock });
+
+    const result = await interleave(
+      Model,
+      'create',
+      () => call(write(id)),
+      () => call(deletion.deleteAccount(id, { password: STRONG_PASSWORD })),
+    );
+
+    expect([result.first, result.second]).toEqual(['done', 'done']);
+    expect(await User.exists({ _id: id })).toBeNull();
+    expect(await SavedCandidate.countDocuments()).toBe(0);
+    expect(await CandidateNote.countDocuments()).toBe(0);
   });
 
   it('refuses a note from a member removed before it commits', async () => {

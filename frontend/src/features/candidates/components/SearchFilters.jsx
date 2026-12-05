@@ -23,7 +23,7 @@ function Chosen({ slugs, names, onRemove, onReset }) {
               type="button"
               onClick={() => onRemove(slug)}
               aria-label={`Remove ${names.get(slug) ?? slug}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 break-all hover:bg-elevated"
+              className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 break-all hover:bg-elevated pointer-coarse:min-h-11"
             >
               {names.get(slug) ?? slug}
               <X className="size-3.5 shrink-0" aria-hidden="true" />
@@ -61,13 +61,29 @@ export default function SearchFilters({ search, onChange, onReset }) {
       )}
       {data && (
         <div className="space-y-5">
+          {search.skills.length > 0 && (
+            <Chosen
+              slugs={search.skills}
+              names={names}
+              onRemove={(slug) => toggle(slug, false)}
+              onReset={onReset}
+            />
+          )}
+          <Select
+            id="status"
+            label="Minimum status, for every chosen skill"
+            options={STATUS_OPTIONS}
+            hint={STATUS_OPTIONS.find((o) => o.value === search.status)?.hint}
+            value={search.status}
+            onChange={(e) => onChange({ ...search, status: e.target.value })}
+          />
           {CATEGORY_ORDER.map((category) => {
             const skills = assessable.filter((s) => s.category === category);
             if (!skills.length) return null;
             return (
               <fieldset key={category}>
                 <legend className="text-sm font-medium">{category}</legend>
-                <div className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <div className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-1">
                   {skills.map((skill) => {
                     const checked = search.skills.includes(skill.slug);
                     return (
@@ -87,22 +103,6 @@ export default function SearchFilters({ search, onChange, onReset }) {
               </fieldset>
             );
           })}
-          <Select
-            id="status"
-            label="Minimum status, for every chosen skill"
-            options={STATUS_OPTIONS}
-            hint={STATUS_OPTIONS.find((o) => o.value === search.status)?.hint}
-            value={search.status}
-            onChange={(e) => onChange({ ...search, status: e.target.value })}
-          />
-          {search.skills.length > 0 && (
-            <Chosen
-              slugs={search.skills}
-              names={names}
-              onRemove={(slug) => toggle(slug, false)}
-              onReset={onReset}
-            />
-          )}
         </div>
       )}
     </Section>

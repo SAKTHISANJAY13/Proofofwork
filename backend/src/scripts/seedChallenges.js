@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import mongoose from 'mongoose';
 import { Challenge, ChallengeTestCase, ChallengeVersion } from '@proofwork/shared/models';
 import { loadEnv } from '../config/env.js';
+import { connectForScript } from './connectForScript.js';
 import { readContentDirectory } from '../modules/challenges/contentFiles.js';
 import { createContentLoader } from '../modules/challenges/contentLoader.js';
 
@@ -46,10 +47,11 @@ try {
 if (!sources.length) fail(`No challenge folders in ${directory}`);
 
 const env = loadEnv();
-await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+// The unique address and one-draft indexes are what rule out duplicates.
+await connectForScript(env.MONGODB_URI, {
+  requires: [Challenge, ChallengeVersion, ChallengeTestCase],
+});
 try {
-  // The unique address and one-draft indexes are what rule out duplicates.
-  for (const model of [Challenge, ChallengeVersion, ChallengeTestCase]) await model.syncIndexes();
   const { invalid, results } = await createContentLoader().load(sources, {
     newVersion: options['new-version'],
   });

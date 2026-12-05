@@ -314,11 +314,66 @@ Still to decide before real users: how long notes are kept, and how a student's 
 
 Also decision C: removing never-verified accounts was deferred to Phase 13 and is still not built.
 
+## Approved for Phase 14 (AI skill guidance), 2026-12-04, implemented
+
+| ID | Decision |
+|---|---|
+| A1 | Provider: Anthropic Claude API. No multi-provider layer |
+| A2 | Model is a setting; default `claude-haiku-5-5` (quality untested) |
+| A3 | Without a key, or when the provider fails, facts and rule-based suggestions still work |
+| A4 | Explicit opt-in before anything is sent; can be withdrawn |
+| A5 | The consent step requires confirming "18 or older". Self-declared, not age verification |
+| A6 | Sent: skill names, statuses and counts; challenge titles, difficulty, tags and outcomes. Nothing else |
+| A7 | One latest analysis per student; removed after 90 days, on withdrawal or with the account |
+| A8 | 3 an hour and 6 a day per student; 100 provider calls a day for the platform |
+| A9 | Dependency `@anthropic-ai/sdk` in `backend` |
+| A10 | "Quality & deployment" is renumbered from Phase 14 to Phase 15 |
+
+Still to decide before real users: review the provider's current terms and its guidance for products serving minors; tell students about it in a privacy notice; whether the 18+ declaration is enough.
+
 ## Open — need your approval before the relevant phase
 
-None.
+**Private notes** (raised in the Phase 12/13 review, not decided; behaviour is unchanged). A legal check for your users' locations is needed before D3–D7 are final; none has been done.
 
-## Deferred (decided at Phase 14, no action now)
+Today: members of an active organization read notes while the candidate is saved and visible; only the author edits; the author or an owner deletes. A member who leaves loses access and their notes stay. A deleted author's name is cleared, a deleted student's notes are erased, and notes go when their organization is deleted. A suspended organization's notes are kept, unreachable. No API gives administrators or students access, note actions are not audited, and note text is not written to logs. Anyone with database or backup access can read them (no application-level encryption; backups are not implemented).
+
+Each decision below blocks only its own change. None blocks local development; D2–D5 and D7 should be settled before real users.
+
+| ID | Question and current behaviour | Risk of leaving it | Options | Recommended |
+|---|---|---|---|---|
+| D2 | Does a suspended owner count as an owner? Today yes | An organization can be left with no active owner; a suspended person can't delete their own account | Keep; count only active owners; add an operator process | Keep for the local MVP. Before real users, count only active owners and define an operator-run deletion |
+| D3 | May owners delete notes about unavailable candidates? Today no (P12-1) | Text stays stored and can't be read or deleted in the app, so an erasure request can't be handled there (F5) | Keep; delete only, without showing the candidate or text; also allow reading | Delete only |
+| D4 | How long are notes kept? Today indefinitely | Personal data accumulates, including for suspended organizations | Indefinitely; a fixed period after removal from the shortlist and after suspension | A fixed period. You choose the length |
+| D5 | How does a student ask to see or erase notes? Today only by deleting their account | Requests can't be answered | Self-service; a verified operator process | The operator process first, with a response target; decide whether other members' names are withheld |
+| D6 | Are note actions audited? Today no | No record of who wrote, changed or deleted a note | No; ids only; ids and text | Create, edit and delete with ids only, never text |
+| D7 | Are students told organizations may keep notes? Today no | Students can't know to ask | No; say so by the discoverability setting; a privacy notice | Say so by the setting |
+
+**Rate limits** (found in Phase 15, stage 4; nothing changed, because each needs a number or accepts a trade-off).
+
+| ID | Question | Today | Recommended |
+|---|---|---|---|
+| RL1 | Limit `verify-email`, `reset-password`, `refresh`, `logout`, `csrf`? | No limit. Their tokens are 256-bit random, so guessing is impractical; unlimited requests still cost database work | A generous per-IP limit that allows on Redis failure, or a limit at the proxy |
+| RL2 | A limit per account on sign-in, whatever the IP? | Only IP (30/15 min) and IP + email (5/15 min), so guesses from many addresses are unbounded | Add one only with a way to avoid locking the real owner out |
+| RL3 | The general limit in auth-design §9 ("not yet built") | Profile writes, claims, public-link changes, organization and member changes, skill search, insight deletion and most admin routes have none | Build it before public exposure |
+| RL4 | Should candidate reads refuse when Redis is down? | They allow, as other reads do, so an approved employer could read without a limit during an outage | Keep, and alert on Redis outages |
+
+**Other review follow-ups.** Fixed in stage 4: F8 and F9. Fixed in stage 5: F6 (removal says an unsaved note will be discarded; once the server answers 401, 403 or 404, the notes panel stops showing the copies it had already loaded and typed text stays on screen, read only and unsent; this includes a `CSRF_INVALID` that survives its one retry, since it is a 403. This changes what the browser keeps showing, not who may read or delete notes: the server already refused (api-contracts §11, P12-1), and D3 is still open. The panel learns this only from a request it makes; the rest of an already-loaded page, including the note count beside a shortlist card, stays until reloaded. A session that has really ended redirects to sign-in, as everywhere, and typed note text is discarded on purpose: see below) and F7 (switching notes asks first; a deleted note's editor closes or keeps the text apart). Nothing about retention, deletion or visibility changed. F11 is documented (deployment §8). F12 was then covered only by `db:indexes` being a required deploy step (deployment §2a). **Closed in stage 6:** in production the API and the jobs worker now stop when an index is missing or unreadable. P7-13 is otherwise unchanged: production still creates and drops nothing. F11 stays open: cancelling a rebuild would be a new operator action and needs a decision.
+
+**F6 at a session boundary (decided in stage 5 closure).** Losing a private note draft when the session really ends is an intentional privacy decision, not an outstanding defect. On 403 or 404 the draft stays on screen, read only and unsent. On session termination the redirect to sign-in discards it, together with everything loaded. A draft is never written to `localStorage` or `sessionStorage` and never submitted automatically, and no persistent draft storage is to be added without a new decision.
+
+**Closed in stage 5 closure.**
+- Each route has its own browser title (`handle.title` in `app/router.jsx`). Titles are fixed text, so no name or challenge title reaches browser history.
+- A failed submission moves focus to the first invalid field, whose label and message are then read out; a failure that belongs to no field is announced once as an alert (`components/Form.jsx`, `hooks/useErrorFocus.js`).
+
+**Known limitations after stage 5.**
+- No screen reader was used and no accessibility scanner was run; no WCAG conformance is claimed. Announcement behaviour is checked only through focus, `aria-describedby` and `role="alert"`.
+- Layout shift, local production build, median of 5 runs, before → after: student dashboard 0.189 → 0.004 (1280×720), 0.021 → 0.005 (390×844), 0.289 → 0.060 (1440×900); admin overview 0.100 → 0.005, 0.183 → 0.016, 0.056 → 0.000 (same sizes). What is left at 1440 px is the skill evidence section growing when its content arrives. An earlier 0.138 for the dashboard was measured with different data and is not comparable. These are not field measurements.
+- Touch targets (390 px touch emulation, 43 pages, 443 controls): the only one measured under 44 px is a link inside a sentence of challenge test text (36×47, counted on three page visits). It is above 24 px. Not every control on every state was measured.
+- The public profile lists claimed skills with their evidence status under "Claimed skills"; it has no separate verified list and no profile completeness, because `toPublicProfileView` has neither.
+
+**Release.** Email provider and sending domain; hosting and budget; backup targets and the deletion ledger (backup-recovery §7); whether code execution and AI guidance are in the first release; monitoring and alerting.
+
+## Deferred (decided at Phase 15, no action now)
 - D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.
 - D-later-2: Choice of free hosting platforms for frontend/API/Redis, depending on the free tiers available then.
 - D-later-3: Execution VM provider and size, when budget exists.

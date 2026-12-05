@@ -47,7 +47,7 @@ export default function TopicPicker({ id, value, onChange, keyBy, extra = [], ma
   }
 
   return (
-    <fieldset aria-describedby={error ? `${id}-error` : undefined} className="min-w-0 space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="sr-only">Topics</legend>
       <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
         {[...offered, ...others].map((skill) => {
@@ -61,6 +61,8 @@ export default function TopicPicker({ id, value, onChange, keyBy, extra = [], ma
                 checked={checked}
                 disabled={!checked && full}
                 onChange={() => toggle(key)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${id}-error` : undefined}
               />
               <span className="min-w-0 break-words">{skill.name}</span>
             </label>

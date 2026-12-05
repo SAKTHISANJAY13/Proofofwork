@@ -22,9 +22,7 @@ export function createRedis(url, logger, { name = 'api' } = {}) {
     lastState = state;
   };
   client.on('ready', () => log('ready', () => logger.info('Redis connected')));
-  client.on('error', (err) =>
-    log('error', () => logger.warn({ err: err.message }, 'Redis unavailable')),
-  );
+  client.on('error', (err) => log('error', () => logger.warn({ err }, 'Redis unavailable')));
   client.on('end', () => log('end', () => logger.info('Redis connection closed')));
   return client;
 }
