@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
-import { HEARTBEAT, SANDBOX_STATE } from '@proofwork/shared/constants';
+import { CAPABILITY_STATE, HEARTBEAT, SANDBOX_STATE } from '@proofwork/shared/constants';
 import { heartbeatSchema } from '@proofwork/shared/queues';
 import { createLoop } from '../submissions/loop.js';
 
@@ -41,6 +41,16 @@ export function sandboxProbe(roles, health, timeoutMs = PROBE_MS) {
 }
 
 /**
+ * Whether a timed loop is doing its work: a hung or always-failing one stops being
+ * `ok` although the process, and this heartbeat, carry on.
+ */
+export function loopState({ lastSuccess, startedAt, intervalMs, now }) {
+  const limit = Math.max(3 * intervalMs, HEARTBEAT.LOOP_STALE_MS);
+  if (now - (lastSuccess ?? startedAt) > limit) return CAPABILITY_STATE.FAILING;
+  return lastSuccess ? CAPABILITY_STATE.OK : CAPABILITY_STATE.STARTING;
+}
+
+/**
  * @param {object} options
  * @param {string} options.redisUrl
  * @param {string[]} options.roles
@@ -49,6 +59,9 @@ export function sandboxProbe(roles, health, timeoutMs = PROBE_MS) {
  * @param {object} [options.clock]
  * @param {number} [options.intervalMs]
  * @param {number} [options.ttlMs]
+ * @param {{ recovery?: number, evidence?: number }} [options.intervals] of the loops
+ *   this worker runs
+ * @param {() => object} [options.consumers] the queue consumers' states
  */
 export function createHeartbeat({
   redisUrl,
@@ -58,12 +71,29 @@ export function createHeartbeat({
   clock = systemClock,
   intervalMs = HEARTBEAT.INTERVAL_MS,
   ttlMs = HEARTBEAT.TTL_MS,
+  intervals = {},
+  consumers = () => ({}),
 }) {
   const key = `${HEARTBEAT.PREFIX}${randomUUID()}`;
-  const startedAt = clock.now().toISOString();
+  const started = clock.now();
+  const startedAt = started.toISOString();
   const loops = { recovery: null, evidence: null };
   let connection;
   let loop;
+
+  function capabilities() {
+    const now = clock.now().getTime();
+    const state = consumers();
+    for (const [name, intervalMs] of Object.entries(intervals)) {
+      state[name] = loopState({
+        lastSuccess: loops[name] && Date.parse(loops[name]),
+        startedAt: started.getTime(),
+        intervalMs,
+        now,
+      });
+    }
+    return state;
+  }
 
   async function beat() {
     const value = heartbeatSchema.parse({
@@ -72,6 +102,7 @@ export function createHeartbeat({
       at: clock.now().toISOString(),
       sandbox: await sandbox(),
       loops,
+      capabilities: capabilities(),
     });
     await connection.set(key, JSON.stringify(value), 'PX', ttlMs);
   }

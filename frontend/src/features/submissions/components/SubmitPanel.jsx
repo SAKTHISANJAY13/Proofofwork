@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
@@ -13,6 +13,7 @@ import { PER_DAY, PER_MINUTE, SOURCE_MESSAGES, sourceProblem } from '../constant
 import { draftStore } from '../draftStore.js';
 import { sendDraft } from '../sendDraft.js';
 import CodeEditor from './CodeEditor.jsx';
+import Form from '../../../components/Form.jsx';
 
 /** Failures after which nobody knows whether the code was stored. */
 const UNCONFIRMED = new Set(['NETWORK_ERROR', 'INTERNAL', 'HTTP_ERROR', 'SERVICE_UNAVAILABLE']);
@@ -72,10 +73,27 @@ function SubmitForm({ userId, challenge, onReload }) {
   const problem = sourceProblem(draft.code);
   const fields = fieldErrors(error);
 
+  // The button is disabled while sending, which drops keyboard focus. Put it on the
+  // confirmation, or back on the button after a failure; never take it from somewhere
+  // the student has since moved to.
+  const formRef = useRef(null);
+  const confirmation = useRef(null);
+  const pressed = useRef(null);
+  useEffect(() => {
+    if (submitting || !pressed.current) return;
+    const button = pressed.current;
+    pressed.current = null;
+    const active = document.activeElement;
+    if (active !== document.body && active !== button) return;
+    if (accepted) confirmation.current?.focus();
+    else button.focus();
+  }, [submitting, accepted]);
+
   async function onSubmit(event) {
     event.preventDefault();
     if (submitting || problem) return;
     setAccepted(null);
+    pressed.current = formRef.current.querySelector('button[type="submit"]');
     const res = await submit(userId, {
       challenge: challenge.slug,
       version: challenge.version,
@@ -86,7 +104,7 @@ function SubmitForm({ userId, challenge, onReload }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <Form ref={formRef} onSubmit={onSubmit} className="space-y-4">
       <Select
         id="submission-language"
         label="Language"
@@ -109,17 +127,19 @@ function SubmitForm({ userId, challenge, onReload }) {
         <Failure error={error} onReload={onReload} />
       )}
       {accepted && (
-        <Alert tone="success" title="Submission saved">
-          It is waiting to be evaluated.{' '}
-          <Link to={`/submissions/${accepted.id}`} className="text-accent hover:underline">
-            View your submission
-          </Link>
-        </Alert>
+        <div ref={confirmation} tabIndex={-1} className="rounded-md">
+          <Alert tone="success" title="Submission saved">
+            It is waiting to be evaluated.{' '}
+            <Link to={`/submissions/${accepted.id}`} className="text-accent hover:underline">
+              View your submission
+            </Link>
+          </Alert>
+        </div>
       )}
       <Button type="submit" loading={submitting} disabled={Boolean(problem)}>
         Submit version {challenge.version}
       </Button>
-    </form>
+    </Form>
   );
 }
 

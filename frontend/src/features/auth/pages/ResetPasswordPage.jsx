@@ -9,6 +9,8 @@ import { authApi } from '../api.js';
 import AuthCard from '../AuthCard.jsx';
 import { useHashToken } from '../useHashToken.js';
 import { PASSWORD_MIN, compact, validateNewPassword } from '../validation.js';
+import { buttonClass } from '../../../components/styles.js';
+import Form from '../../../components/Form.jsx';
 
 export default function ResetPasswordPage() {
   const token = useHashToken();
@@ -36,13 +38,11 @@ export default function ResetPasswordPage() {
   if (phase === 'done') {
     return (
       <AuthCard
+        focusTitle
         title="Password updated"
         description="For your security, every device has been signed out."
       >
-        <Link
-          to="/login"
-          className="inline-flex w-full items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-canvas hover:brightness-110"
-        >
+        <Link to="/login" className={buttonClass('primary', 'w-full')}>
           Sign in with your new password
         </Link>
       </AuthCard>
@@ -52,6 +52,7 @@ export default function ResetPasswordPage() {
   if (phase === 'invalid') {
     return (
       <AuthCard
+        focusTitle={Boolean(token)}
         title="This link is invalid or has expired"
         description="Reset links work once and expire after 30 minutes."
       >
@@ -64,7 +65,7 @@ export default function ResetPasswordPage() {
 
   return (
     <AuthCard title="Choose a new password">
-      <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <Form onSubmit={onSubmit} className="space-y-4">
         {error && error.code !== 'WEAK_PASSWORD' && (
           <Alert tone="error">{errorMessage(error)}</Alert>
         )}
@@ -88,7 +89,7 @@ export default function ResetPasswordPage() {
         <Button type="submit" loading={submitting} className="w-full">
           Update password
         </Button>
-      </form>
+      </Form>
     </AuthCard>
   );
 }

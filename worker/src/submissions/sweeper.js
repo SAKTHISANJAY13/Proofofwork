@@ -30,7 +30,7 @@ export function createSweeper({ deliver, clock, logger, batch = BATCH }) {
       } catch (err) {
         await recordDeliveryFailure(submission, { now: clock.now() });
         report.deliveryFailed += 1;
-        logger.warn({ submissionId, err: err.message }, 'Could not queue a submission');
+        logger.warn({ submissionId, err }, 'Could not queue a submission');
         return false; // the rest stay due; don't wait on each of them
       }
       await recordDelivery(submission, { now: clock.now() });

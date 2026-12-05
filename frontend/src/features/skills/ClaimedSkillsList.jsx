@@ -38,6 +38,7 @@ export default function ClaimedSkillsList({ claims, evidence, pendingIds, onRemo
                 </div>
                 <button
                   type="button"
+                  data-touch
                   onClick={() => onRemove(skill)}
                   disabled={pendingIds.has(skill.id)}
                   aria-label={`Remove ${skill.name}`}

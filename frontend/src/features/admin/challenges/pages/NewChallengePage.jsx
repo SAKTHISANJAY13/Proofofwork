@@ -14,6 +14,7 @@ import TopicPicker from '../../../skills/TopicPicker.jsx';
 import { adminChallengesApi } from '../api.js';
 import { toFormErrors } from '../draftForm.js';
 import { LIMITS, slugProblem, titleProblem } from '../rules.js';
+import Form from '../../../../components/Form.jsx';
 
 const EMPTY = { title: '', difficulty: 'EASY', slug: '', topicIds: [] };
 const DIFFICULTY_OPTIONS = Object.entries(DIFFICULTY_LABELS).map(([value, label]) => ({
@@ -70,7 +71,7 @@ export default function NewChallengePage() {
   const placed = Object.values(errors).some(Boolean);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link
         to="/admin/challenges"
         className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline"
@@ -82,7 +83,7 @@ export default function NewChallengePage() {
         title="Start a draft"
         description="Students see nothing until you publish. You add the text and test cases next."
       >
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
+        <Form onSubmit={onSubmit} className="space-y-4">
           {error && !placed && (
             <Alert tone="error" title="Couldn't create the challenge">
               {errorMessage(error)}
@@ -134,7 +135,7 @@ export default function NewChallengePage() {
               Create draft
             </Button>
           </fieldset>
-        </form>
+        </Form>
       </Section>
     </div>
   );

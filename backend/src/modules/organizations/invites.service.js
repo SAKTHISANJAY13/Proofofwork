@@ -149,10 +149,7 @@ export function createInvitesService({ env, logger, clock = systemClock, emailQu
           sealedToken: seal(jobKey, token),
         });
       } catch (err) {
-        logger.warn(
-          { err: err.message, template: EMAIL_TEMPLATES.ORG_INVITE },
-          'Failed to enqueue email',
-        );
+        logger.warn({ err, template: EMAIL_TEMPLATES.ORG_INVITE }, 'Failed to enqueue email');
         // Nobody can receive this token, so don't leave it pending.
         await revoke({ _id: invite._id });
         throw new AppError(

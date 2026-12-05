@@ -49,4 +49,45 @@ describe('the worker heartbeat', () => {
     await vi.waitFor(async () => expect(await keys()).toEqual([]), { timeout: 3_000 });
     await heartbeat.stop();
   });
+
+  const read = async () =>
+    Promise.all(
+      (await keys()).map(async (key) => heartbeatSchema.parse(JSON.parse(await redis.get(key)))),
+    );
+
+  it('keeps each process’s own: stopping one leaves the other’s', async () => {
+    const old = start({ roles: ['jobs'] });
+    const newer = start({ roles: ['execution'] });
+    await vi.waitFor(async () => expect(await keys()).toHaveLength(2));
+    await old.stop();
+    expect((await read()).map((w) => w.roles)).toEqual([['execution']]);
+    await newer.stop();
+  });
+
+  it('beats on, but says failing, when a loop has stopped finishing', async () => {
+    let now = Date.parse('2026-06-01T00:00:00Z');
+    const heartbeat = start({
+      roles: ['jobs'],
+      sandbox: async () => null,
+      clock: { now: () => new Date(now) },
+      intervals: { recovery: 1000, evidence: 1000 },
+      consumers: () => ({ email: 'stopped' }),
+    });
+    heartbeat.succeeded('recovery');
+    await vi.waitFor(async () =>
+      expect((await read())[0]?.capabilities).toEqual({
+        email: 'stopped',
+        recovery: 'ok',
+        evidence: 'starting',
+      }),
+    );
+    now += 10 * 60_000;
+    await vi.waitFor(async () =>
+      expect((await read())[0].capabilities).toMatchObject({
+        recovery: 'failing',
+        evidence: 'failing',
+      }),
+    );
+    await heartbeat.stop();
+  });
 });

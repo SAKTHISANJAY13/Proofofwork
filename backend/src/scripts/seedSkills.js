@@ -5,14 +5,14 @@
 import mongoose from 'mongoose';
 import { Skill } from '@proofwork/shared/models';
 import { loadEnv } from '../config/env.js';
+import { connectForScript } from './connectForScript.js';
 import { seedSkills } from '../modules/skills/seedSkills.js';
 import { SKILLS } from './seed/skills.data.js';
 
 /* eslint-disable no-console */
 const env = loadEnv();
-await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+await connectForScript(env.MONGODB_URI, { requires: [Skill] });
 try {
-  await Skill.syncIndexes();
   const r = await seedSkills(SKILLS);
   console.log(
     `Skills: ${r.created.length} created, ${r.updated.length} updated, ${r.unchanged.length} unchanged.`,

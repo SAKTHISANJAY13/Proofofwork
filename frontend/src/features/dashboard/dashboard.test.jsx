@@ -77,7 +77,12 @@ describe('student dashboard', () => {
     await region('Profile completion');
     const read = fake.calls.filter((c) => !c.path.startsWith('/auth'));
     expect(new Set(read.map((c) => `${c.method} ${c.path}`))).toEqual(
-      new Set(['GET /students/me/profile', 'GET /evidence/me', 'GET /submissions']),
+      new Set([
+        'GET /students/me/profile',
+        'GET /evidence/me',
+        'GET /submissions',
+        'GET /insights/me',
+      ]),
     );
     expect(read.find((c) => c.path === '/submissions').params).toEqual({ limit: 5 });
   });
@@ -89,6 +94,39 @@ describe('student dashboard', () => {
     expect(await screen.findByText(/No skills yet/)).toBeInTheDocument();
     expect(await figure('Challenges passed')).toBe('0');
     expect(screen.queryByText(/Last submission/)).toBeNull();
+  });
+
+  it('shows at most three rule-based suggestions and no AI text', async () => {
+    const suggestion = (n) => ({
+      slug: `c${n}`,
+      title: `Challenge ${n}`,
+      version: 1,
+      difficulty: 'EASY',
+      skills: [{ slug: 'sorting', name: 'Sorting' }],
+      reason: `Reason ${n}`,
+      evidence: 'Nothing assessed yet',
+    });
+    installStudentBackend({
+      routes: {
+        'GET /insights/me': () =>
+          ok({
+            calculation: NOT_PENDING,
+            skills: [],
+            recommendations: [1, 2, 3, 4].map(suggestion),
+            ai: { state: 'CURRENT', analysis: { summary: 'AI words', recommendations: [] } },
+          }),
+      },
+    });
+    await open();
+    const section = await region('Suggested challenges');
+    expect(await within(section).findByRole('link', { name: 'Challenge 3' })).toHaveAttribute(
+      'href',
+      '/challenges/c3',
+    );
+    expect(within(section).queryByRole('link', { name: 'Challenge 4' })).toBeNull();
+    expect(screen.queryByText('AI words')).toBeNull();
+    // The sidebar is the only copy of the page links.
+    expect(screen.queryByRole('navigation', { name: 'Dashboard' })).toBeNull();
   });
 
   it('shows the server’s numbers and keeps claimed, assessed and demonstrated apart', async () => {
@@ -283,6 +321,16 @@ describe('student dashboard', () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(await figure('Skills claimed')).toBe('–Loading');
+  });
+
+  // The line arrives after the page: its space is kept so that nothing below moves.
+  it('keeps the place of the last-submission line while there is nothing to put in it', async () => {
+    installStudentBackend();
+    await open();
+    await screen.findByText(/You haven’t submitted anything yet/);
+    const title = screen.getByRole('heading', { name: 'Student workspace' });
+    expect(title.nextElementSibling).toBeEmptyDOMElement();
+    expect(title.nextElementSibling).toHaveClass('min-h-5');
   });
 
   it('is not for employers, and asks for nothing on their behalf', async () => {

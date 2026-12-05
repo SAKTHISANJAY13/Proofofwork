@@ -32,9 +32,9 @@ const snapshot = (over = {}) => ({
   api: { database: 'up', redis: 'up' },
   workers: [],
   queues: {
-    email: { waiting: 0, delayed: 0 },
-    evaluation: { waiting: 3, delayed: 0 },
-    validation: { waiting: 0, delayed: 0 },
+    email: { waiting: 0, active: 0, delayed: 0 },
+    evaluation: { waiting: 3, active: 0, delayed: 0 },
+    validation: { waiting: 0, active: 0, delayed: 0 },
   },
   submissions: {
     queued: 3,
@@ -192,7 +192,7 @@ describe('/admin/operations', () => {
       'GET /admin/operations': () => ok(snapshot({ workers: [worker] })),
     });
     expect(await screen.findByText('Not configured')).toBeInTheDocument();
-    expect(screen.getByText('3 waiting, 0 delayed')).toBeInTheDocument();
+    expect(screen.getByText('3 waiting, 0 being processed, 0 delayed')).toBeInTheDocument();
     const before = fake.count('GET /admin/operations');
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await vi.waitFor(() => expect(fake.count('GET /admin/operations')).toBe(before + 1));

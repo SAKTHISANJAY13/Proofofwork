@@ -17,6 +17,7 @@ import ChallengeFilters from '../../../challenges/components/ChallengeFilters.js
 import { isFiltered, readFilters, toSearchParams } from '../../../challenges/filters.js';
 import { adminChallengesApi } from '../api.js';
 import { versionSummary } from '../labels.js';
+import { buttonClass } from '../../../../components/styles.js';
 
 const STATUS_OPTIONS = [
   { value: '', label: 'Any status' },
@@ -119,16 +120,13 @@ export default function ChallengesPage() {
     setParams(toSearchParams({ ...filters, ...changes }), { replace: true });
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Manage challenges</h1>
           <p className="mt-1 text-sm text-muted">Newest first.</p>
         </div>
-        <Link
-          to="/admin/challenges/new"
-          className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-canvas hover:brightness-110"
-        >
+        <Link to="/admin/challenges/new" className={buttonClass()}>
           <Plus className="size-4" aria-hidden="true" /> New challenge
         </Link>
       </header>

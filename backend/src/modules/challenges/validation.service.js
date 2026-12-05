@@ -26,7 +26,7 @@ export function createChallengeValidationRequests({
       try {
         await validationQueue.request(String(version._id));
       } catch (err) {
-        logger.warn({ err: err.message }, 'Could not queue a version to be checked');
+        logger.warn({ err }, 'Could not queue a version to be checked');
         throw new AppError(
           'SERVICE_UNAVAILABLE',
           503,

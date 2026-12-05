@@ -56,7 +56,7 @@ export default function UsersPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Users">Newest accounts come first.</PageHeader>
       <SearchForm
         id="user-search"

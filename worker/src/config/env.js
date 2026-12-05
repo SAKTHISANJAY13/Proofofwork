@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { mongoUriProblem, publicUrlProblem, redisUrlProblem } from '@proofwork/shared/config';
 
 export const WORKER_ROLES = ['execution', 'jobs'];
 
@@ -23,7 +24,12 @@ const optionalValue = (schema) =>
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // No default: a server that forgot it must not be allowed to run student code.
+    NODE_ENV: z.enum(['development', 'test', 'production'], {
+      error: 'is required: development, test or production',
+    }),
+    // Read only to refuse it: '0' turns off certificate checks for every connection.
+    NODE_TLS_REJECT_UNAUTHORIZED: z.string().optional(),
     LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
     WORKER_ROLES: rolesSchema,
     REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
@@ -60,6 +66,19 @@ const envSchema = z
     ),
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production') {
+      const check = (value, problem) => (value ? problem(value) : null);
+      const problems = {
+        MONGODB_URI: check(env.MONGODB_URI, mongoUriProblem),
+        REDIS_URL: check(env.REDIS_URL, redisUrlProblem),
+        APP_BASE_URL: check(env.APP_BASE_URL, publicUrlProblem),
+        NODE_TLS_REJECT_UNAUTHORIZED:
+          env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ? 'must not be 0 in production' : null,
+      };
+      for (const [name, message] of Object.entries(problems)) {
+        if (message) ctx.addIssue({ code: 'custom', path: [name], message });
+      }
+    }
     if (env.WORKER_ROLES.includes('jobs')) {
       for (const key of ['REDIS_URL', 'MONGODB_URI', 'JOB_PAYLOAD_KEY', 'APP_BASE_URL']) {
         if (!env[key])

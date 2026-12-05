@@ -1,3 +1,4 @@
+import { fieldClass } from '../../../components/styles.js';
 import { SOURCE_BYTES_MAX, sourceByteLength } from '../constants.js';
 
 /**
@@ -27,7 +28,10 @@ export default function CodeEditor({ id, label, value, onChange, error, readOnly
         translate="no"
         aria-invalid={error ? true : undefined}
         aria-describedby={`${id}-info${error ? ` ${id}-error` : ''}`}
-        className={`block min-h-48 w-full resize-y rounded-md border bg-canvas p-3 font-mono text-sm leading-relaxed text-fg [tab-size:4] focus:outline-2 focus:outline-offset-0 focus:outline-accent ${error ? 'border-danger' : 'border-line'}`}
+        className={fieldClass(
+          error,
+          'min-h-48 resize-y p-3 font-mono leading-relaxed [tab-size:4]',
+        )}
       />
       {error && (
         <p id={`${id}-error`} className="text-xs text-danger">

@@ -21,9 +21,7 @@ export function createValidationSweep({ redisUrl, imageId, logger, intervalMs })
         maxRetriesPerRequest: 1,
         connectionName: 'worker-validation-sweep',
       });
-      connection.on('error', (err) =>
-        logger.warn({ err: err.message }, 'Validation sweep Redis error'),
-      );
+      connection.on('error', (err) => logger.warn({ err }, 'Validation sweep Redis error'));
       producer = createRecoveringQueue(() => {
         const queue = new Queue(QUEUES.VALIDATION, { connection });
         queue.on('error', () => {}); // the connection reports its own errors
@@ -41,7 +39,7 @@ export function createValidationSweep({ redisUrl, imageId, logger, intervalMs })
         task: sweep,
         intervalMs,
         // The next run tries again.
-        onError: (err) => logger.debug({ err: err.message }, 'Validation sweep failed'),
+        onError: (err) => logger.debug({ err }, 'Validation sweep failed'),
       });
       loop.start();
     },

@@ -251,6 +251,24 @@ describe('challenge text is never run or fetched', () => {
     expect(problem).toHaveTextContent('Use std::vector<int> here.');
     expect(screen.getByLabelText('Input 1').textContent).toBe('<b>1</b>');
   });
+
+  // CommonMark only (P6-4): there is no table extension, so a table stays as typed.
+  it('shows tables and unfinished Markdown as plain text', async () => {
+    const statement = [
+      '| a | b |\n| --- | --- |\n| 1 | 2 |',
+      '[never closed](javascript:alert(1',
+      '**unfinished',
+      '```\nopen fence <script>window.pwned = 2</script>',
+    ].join('\n\n');
+    installStudentChallenges({ pages: { 'sum-two': challengePage({ statement }) } });
+    renderApp('/challenges/sum-two');
+    const problem = await screen.findByRole('region', { name: 'Problem' });
+    expect(problem.querySelectorAll('table, script')).toHaveLength(0);
+    expect(within(problem).queryAllByRole('link')).toEqual([]);
+    expect(problem).toHaveTextContent('| a | b |');
+    expect(problem).toHaveTextContent('**unfinished');
+    expect(window.pwned).toBeUndefined();
+  });
 });
 
 describe('who sees what', () => {

@@ -13,38 +13,45 @@ import { healthNotes } from '../health.js';
 const link = 'text-sm text-accent hover:underline';
 const total = (byStatus) => byStatus.ACTIVE + byStatus.SUSPENDED;
 
+/**
+ * The sections are drawn before the numbers arrive, with a dash for each, so that what
+ * is below them doesn't move. A number that isn't known is never shown as zero.
+ */
 function Counts() {
   const { data, error, loading, reload } = useResource(adminApi.stats);
-  if (!data) {
-    return loading ? (
-      <Skeleton label="Loading counts…" />
-    ) : (
-      <ErrorState title="Couldn't load the counts" error={error} onRetry={reload} />
-    );
+  if (!data && !loading) {
+    return <ErrorState title="Couldn't load the counts" error={error} onRetry={reload} />;
   }
-  const { users, organizations, challenges } = data;
-  const suspended = users.STUDENT.SUSPENDED + users.EMPLOYER.SUSPENDED;
-  const waiting = organizations.PENDING;
+  const { users, organizations, challenges } = data ?? {};
+  const suspended = data && users.STUDENT.SUSPENDED + users.EMPLOYER.SUSPENDED;
+  const waiting = organizations?.PENDING;
+  const unknown = <span aria-hidden="true">–</span>;
   return (
     <>
       <Section title="Waiting for you">
-        <p className="text-sm">
-          {waiting === 0
-            ? 'No organizations are waiting for review.'
-            : `${waiting} ${waiting === 1 ? 'organization is' : 'organizations are'} waiting for review.`}
-        </p>
+        {data ? (
+          <p className="text-sm">
+            {waiting === 0
+              ? 'No organizations are waiting for review.'
+              : `${waiting} ${waiting === 1 ? 'organization is' : 'organizations are'} waiting for review.`}
+          </p>
+        ) : (
+          <p role="status" className="text-sm text-muted">
+            Loading counts…
+          </p>
+        )}
         <Link to="/admin/organizations" className={`mt-3 inline-block ${link}`}>
           Review organizations
         </Link>
       </Section>
       <Section title="Platform">
         <dl className="grid gap-4 sm:grid-cols-3">
-          <Detail label="Students">{total(users.STUDENT)}</Detail>
-          <Detail label="Employers">{total(users.EMPLOYER)}</Detail>
-          <Detail label="Suspended accounts">{suspended}</Detail>
-          <Detail label="Approved organizations">{organizations.ACTIVE}</Detail>
-          <Detail label="Published challenges">{challenges.PUBLISHED}</Detail>
-          <Detail label="Never published">{challenges.DRAFT}</Detail>
+          <Detail label="Students">{data ? total(users.STUDENT) : unknown}</Detail>
+          <Detail label="Employers">{data ? total(users.EMPLOYER) : unknown}</Detail>
+          <Detail label="Suspended accounts">{data ? suspended : unknown}</Detail>
+          <Detail label="Approved organizations">{data ? organizations.ACTIVE : unknown}</Detail>
+          <Detail label="Published challenges">{data ? challenges.PUBLISHED : unknown}</Detail>
+          <Detail label="Never published">{data ? challenges.DRAFT : unknown}</Detail>
         </dl>
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
           <Link to="/admin/users" className={link}>
@@ -95,7 +102,7 @@ function Health() {
 export default function AdminHomePage() {
   const { user } = useAuth();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Admin workspace">Signed in as {user.fullName}</PageHeader>
       <Counts key={`counts:${user.id}`} />
       <Health key={`health:${user.id}`} />

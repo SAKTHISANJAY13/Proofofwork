@@ -221,16 +221,21 @@ describe('/employer/candidates', () => {
     expect(await screen.findByText(/No discoverable students match/)).toBeInTheDocument();
   });
 
-  it('explains that only approved organizations can search', async () => {
-    open(
-      `/employer/candidates?skill=${DP.slug}`,
-      { 'GET /candidates': () => fail(403, 'ORG_NOT_ACTIVE') },
-      { organization: makeOrg({ status: 'PENDING' }) },
-    );
-    expect(await screen.findByText(/approved organizations only/)).toBeInTheDocument();
-    const tabs = screen.getByRole('navigation', { name: 'Organization' });
-    expect(within(tabs).queryByRole('link', { name: 'Candidates' })).not.toBeInTheDocument();
-  });
+  it.each(['PENDING', 'REJECTED', 'SUSPENDED'])(
+    'offers no search to a %s organization',
+    async (status) => {
+      open(
+        `/employer/candidates?skill=${DP.slug}`,
+        { 'GET /candidates': () => fail(403, 'ORG_NOT_ACTIVE') },
+        { organization: makeOrg({ status }) },
+      );
+      expect(await screen.findByText(/approved organizations only/)).toBeInTheDocument();
+      const tabs = screen.getByRole('navigation', { name: 'Organization' });
+      expect(within(tabs).queryByRole('link', { name: 'Candidates' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Find candidates' })).toBeNull();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    },
+  );
 });
 
 describe('/employer/candidates/:studentId', () => {

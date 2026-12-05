@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import mongoose from 'mongoose';
 import { EvidenceState, SkillEvidence } from '@proofwork/shared/models';
 import { loadEnv } from '../config/env.js';
+import { connectForScript } from './connectForScript.js';
 import { createEvidenceRebuild } from '../modules/evidence/rebuild.service.js';
 
 /* eslint-disable no-console */
@@ -26,10 +27,9 @@ if (options.student !== undefined && !/^[a-f0-9]{24}$/.test(options.student)) {
 }
 
 const env = loadEnv();
-await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+// The unique indexes are what rule out duplicates.
+await connectForScript(env.MONGODB_URI, { requires: [EvidenceState, SkillEvidence] });
 try {
-  // The unique indexes are what rule out duplicates.
-  for (const model of [EvidenceState, SkillEvidence]) await model.createIndexes();
   const result = await createEvidenceRebuild().request(
     { role: 'SYSTEM' },
     { studentId: options.student },

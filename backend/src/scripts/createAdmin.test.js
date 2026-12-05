@@ -70,7 +70,15 @@ describe('admin:create CLI (S7)', () => {
   it('refuses production without --i-know', async () => {
     const res = await run(['--email', 'prod@example.com'], {
       stdin: 'production admin passphrase\n',
-      env: { NODE_ENV: 'production', COOKIE_SECURE: 'true' },
+      // A configuration production accepts; the script refuses before connecting.
+      env: {
+        NODE_ENV: 'production',
+        COOKIE_SECURE: 'true',
+        TRUST_PROXY: '1',
+        FRONTEND_URL: 'https://app.example.test',
+        MONGODB_URI: 'mongodb+srv://api:pw@cluster.example.test/proofwork',
+        REDIS_URL: 'rediss://:pw@redis.example.test',
+      },
     });
     expect(res.code).not.toBe(0);
     expect(res.stderr).toMatch(/--i-know/);

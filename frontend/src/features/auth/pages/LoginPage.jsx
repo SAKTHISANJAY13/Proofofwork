@@ -9,6 +9,7 @@ import { errorMessage } from '../../../services/errors.js';
 import AuthCard from '../AuthCard.jsx';
 import { useAuth } from '../useAuth.js';
 import { compact, validateEmail } from '../validation.js';
+import Form from '../../../components/Form.jsx';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -42,7 +43,7 @@ export default function LoginPage() {
         </>
       }
     >
-      <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <Form onSubmit={onSubmit} className="space-y-4">
         {error && (
           <Alert tone="error" title="Couldn't sign you in">
             {errorMessage(error)}
@@ -73,7 +74,7 @@ export default function LoginPage() {
         <Button type="submit" loading={submitting} className="w-full">
           Sign in
         </Button>
-      </form>
+      </Form>
     </AuthCard>
   );
 }

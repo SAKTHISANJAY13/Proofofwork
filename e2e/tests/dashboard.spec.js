@@ -105,11 +105,11 @@ test('a new student sees an empty, honest dashboard and can get around', async (
   await expect(region('Visibility')).toContainText('Employers can’t find you.');
   await expect(region('Next steps')).toContainText('Solve your first challenge');
 
-  const nav = student.getByRole('navigation', { name: 'Dashboard' });
-  await nav.getByRole('link', { name: 'Browse challenges' }).click();
+  const nav = student.getByRole('navigation', { name: 'Account' });
+  await nav.getByRole('link', { name: 'Challenges' }).click();
   await expect(student).toHaveURL(/\/challenges$/);
   await openDashboard();
-  await nav.getByRole('link', { name: 'Your submissions' }).click();
+  await nav.getByRole('link', { name: 'Submissions' }).click();
   await expect(heading('Your submissions')).toBeVisible();
   await openDashboard();
   await region('Profile completion').getByRole('link', { name: 'Claim at least 3 skills' }).click();

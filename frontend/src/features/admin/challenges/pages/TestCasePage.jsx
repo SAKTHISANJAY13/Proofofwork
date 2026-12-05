@@ -12,6 +12,7 @@ import { useUnsavedChanges } from '../../../../hooks/useUnsavedChanges.js';
 import { errorMessage, fieldErrors } from '../../../../services/errors.js';
 import { adminChallengesApi } from '../api.js';
 import { LIMITS, byteLength, formatBytes, normalizeLines, validateTest } from '../rules.js';
+import Form from '../../../../components/Form.jsx';
 
 const EMPTY = { visibility: 'HIDDEN', input: '', expectedOutput: '', explanation: '' };
 const VISIBILITIES = [
@@ -149,7 +150,7 @@ function TestForm({ challenge, test }) {
 
   return (
     <Section title={test ? `Test ${test.order}` : 'New test case'}>
-      <form onSubmit={onSubmit} noValidate aria-label="Test case" className="space-y-5">
+      <Form onSubmit={onSubmit} aria-label="Test case" className="space-y-5">
         <fieldset disabled={saving} className="min-w-0 space-y-5">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Who can see it</legend>
@@ -213,7 +214,7 @@ function TestForm({ challenge, test }) {
             </Link>
           </div>
         </fieldset>
-      </form>
+      </Form>
     </Section>
   );
 }
@@ -257,7 +258,7 @@ function Loader({ id, testId }) {
 export default function TestCasePage() {
   const { id, testId } = useParams();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link
         to={`/admin/challenges/${id}`}
         className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline"

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import pino from 'pino';
@@ -36,6 +36,7 @@ describe('email queue end-to-end (real Redis)', () => {
       jobKey,
       redis: conn(),
       findUser: async () => ({ email: 'int@example.com', fullName: 'Int Test' }),
+      findToken: async () => true,
       transport: { send: async (m) => sent.push(m) },
     });
     const queue = new Queue(queueName, { connection: conn() });
@@ -120,5 +121,76 @@ describe('email queue end-to-end (real Redis)', () => {
     await queue.obliterate({ force: true });
     await queue.close();
     await redis.del(...capKeys);
+  });
+});
+
+describe('email retries and recovery through BullMQ', () => {
+  const data = { template: 'PASSWORD_CHANGED', userId: '0123456789abcdef01234567' };
+
+  function build(name, send, record) {
+    return createEmailProcessor({
+      env: { APP_BASE_URL: 'http://localhost:5173' },
+      logger: pino({ level: 'silent' }),
+      jobKey: randomBytes(32),
+      redis: conn(),
+      findUser: async () => ({ email: `${name}@example.com`, fullName: 'Int' }),
+      record: async (_template, outcome) => record.push(outcome),
+      transport: { send },
+    });
+  }
+
+  it('retries, then gives up once, keeping no job and no provider text', async () => {
+    const name = `${queueName}-fail`;
+    const outcomes = [];
+    const queue = new Queue(name, { connection: conn() });
+    const stored = [];
+    const processor = build(
+      'gives-up',
+      async () => {
+        throw new Error('mailbox gives-up@example.com rejected');
+      },
+      outcomes,
+    );
+    const worker = new Worker(name, processor, { connection: conn() });
+    worker.on('failed', async (job, err) => stored.push(err.message, ...job.stacktrace));
+    const job = await queue.add('send', data, {
+      ...EMAIL_JOB_OPTIONS,
+      attempts: 3,
+      backoff: { type: 'fixed', delay: 20 },
+    });
+    await vi.waitFor(() => expect(outcomes).toEqual(['retried', 'retried', 'failed']), {
+      timeout: 10_000,
+    });
+    await vi.waitFor(async () => expect(await queue.getJob(job.id)).toBeUndefined());
+    expect(stored.join('')).not.toContain('gives-up@example.com');
+    await worker.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+  });
+
+  it('hands a job left by a dead worker to another (so delivery is at least once)', async () => {
+    const name = `${queueName}-stalled`;
+    const options = { lockDuration: 500, stalledInterval: 200 };
+    const queue = new Queue(name, { connection: conn() });
+    let taken;
+    const started = new Promise((resolve) => (taken = resolve));
+    const dead = new Worker(name, () => (taken(), new Promise(() => {})), {
+      connection: conn(),
+      ...options,
+    });
+    await queue.add('send', data, EMAIL_JOB_OPTIONS);
+    await started;
+    await dead.close(true); // stops renewing its lock, as a crash would
+
+    const sent = [];
+    const next = new Worker(
+      name,
+      build('stalled', async (message) => sent.push(message), []),
+      { connection: conn(), ...options },
+    );
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 });
+    await next.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
   });
 });

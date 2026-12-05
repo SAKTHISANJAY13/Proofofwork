@@ -93,6 +93,51 @@ describe('submitting from the challenge page', () => {
     expect(sent(fake)).toHaveLength(0);
   });
 
+  describe('keyboard focus', () => {
+    /** Press the button as a keyboard user: it holds focus when it is activated. */
+    const pressSubmit = () => {
+      submitButton().focus();
+      click('Submit version 1');
+    };
+    async function openWith(answer) {
+      installStudentSubmissions({ routes: { 'POST /submissions': answer } });
+      renderApp('/challenges/sum-two');
+      await write();
+    }
+
+    it('moves to the confirmation after success, and again for the next one', async () => {
+      await openWith(() => ok(summary(), 202));
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        pressSubmit();
+        const confirmation = (await screen.findByText('Submission saved')).closest('[tabindex]');
+        await waitFor(() => expect(confirmation).toHaveFocus());
+        expect(within(confirmation).getByRole('status')).toHaveTextContent('Submission saved');
+        expect(
+          within(confirmation).getByRole('link', { name: 'View your submission' }),
+        ).toBeTruthy();
+      }
+    });
+
+    it('stays on the button after a failure', async () => {
+      await openWith(() => fail(500, 'INTERNAL'));
+      pressSubmit();
+      await screen.findByRole('alert');
+      expect(submitButton()).toHaveFocus();
+    });
+
+    it('is not taken from somewhere the student has moved to meanwhile', async () => {
+      let finish;
+      await openWith(() => new Promise((resolve) => (finish = resolve)));
+      pressSubmit();
+      const history = screen.getByRole('link', { name: 'Your submissions for this challenge' });
+      history.focus();
+      await waitFor(() => expect(finish).toBeDefined());
+      await act(async () => finish(ok(summary(), 202)));
+      await screen.findByText('Submission saved');
+      expect(history).toHaveFocus();
+    });
+  });
+
   it('sends once however often it is pressed while pending', async () => {
     let finish;
     const fake = installStudentSubmissions({
@@ -212,6 +257,7 @@ describe('submitting from the challenge page', () => {
     click('Submit version 1');
     expect(await screen.findByText('Remove control characters.')).toBeInTheDocument();
     expect(await editor()).toHaveAttribute('aria-invalid', 'true');
+    expect(await editor()).toHaveFocus();
   });
 
   it('asks an unverified student to verify instead of showing the editor', async () => {

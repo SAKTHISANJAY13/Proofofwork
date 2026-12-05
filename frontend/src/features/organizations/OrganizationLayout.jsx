@@ -56,7 +56,7 @@ function Organization() {
 
   if (membership === undefined) {
     return (
-      <div className="mx-auto max-w-3xl space-y-6">
+      <div className="mx-auto max-w-4xl space-y-6">
         <h1 className="text-2xl font-semibold tracking-tight">Employer workspace</h1>
         {loading ? (
           <Spinner label="Loading your organization…" />
@@ -72,8 +72,10 @@ function Organization() {
     return <Navigate to="/employer" replace state={{ noOrganization: true }} />;
   }
 
+  // Candidate pages hold filters, evidence and side-by-side columns: they get the width.
+  const wide = /^\/employer\/(candidates|shortlist)(\/|$)/.test(pathname);
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className={`mx-auto space-y-6 ${wide ? 'max-w-6xl' : 'max-w-4xl'}`}>
       <header className="space-y-1">
         <p className="text-sm text-muted">Employer workspace · {user.fullName}</p>
         <h1 className="text-2xl font-semibold tracking-tight break-words">
@@ -90,18 +92,18 @@ function Organization() {
       </header>
 
       {membership && (
-        <nav aria-label="Organization" className="border-b border-line">
-          <ul className="-mb-px flex flex-wrap gap-x-1">
+        <nav aria-label="Organization" className="overflow-x-auto border-b border-line">
+          <ul className="flex whitespace-nowrap sm:gap-x-1">
             {(membership.organization.status === 'ACTIVE'
               ? [...TABS, ...CANDIDATE_TABS]
               : TABS
             ).map((tab) => (
-              <li key={tab.to}>
+              <li key={tab.to} className="flex-auto text-center sm:flex-none">
                 <NavLink
                   to={tab.to}
                   end={tab.end}
                   className={({ isActive }) =>
-                    `block border-b-2 px-3 py-2 text-sm ${isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'}`
+                    `block border-b-2 px-1 py-2.5 text-sm focus-visible:-outline-offset-2 sm:px-3 pointer-coarse:min-h-11 ${isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'}`
                   }
                 >
                   {tab.label}

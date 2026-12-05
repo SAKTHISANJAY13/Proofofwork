@@ -54,6 +54,7 @@ describe('creating an organization', () => {
     click('Send for review');
     expect(screen.getByLabelText('Organization name')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('Enter the organization name.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Organization name')).toHaveFocus();
 
     type('Organization name', 'Acme Labs');
     type('Website (optional)', 'http://acme.example');

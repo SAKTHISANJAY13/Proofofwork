@@ -336,6 +336,33 @@ export const ADMIN_LIMITS = Object.freeze({
   WRITES_PER_MINUTE: 30,
 });
 
+// ---------------------------------------------------------------------------
+// Phase 14: skill guidance. Advisory only: nothing here changes a result.
+// ---------------------------------------------------------------------------
+
+export const INSIGHT_LIMITS = Object.freeze({
+  /** Challenges the server chooses before any model sees them. */
+  CANDIDATES_MAX: 12,
+  RECOMMENDATIONS_MAX: 5,
+  /** Generations per student (A8). */
+  PER_HOUR: 3,
+  PER_DAY: 6,
+  /** How long consent and the latest analysis are kept (A7). */
+  RETENTION_MS: 90 * 24 * 60 * 60 * 1000,
+  /** What a student agreed to. Change it when what is sent or who gets it changes. */
+  CONSENT_VERSION: '2026-12',
+});
+
+/** What a student's results say about a skill. Not an evidence status; never stored. */
+export const SKILL_GROUP = Object.freeze({
+  DEMONSTRATED: 'DEMONSTRATED',
+  PARTIAL: 'PARTIAL',
+  FAILED: 'FAILED',
+  /** Unknown, not a weakness. */
+  NOT_ASSESSED: 'NOT_ASSESSED',
+  NOT_ASSESSABLE: 'NOT_ASSESSABLE',
+});
+
 /** A "recalculate everyone" request (EvidenceRebuild). */
 export const EVIDENCE_REBUILD_STATUS = Object.freeze({
   PENDING: 'PENDING',
@@ -354,7 +381,21 @@ export const HEARTBEAT = Object.freeze({
   INTERVAL_MS: 15_000,
   /** Gone after three missed beats. */
   TTL_MS: 45_000,
+  /** A loop that hasn't finished a turn for this long (or 3 intervals) is failing. */
+  LOOP_STALE_MS: 300_000,
 });
+/**
+ * What a worker says about one thing it does. `ok` for a consumer means it is taking
+ * jobs (and its last email attempt, if any, worked), not that every job succeeds.
+ */
+export const CAPABILITY_STATE = Object.freeze({
+  STARTING: 'starting',
+  OK: 'ok',
+  FAILING: 'failing',
+  STOPPED: 'stopped',
+});
+/** Days of email delivery counts the operations page adds up. */
+export const EMAIL_STATS_DAYS = 7;
 /** What a worker with the execution role last saw of its sandbox. */
 export const SANDBOX_STATE = Object.freeze({
   READY: 'ready',

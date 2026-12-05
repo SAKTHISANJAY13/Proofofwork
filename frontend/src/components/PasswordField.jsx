@@ -13,6 +13,7 @@ export default function PasswordField(props) {
       trailing={
         <button
           type="button"
+          data-touch
           onClick={() => setVisible((v) => !v)}
           className="rounded p-1 text-muted hover:text-fg"
           aria-label={visible ? 'Hide password' : 'Show password'}

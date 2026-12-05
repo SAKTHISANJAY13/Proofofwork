@@ -18,7 +18,7 @@
 export function createShutdown({ logger, tasks, timeoutMs = 15_000, exit = process.exit }) {
   let started = false;
 
-  return async function shutdown(reason) {
+  return async function shutdown(reason, exitCode = 0) {
     if (started) {
       logger.warn({ reason }, 'Shutdown already in progress');
       return;
@@ -36,10 +36,10 @@ export function createShutdown({ logger, tasks, timeoutMs = 15_000, exit = proce
       for (const task of tasks) await task();
       clearTimeout(timer);
       logger.info('Worker stopped cleanly');
-      exit(0);
+      exit(exitCode);
     } catch (err) {
       clearTimeout(timer);
-      logger.error({ err: err.message }, 'Error during shutdown');
+      logger.error({ err }, 'Error during shutdown');
       exit(1);
     }
   };

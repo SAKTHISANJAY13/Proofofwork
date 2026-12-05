@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, inject, it } from 'vitest';
+import { afterEach, describe, expect, inject, it, vi } from 'vitest';
+import { modelsMissingIndexes } from '@proofwork/shared/indexes';
 import mongoose from 'mongoose';
 // Order matters: db.js turns query buffering off before any model is compiled, which
 // is how the real server loads them.
@@ -55,6 +56,32 @@ describe('index preparation (P7-13)', () => {
     expect(await mongoose.connection.db.listCollections().toArray()).toEqual([]);
     const reported = logger.lines.filter((l) => l.level === 'warn').map((l) => l.details.model);
     expect(reported).toEqual(expect.arrayContaining(['User', 'Challenge', 'Submission']));
+  });
+
+  it('in production tells the caller which indexes are missing, and nothing once built (F12)', async () => {
+    const missing = vi.fn();
+    await connectDb(uri('idx_gate'), recordingLogger(), {
+      autoIndex: false,
+      onIndexesMissing: missing,
+    });
+    expect(missing).toHaveBeenCalledTimes(1);
+    expect(missing.mock.calls[0][0]).toEqual(expect.arrayContaining(['User', 'Submission']));
+
+    await prepareIndexes(recordingLogger(), { create: true });
+    expect(await modelsMissingIndexes(Object.values(models))).toEqual([]);
+
+    await User.collection.dropIndex('email_1');
+    expect(await modelsMissingIndexes(Object.values(models))).toEqual(['User']);
+  });
+
+  it('treats indexes that cannot be read as missing', async () => {
+    const unreadable = {
+      modelName: 'User',
+      diffIndexes: async () => {
+        throw new Error('no access');
+      },
+    };
+    expect(await modelsMissingIndexes([unreadable])).toEqual(['User']);
   });
 
   it('never drops or replaces an index that differs, and still builds the rest', async () => {

@@ -455,12 +455,19 @@ test('the submission pages work at 390 px and from the keyboard', async () => {
     await expect(student.getByRole('status', { name: /Loading/ })).toHaveCount(0);
     await fits(name);
   }
-  await expect(
-    student.getByRole('navigation', { name: 'Account' }).getByRole('link', { name: 'Submissions' }),
-  ).toBeVisible();
-  // The header, with its student links, still fits a small phone.
+  // On a phone the links are behind the menu button, and still fit when it is open.
+  const menu = student.getByRole('button', { name: 'Menu' });
+  const link = student
+    .getByRole('navigation', { name: 'Account' })
+    .getByRole('link', { name: 'Submissions' });
+  await expect(link).toBeHidden();
+  await menu.press('Enter');
+  await expect(link).toBeVisible();
   await student.setViewportSize({ width: 360, height: 740 });
-  await fits('history at 360 px');
+  await fits('history at 360 px with the menu open');
+  await menu.press('Escape');
+  await expect(link).toBeHidden();
+  await expect(menu).toBeFocused();
   await student.setViewportSize({ width: 1280, height: 720 });
 });
 

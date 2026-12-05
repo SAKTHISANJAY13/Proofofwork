@@ -9,6 +9,7 @@ import { organizationsApi } from '../api.js';
 import { inviteErrorMessage } from '../errors.js';
 import { ROLE_LABELS } from '../roles.js';
 import { validateInviteEmail } from '../validation.js';
+import Form from '../../../components/Form.jsx';
 
 const ROLE_OPTIONS = [
   { value: 'RECRUITER', label: ROLE_LABELS.RECRUITER },
@@ -53,7 +54,7 @@ export default function InviteForm({ orgId, draft, onDraftChange, onSent, onFail
   const showFormError = error && !ADDRESS_ERRORS[error.code] && error.code !== 'VALIDATION_ERROR';
 
   return (
-    <form onSubmit={onSubmit} noValidate aria-label="Invite someone" className="space-y-4">
+    <Form onSubmit={onSubmit} aria-label="Invite someone" className="space-y-4">
       {showFormError && (
         <Alert tone="error" title="Invitation not sent">
           {inviteErrorMessage(error)}
@@ -84,6 +85,6 @@ export default function InviteForm({ orgId, draft, onDraftChange, onSent, onFail
           Send invitation
         </Button>
       </fieldset>
-    </form>
+    </Form>
   );
 }

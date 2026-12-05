@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseEnv } from './env.js';
 
 const valid = {
+  NODE_ENV: 'development',
   FRONTEND_URL: 'http://localhost:5173',
   MONGODB_URI: 'mongodb://localhost:27017/proofwork?replicaSet=rs0',
   REDIS_URL: 'redis://:pw@localhost:6379',
@@ -14,7 +15,13 @@ const valid = {
 describe('parseEnv', () => {
   it('applies defaults for optional values', () => {
     const env = parseEnv(valid);
-    expect(env).toMatchObject({ NODE_ENV: 'development', LOG_LEVEL: 'info', API_PORT: 4000 });
+    expect(env).toMatchObject({ LOG_LEVEL: 'info', API_PORT: 4000 });
+  });
+
+  it('has no default NODE_ENV: it must be said', () => {
+    for (const value of [undefined, '', 'prod']) {
+      expect(() => parseEnv({ ...valid, NODE_ENV: value })).toThrow(/NODE_ENV/);
+    }
   });
 
   it('coerces API_PORT from string', () => {
@@ -67,11 +74,43 @@ describe('parseEnv', () => {
     }
   });
 
-  it('requires COOKIE_SECURE=true in production', () => {
-    expect(() => parseEnv({ ...valid, NODE_ENV: 'production' })).toThrow(/COOKIE_SECURE/);
-    expect(
-      parseEnv({ ...valid, NODE_ENV: 'production', COOKIE_SECURE: 'true' }).COOKIE_SECURE,
-    ).toBe(true);
+  const production = {
+    ...valid,
+    NODE_ENV: 'production',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY: '1',
+    FRONTEND_URL: 'https://app.example.test',
+    MONGODB_URI: 'mongodb+srv://api:MongoS3cret@cluster.example.test/proofwork',
+    REDIS_URL: 'rediss://:RedisS3cret@redis.example.test:6380',
+  };
+
+  it('accepts a complete production configuration', () => {
+    expect(parseEnv(production)).toMatchObject({ NODE_ENV: 'production', COOKIE_SECURE: true });
+  });
+
+  it.each([
+    ['COOKIE_SECURE', { COOKIE_SECURE: 'false' }],
+    ['TRUST_PROXY', { TRUST_PROXY: '0' }],
+    ['FRONTEND_URL', { FRONTEND_URL: 'http://app.example.test' }],
+    ['FRONTEND_URL', { FRONTEND_URL: valid.FRONTEND_URL }],
+    ['MONGODB_URI', { MONGODB_URI: valid.MONGODB_URI }],
+    ['MONGODB_URI', { MONGODB_URI: 'mongodb://api:MongoS3cret@db.example.test/proofwork' }],
+    ['REDIS_URL', { REDIS_URL: 'rediss://redis.example.test' }],
+    ['REDIS_URL', { REDIS_URL: 'redis://:RedisS3cret@redis.example.test' }],
+    ['NODE_TLS_REJECT_UNAUTHORIZED', { NODE_TLS_REJECT_UNAUTHORIZED: '0' }],
+  ])('refuses production with an unsafe %s, without printing secrets', (name, over) => {
+    let message = '';
+    try {
+      parseEnv({ ...production, ...over });
+    } catch (err) {
+      message = err.message;
+    }
+    expect(message).toContain(name);
+    expect(message).not.toMatch(/S3cret/);
+  });
+
+  it('leaves development as it was', () => {
+    expect(() => parseEnv(valid)).not.toThrow();
   });
 
   it('never includes secret values in the error message', () => {

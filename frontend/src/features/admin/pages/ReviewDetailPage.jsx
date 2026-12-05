@@ -70,7 +70,7 @@ function Review({ id }) {
           {org.owners.map((owner) => (
             <li key={owner.userId} className="text-sm">
               <p className="font-medium break-words">{owner.fullName}</p>
-              <p className="text-xs break-all text-muted">
+              <p className="text-xs break-words text-muted">
                 {owner.email} · {owner.emailVerified ? 'Email verified' : 'Email not verified'}
               </p>
             </li>
@@ -85,7 +85,7 @@ function Review({ id }) {
               <Link to={`/admin/users/${member.userId}`} className="text-accent hover:underline">
                 {member.fullName}
               </Link>
-              <p className="text-xs break-all text-muted">
+              <p className="text-xs break-words text-muted">
                 {member.email} · {member.role === 'OWNER' ? 'Owner' : 'Recruiter'}
                 {member.accountStatus === 'SUSPENDED' && ' · Account suspended'}
               </p>
@@ -97,6 +97,7 @@ function Review({ id }) {
       <ReviewActions organization={org} onDecided={setData} onOutOfDate={reload} />
 
       <Section title="History">
+        {org.history.length === 0 && <p className="text-sm text-muted">Nothing recorded.</p>}
         <ol className="space-y-3">
           {org.history.map((entry, index) => (
             <li key={`${entry.at}:${index}`} className="text-sm">
@@ -122,7 +123,7 @@ export default function ReviewDetailPage() {
   const back = `/admin/organizations${state?.status ? `?status=${state.status}` : ''}`;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link
         to={back}
         className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline"

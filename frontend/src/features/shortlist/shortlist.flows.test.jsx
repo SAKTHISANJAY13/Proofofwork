@@ -262,3 +262,354 @@ describe('/employer/shortlist/compare', () => {
     expect(fake.count(`GET /candidates/${A}`)).toBe(0);
   });
 });
+
+describe('unsaved notes (F6, F7)', () => {
+  const NOT_FOUND = () => fail(404, 'NOT_FOUND', 'Not found.');
+  const first = note();
+  const second = note({ id: 'n2', body: 'Second note' });
+
+  async function openNotes(routes = {}, saved = [first, second]) {
+    open('/employer/shortlist', {
+      [`GET ${SAVED}`]: () => list([entry(A, 'Ada', { noteCount: saved.length })]),
+      [`GET ${NOTES}`]: () => ok(saved),
+      ...routes,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Private notes about Ada/ }));
+    await screen.findByRole('list', { name: 'Notes about Ada' });
+  }
+  const type = (label, value) =>
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
+  const newNote = () => type('New note about Ada', 'half written');
+  const editButtons = () => screen.getAllByRole('button', { name: /^Edit note by/ });
+  const deleteButtons = () => screen.getAllByRole('button', { name: /^Delete note by/ });
+
+  it('says a draft will be discarded before removal, and keeps it if refused', async () => {
+    await openNotes();
+    newNote();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ada from the shortlist' }));
+    expect(confirm.mock.calls[0][0]).toContain('Your unsaved note will be discarded');
+    expect(screen.getByRole('textbox', { name: 'New note about Ada' })).toHaveValue('half written');
+  });
+
+  it('keeps a draft, hides saved notes and sends nothing when the candidate goes', async () => {
+    let gone = false;
+    const adds = [];
+    await openNotes({
+      [`GET ${NOTES}`]: () => (gone ? NOT_FOUND() : ok([first])),
+      [`POST ${NOTES}`]: (call) => {
+        adds.push(call);
+        gone = true;
+        return NOT_FOUND();
+      },
+    });
+    newNote();
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
+
+    expect(await screen.findByText('These notes can’t be opened now')).toBeInTheDocument();
+    expect(screen.getByText(/has not been saved/)).toBeInTheDocument();
+    expect(screen.queryByText(first.body)).toBeNull();
+    const kept = screen.getByRole('textbox', { name: 'Unsaved new note' });
+    expect(kept).toHaveValue('half written');
+    expect(kept).toHaveAttribute('readonly');
+    expect(adds).toHaveLength(1);
+
+    gone = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('textbox', { name: 'New note about Ada' })).toHaveValue(
+      'half written',
+    );
+    expect(adds).toHaveLength(1);
+  });
+
+  it('asks before another note replaces unsaved changes', async () => {
+    await openNotes();
+    fireEvent.click(editButtons()[0]);
+    type('Edit note', 'changed');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    fireEvent.click(editButtons()[0]); // the other note's: the edited one has none now
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveValue('changed');
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(editButtons()[0]);
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveValue('Second note');
+  });
+
+  it('closes the editor, with nothing left unsaved, when its note is deleted', async () => {
+    let finish;
+    await openNotes(
+      { [`DELETE ${NOTES}/n1`]: () => new Promise((resolve) => (finish = resolve)) },
+      [first],
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // One write at a time: nothing else can start on the note while it is deleted.
+    fireEvent.click(deleteButtons()[0]);
+    expect(editButtons()[0]).toBeDisabled();
+    expect(deleteButtons()[0]).toBeDisabled();
+    await waitFor(() => expect(finish).toBeDefined());
+    finish(noContent());
+
+    expect(await screen.findByText('No notes yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Edit note' })).toBeNull();
+    expect(screen.queryByText('The note you were editing was deleted')).toBeNull();
+    // The page's guard hears of it one render later.
+    await waitFor(() => {
+      const unload = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(unload);
+      expect(unload.defaultPrevented).toBe(false);
+    });
+  });
+
+  it('keeps the edit when someone else deleted the note, and does not offer to save it', async () => {
+    let saved = [first, second];
+    await openNotes({
+      [`GET ${NOTES}`]: () => ok(saved),
+      [`PATCH ${NOTES}/n1`]: () => {
+        saved = [second];
+        return NOT_FOUND();
+      },
+    });
+    fireEvent.click(editButtons()[0]);
+    type('Edit note', 'changed');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('The note you were editing was deleted')).toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: 'Unsaved changes to the deleted note' }),
+    ).toHaveValue('changed');
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
+    expect(screen.queryByText('The note you were editing was deleted')).toBeNull();
+  });
+
+  it('keeps the note and the edit when saving or deleting fails', async () => {
+    const broken = () => fail(500, 'INTERNAL', 'An unexpected error occurred');
+    await openNotes({ [`PATCH ${NOTES}/n1`]: broken, [`DELETE ${NOTES}/n2`]: broken });
+    fireEvent.click(editButtons()[0]);
+    type('Edit note', 'changed');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(deleteButtons()[0]);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText(second.body)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveValue('changed');
+  });
+
+  it('never shows an empty or old list while trying an unavailable candidate again', async () => {
+    let mode = 'ok';
+    await openNotes({
+      [`GET ${NOTES}`]: () => {
+        if (mode === 'gone') return NOT_FOUND();
+        if (mode === 'broken') return fail(500, 'INTERNAL', 'An unexpected error occurred');
+        return ok([first]);
+      },
+      [`POST ${NOTES}`]: () => {
+        mode = 'gone';
+        return NOT_FOUND();
+      },
+    });
+    newNote();
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
+    await screen.findByText('These notes can’t be opened now');
+
+    for (const next of ['gone', 'broken']) {
+      mode = next;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(screen.queryByText('No notes yet.')).toBeNull();
+      expect(screen.queryByText(first.body)).toBeNull();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+      expect(screen.queryByText('No notes yet.')).toBeNull();
+      expect(screen.getByRole('textbox', { name: 'Unsaved new note' })).toHaveValue('half written');
+    }
+    expect(screen.getByRole('alert')).toHaveTextContent(/wrong on our side/);
+
+    mode = 'ok';
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(first.body)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'New note about Ada' })).toHaveValue('half written');
+  });
+
+  it('keeps keyboard focus in the panel when the pressed button goes away', async () => {
+    await openNotes({ [`DELETE ${NOTES}/n2`]: () => noContent() });
+    fireEvent.click(editButtons()[0]);
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(editButtons()[0]).toHaveFocus();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(deleteButtons()[1]);
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'New note about Ada' })).toHaveFocus(),
+    );
+  });
+});
+
+describe('notes when access is refused (F6)', () => {
+  const first = note();
+  const NEW_A = 'New note about Ada';
+  const notesOf = (letter) => `/organizations/o1/candidates/${letter}/notes`;
+  const type = (label, value) =>
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
+  const press = (name) => fireEvent.click(screen.getByRole('button', { name }));
+  const held = () => {
+    let finish;
+    const promise = new Promise((resolve) => (finish = resolve));
+    return { handler: () => promise, finish: (value) => finish(value) };
+  };
+
+  async function openPanels(routes, people = [[A, 'Ada']]) {
+    const app = open('/employer/shortlist', {
+      [`GET ${SAVED}`]: () => list(people.map(([i, n]) => entry(i, n, { noteCount: 1 }))),
+      ...routes,
+    });
+    for (const [, name] of people) {
+      const toggle = new RegExp(`Private notes about ${name}`);
+      fireEvent.click(await screen.findByRole('button', { name: toggle }));
+      await screen.findByRole('list', { name: `Notes about ${name}` });
+    }
+    return app;
+  }
+
+  it.each([
+    [403, 'ORG_NOT_ACTIVE'],
+    [403, 'FORBIDDEN'],
+    [404, 'NOT_FOUND'],
+  ])('%i %s drops saved notes, and keeps drafts read only and unsent', async (status, code) => {
+    let refusing = false;
+    const refusal = () => fail(status, code, 'Refused.');
+    const sent = [];
+    await openPanels({
+      [`GET ${NOTES}`]: () => (refusing ? refusal() : ok([first])),
+      [`PATCH ${NOTES}/n1`]: (call) => {
+        sent.push(call);
+        refusing = true;
+        return refusal();
+      },
+    });
+    type(NEW_A, 'half written');
+    press(/^Edit note by/);
+    type('Edit note', 'rewritten');
+    press('Save changes');
+
+    expect(await screen.findByText('These notes can’t be opened now')).toBeInTheDocument();
+    expect(screen.queryByText(first.body)).toBeNull();
+    for (const [label, value] of [
+      ['Unsaved new note', 'half written'],
+      ['Unsaved changes to a note', 'rewritten'],
+    ]) {
+      const box = await screen.findByRole('textbox', { name: label });
+      expect(box).toHaveValue(value);
+      expect(box).toHaveAttribute('readonly');
+    }
+    refusing = false;
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+    press('Try again');
+    expect(await screen.findByText(first.body)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: NEW_A })).toHaveValue('half written');
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveValue('rewritten');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('holds no copy of a saved note in an editor that had no changes', async () => {
+    await openPanels({
+      [`GET ${NOTES}`]: () => ok([first]),
+      [`POST ${NOTES}`]: () => fail(403, 'ORG_NOT_ACTIVE', 'Refused.'),
+    });
+    press(/^Edit note by/);
+    type(NEW_A, 'half written');
+    press('Add note');
+    await screen.findByText('These notes can’t be opened now');
+    expect(screen.queryByDisplayValue(first.body)).toBeNull();
+    expect(screen.queryByText(first.body)).toBeNull();
+  });
+
+  // The session boundary, by decision: nothing private outlives the session.
+  it('on 401 goes to sign-in and keeps no note text, saved or typed', async () => {
+    let posts = 0;
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { router } = await openPanels({
+      [`GET ${NOTES}`]: () => ok([first]),
+      [`POST ${NOTES}`]: () => {
+        posts += 1;
+        return fail(401, 'UNAUTHENTICATED', 'Sign in.');
+      },
+    });
+    type(NEW_A, 'half written');
+    press('Add note');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(screen.queryByText(first.body)).toBeNull();
+    expect(screen.queryByDisplayValue('half written')).toBeNull();
+    const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
+    expect(stored).not.toContain('half written');
+    expect(stored).not.toContain(first.body);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(posts).toBe(1);
+  });
+
+  it('clears every open panel on 403, and ignores a success that arrives later', async () => {
+    const late = held();
+    await openPanels(
+      {
+        [`GET ${NOTES}`]: () => ok([first]),
+        [`GET ${notesOf(B)}`]: () => ok([note({ id: 'n9', body: 'About Boole' })]),
+        [`POST ${NOTES}`]: late.handler,
+        [`POST ${notesOf(B)}`]: () => fail(403, 'ORG_NOT_ACTIVE', 'Refused.'),
+      },
+      [
+        [A, 'Ada'],
+        [B, 'Boole'],
+      ],
+    );
+    type(NEW_A, 'half written');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add note' })[0]);
+    type('New note about Boole', 'other');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add note' })[1]);
+
+    await waitFor(() =>
+      expect(screen.getAllByText('These notes can’t be opened now')).toHaveLength(2),
+    );
+    late.finish(ok(note({ id: 'n3', body: 'Arrived late' }), 201));
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(2),
+    );
+    expect(screen.queryByText(first.body)).toBeNull();
+    expect(screen.queryByText('Arrived late')).toBeNull();
+    expect(screen.queryByText('About Boole')).toBeNull();
+  });
+
+  it('doesn’t treat a lost connection as lost access', async () => {
+    await openPanels({
+      [`GET ${NOTES}`]: () => ok([first]),
+      [`POST ${NOTES}`]: () => NETWORK_ERROR,
+    });
+    type(NEW_A, 'half written');
+    press('Add note');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Check your connection/);
+    expect(screen.getByText(first.body)).toBeInTheDocument();
+    expect(screen.queryByText('These notes can’t be opened now')).toBeNull();
+    expect(screen.getByRole('textbox', { name: NEW_A })).toHaveValue('half written');
+  });
+
+  it('sends once, and keeps the text from changing while it is being sent', async () => {
+    const slow = held();
+    let sent = 0;
+    await openPanels({
+      [`GET ${NOTES}`]: () => ok([first]),
+      [`PATCH ${NOTES}/n1`]: () => {
+        sent += 1;
+        return slow.handler();
+      },
+    });
+    press(/^Edit note by/);
+    type('Edit note', 'rewritten');
+    const form = screen.getByRole('button', { name: 'Save changes' }).closest('form');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(screen.getByRole('textbox', { name: 'Edit note' })).toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    slow.finish(ok(note({ body: 'rewritten', revision: 2 })));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit note' })).toBeNull());
+    expect(screen.getByText('rewritten')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Edit note by/ })).toHaveFocus();
+    expect(sent).toBe(1);
+  });
+});

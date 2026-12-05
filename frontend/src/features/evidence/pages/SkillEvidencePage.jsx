@@ -147,7 +147,7 @@ function Detail({ slug }) {
 function Page() {
   const { slug } = useParams();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link to="/student/profile" className="text-sm text-accent hover:underline">
         Back to your profile
       </Link>

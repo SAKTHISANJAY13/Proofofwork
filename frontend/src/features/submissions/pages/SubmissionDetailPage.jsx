@@ -204,7 +204,7 @@ export default function SubmissionDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Link
         to="/submissions"
         className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline"

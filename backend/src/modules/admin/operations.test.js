@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
-import { EvidenceState, Submission } from '@proofwork/shared/models';
+import { EmailStat, EvidenceState, Submission } from '@proofwork/shared/models';
 import {
   buildTestApp,
   clearDb,
@@ -40,7 +40,7 @@ describe('GET /api/admin/operations', () => {
     expect(await read()).toMatchObject({
       api: { database: 'up', redis: 'up' },
       workers: [],
-      queues: { evaluation: { waiting: 0, delayed: 0 } },
+      queues: { evaluation: { waiting: 0, active: 0, delayed: 0 } },
       submissions: { queued: 0, oldestQueuedAt: null, processing: 0, leaseExpired: 0 },
       evidence: { pending: 0, failing: 0, rebuild: null },
     });
@@ -71,6 +71,24 @@ describe('GET /api/admin/operations', () => {
     });
     expect(data.evidence).toMatchObject({ pending: 1, failing: 1 });
     expect(JSON.stringify(data)).not.toContain('studentId');
+  });
+
+  it('adds up a week of email counts, and nothing about anyone', async () => {
+    const { ctx, read } = await operations();
+    const day = (ago) =>
+      new Date(ctx.clock.now().getTime() - ago * 86_400_000).toISOString().slice(0, 10);
+    await EmailStat.create([
+      { day: day(0), template: 'VERIFY_EMAIL', accepted: 3, retried: 2 },
+      { day: day(6), template: 'ORG_INVITE', accepted: 1, failed: 4, dropped: 1 },
+      { day: day(7), template: 'ORG_INVITE', failed: 100 },
+    ]);
+    expect((await read()).emailDelivery).toEqual({
+      days: 7,
+      accepted: 4,
+      retried: 2,
+      failed: 4,
+      dropped: 1,
+    });
   });
 
   it('says unknown, never zero, when Redis can’t be read', async () => {

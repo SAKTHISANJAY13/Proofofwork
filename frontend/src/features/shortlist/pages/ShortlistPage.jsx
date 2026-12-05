@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import Skeleton from '../../../components/Skeleton.jsx';
+import { buttonClass, CARD, EMPTY } from '../../../components/styles.js';
 import { useResource } from '../../../hooks/useResource.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
@@ -40,7 +41,7 @@ function List({ orgId }) {
 
   async function onRemove(entry) {
     const name = entry.fullName ?? 'this candidate';
-    if (!window.confirm(removalQuestion(name))) return;
+    if (!window.confirm(removalQuestion(name, drafts(entry.studentId).dirty))) return;
     const res = await removeEntry(orgId, entry.studentId);
     if (!res.ok) return;
     if (selected.includes(entry.studentId)) {
@@ -61,7 +62,7 @@ function List({ orgId }) {
   }
   if (data.items.length === 0 && !data.nextCursor) {
     return (
-      <p className="text-sm text-muted">
+      <p className={EMPTY}>
         Nobody is on the shortlist yet.{' '}
         <Link to="/employer/candidates" className="text-accent hover:underline">
           Find candidates
@@ -74,15 +75,12 @@ function List({ orgId }) {
   const from = `/employer/shortlist${query ? `?${query}` : ''}`;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3 text-sm">
+      <div className={`${CARD} flex flex-wrap items-center gap-3 px-4 py-3 text-sm`}>
         <p className="text-muted" role="status">
           {selected.length} of {COMPARE_MAX} chosen to compare
         </p>
         {selected.length >= COMPARE_MIN ? (
-          <Link
-            to={`/employer/shortlist/compare?${query}`}
-            className="rounded-md bg-accent px-4 py-2 font-medium text-canvas hover:brightness-110"
-          >
+          <Link to={`/employer/shortlist/compare?${query}`} className={buttonClass('primary')}>
             Compare candidates
           </Link>
         ) : (

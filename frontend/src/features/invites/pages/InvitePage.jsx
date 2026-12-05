@@ -15,15 +15,15 @@ import { useAuth } from '../../auth/useAuth.js';
 import { ROLE_LABELS } from '../../organizations/roles.js';
 import { invitesApi } from '../api.js';
 import { useInviteToken } from '../useInviteToken.js';
+import { buttonClass } from '../../../components/styles.js';
 
-const primaryLink =
-  'inline-flex items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-canvas hover:brightness-110';
+const primaryLink = buttonClass();
 const secondaryLink =
   'inline-flex items-center justify-center rounded-md border border-line bg-surface px-4 py-2 text-sm font-medium text-fg hover:bg-elevated';
 
-function Invalid() {
+function Invalid({ focusTitle }) {
   return (
-    <AuthCard title="This invitation can't be used">
+    <AuthCard title="This invitation can't be used" focusTitle={focusTitle}>
       <div className="space-y-4 text-sm text-muted">
         <p>
           The link isn't valid. It may have expired, been cancelled or already been used. Ask an
@@ -157,7 +157,7 @@ function Invitation({ token, forget }) {
 
   if (joined) {
     return (
-      <AuthCard title={`You've joined ${joined.organization.name}`}>
+      <AuthCard title={`You've joined ${joined.organization.name}`} focusTitle>
         <div className="space-y-4">
           <Alert tone="success">Your role is {ROLE_LABELS[joined.role] ?? joined.role}.</Alert>
           <Link to="/employer" className={primaryLink}>
@@ -167,7 +167,7 @@ function Invitation({ token, forget }) {
       </AuthCard>
     );
   }
-  if (invalid) return <Invalid />;
+  if (invalid) return <Invalid focusTitle={refused} />;
   if (status === 'loading' || (!preview && loading)) {
     return <Spinner label="Checking your invitation…" />;
   }

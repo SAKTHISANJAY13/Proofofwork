@@ -161,6 +161,11 @@ const MATRIX = [
   // ---- Phase 9: the student's own evidence ----
   ['get', '/api/evidence/me', undefined, anyStudent(200)],
   ['get', '/api/evidence/me/skills/nothing-here', undefined, anyStudent(404)],
+  // ---- Phase 14: the student's own skill guidance ----
+  ['get', '/api/insights/me', undefined, anyStudent(200)],
+  // No provider in tests: a verified student gets 503, others are turned away first.
+  ['post', '/api/insights/me/analysis', {}, onlyFor('student')(503)],
+  ['delete', '/api/insights/me/analysis', undefined, anyStudent(204)],
   // ---- Phase 9: evidence administration ----
   ['get', '/api/admin/evidence', undefined, adminOnly(200)],
   ['get', `/api/admin/evidence/challenges/${NO_ID}/archive-impact`, undefined, adminOnly(404)],

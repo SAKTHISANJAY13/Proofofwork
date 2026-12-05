@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { AuditLog, User } from '@proofwork/shared/models';
 import { AUDIT_ACTIONS, ROLES } from '@proofwork/shared/constants';
 import { loadEnv } from '../config/env.js';
+import { connectForScript } from './connectForScript.js';
 import { hashPassword } from '../lib/passwords.js';
 import { checkPassword } from '../modules/auth/passwordPolicy/index.js';
 
@@ -70,7 +71,8 @@ const password = await readPassword();
 const policy = checkPassword(password, { email: email.data });
 if (!policy.ok) fail(policy.reason);
 
-await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+// The unique email index backs the check below.
+await connectForScript(env.MONGODB_URI, { requires: [User] });
 try {
   if (await User.exists({ email: email.data })) fail('A user with this email already exists');
   const now = new Date();

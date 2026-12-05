@@ -64,7 +64,7 @@ describe('the token stays secret', () => {
     }
 
     click('Accept invitation');
-    await screen.findByRole('heading', { name: "You've joined Acme Labs" });
+    expect(await screen.findByRole('heading', { name: "You've joined Acme Labs" })).toHaveFocus();
     expect(posts(fake, '/invites/accept')[0].body).toEqual({ token: TOKEN });
 
     expect(JSON.stringify({ ...localStorage })).toBe('{}');

@@ -383,6 +383,7 @@ function requestsFor(client, testId) {
       '/api/admin/operations',
       '/api/admin/organizations',
       '/api/evidence/me',
+      '/api/insights/me',
       '/api/candidates?skill=strings',
       '/api/candidates?skill=cpp&status=ASSESSED',
       '/api/evidence/me/skills/strings',

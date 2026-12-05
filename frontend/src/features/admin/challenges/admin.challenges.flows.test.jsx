@@ -48,10 +48,10 @@ describe('access', () => {
     }
   });
 
-  it('gives administrators a header link', async () => {
+  it('gives administrators a navigation link', async () => {
     await open('/admin');
-    const account = screen.getByRole('navigation', { name: 'Account' });
-    expect(within(account).getByRole('link', { name: 'Challenges' })).toHaveAttribute(
+    const nav = screen.getByRole('navigation', { name: 'Administration' });
+    expect(within(nav).getByRole('link', { name: 'Challenges' })).toHaveAttribute(
       'href',
       '/admin/challenges',
     );
@@ -106,6 +106,7 @@ describe('creating', () => {
     click('Create draft');
     expect(screen.getByText('Use at least 3 characters.')).toBeInTheDocument();
     expect(screen.getByText(/lowercase letters, digits and single hyphens/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveFocus();
     expect(writes(fake)).toHaveLength(0);
   });
 
@@ -121,6 +122,7 @@ describe('creating', () => {
     click('Create draft');
     expect(await screen.findByText('Another challenge already uses this address.')).toBeVisible();
     expect(screen.getByLabelText('Address (optional)')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Address (optional)')).toHaveFocus();
   });
 
   it('creates a draft and opens it, without asking about leaving', async () => {

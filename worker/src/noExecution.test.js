@@ -117,6 +117,7 @@ describe('code runs only in the sandbox', () => {
 
   describe('the sandbox settings', () => {
     const settings = {
+      NODE_ENV: 'development',
       WORKER_ROLES: 'execution',
       REDIS_URL: 'redis://localhost:6379',
       MONGODB_URI: 'mongodb://localhost:27017/x',
@@ -150,7 +151,8 @@ describe('code runs only in the sandbox', () => {
     });
 
     it('are not needed without them: nothing is evaluated', () => {
-      expect(parseEnv({ WORKER_ROLES: 'execution' }).SANDBOX_IMAGE).toBeUndefined();
+      const env = parseEnv({ NODE_ENV: 'development', WORKER_ROLES: 'execution' });
+      expect(env.SANDBOX_IMAGE).toBeUndefined();
     });
   });
 });

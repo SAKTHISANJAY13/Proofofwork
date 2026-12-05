@@ -107,7 +107,7 @@ function History() {
   const requested = params.get('challenge');
   const challenge = requested && SLUG_PATTERN.test(requested) ? requested : null;
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Your submissions</h1>
         <p className="text-sm text-muted">Newest first. Open one to see its result.</p>

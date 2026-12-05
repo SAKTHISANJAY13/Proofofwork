@@ -20,3 +20,6 @@ export { EvidenceState } from './EvidenceState.js';
 export { SavedCandidate } from './SavedCandidate.js';
 export { CandidateNote } from './CandidateNote.js';
 export { EvidenceRebuild } from './EvidenceRebuild.js';
+export { SkillInsight } from './SkillInsight.js';
+export { AiUsage } from './AiUsage.js';
+export { EmailStat } from './EmailStat.js';

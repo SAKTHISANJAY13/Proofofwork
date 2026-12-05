@@ -10,6 +10,7 @@ import ResendVerificationButton from '../ResendVerificationButton.jsx';
 import { homePathFor } from '../routing.js';
 import { useAuth } from '../useAuth.js';
 import { useHashToken } from '../useHashToken.js';
+import { buttonClass } from '../../../components/styles.js';
 
 export default function VerifyEmailPage() {
   const token = useHashToken();
@@ -47,7 +48,7 @@ export default function VerifyEmailPage() {
       <AuthCard title="Email verified" description="Your email address is confirmed.">
         <Link
           to={signedIn ? homePathFor(user) : '/login'}
-          className="inline-flex w-full items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-canvas hover:brightness-110"
+          className={buttonClass('primary', 'w-full')}
         >
           {signedIn ? 'Continue' : 'Sign in'}
         </Link>

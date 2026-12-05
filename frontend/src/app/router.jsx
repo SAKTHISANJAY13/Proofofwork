@@ -22,13 +22,21 @@ import {
   ComparePage,
   ShortlistPage,
 } from './candidatePages.jsx';
-import { AuditPage, OperationsPage, SkillsPage, UserPage, UsersPage } from './adminPages.jsx';
+import {
+  AdminHomePage,
+  AuditPage,
+  EvidenceAdminPage,
+  OperationsPage,
+  ReviewDetailPage,
+  ReviewListPage,
+  SkillsPage,
+  UserPage,
+  UsersPage,
+} from './adminPages.jsx';
+import { StudentProfilePage } from './studentPages.jsx';
+import { InsightsPage } from './insightPages.jsx';
 import AdminLayout from '../features/admin/AdminLayout.jsx';
 import HomePage from '../features/home/HomePage.jsx';
-import AdminHomePage from '../features/admin/pages/AdminHomePage.jsx';
-import EvidenceAdminPage from '../features/admin/pages/EvidenceAdminPage.jsx';
-import ReviewDetailPage from '../features/admin/pages/ReviewDetailPage.jsx';
-import ReviewListPage from '../features/admin/pages/ReviewListPage.jsx';
 import InvitePage from '../features/invites/pages/InvitePage.jsx';
 import OrganizationLayout from '../features/organizations/OrganizationLayout.jsx';
 import MembersPage from '../features/organizations/pages/MembersPage.jsx';
@@ -36,7 +44,6 @@ import OrganizationDetailsPage from '../features/organizations/pages/Organizatio
 import OrganizationOverviewPage from '../features/organizations/pages/OrganizationOverviewPage.jsx';
 import PublicProfilePage from '../features/publicProfile/pages/PublicProfilePage.jsx';
 import StudentHomePage from '../features/students/pages/StudentHomePage.jsx';
-import StudentProfilePage from '../features/students/pages/StudentProfilePage.jsx';
 import NotFoundPage from '../features/system/NotFoundPage.jsx';
 import RouteErrorPage from '../features/system/RouteErrorPage.jsx';
 import { AuthProvider } from '../features/auth/AuthProvider.jsx';
@@ -51,7 +58,8 @@ import SecuritySettingsPage from '../features/account/pages/SecuritySettingsPage
 
 /**
  * Route table. Exported separately from the router instance so tests can mount
- * the same routes in a memory router.
+ * the same routes in a memory router. `handle.title` names the browser tab; it is fixed
+ * text, so no person's name or record title is left in browser history.
  */
 export const routes = [
   {
@@ -63,44 +71,93 @@ export const routes = [
     ),
     errorElement: <RouteErrorPage />,
     children: [
-      { index: true, element: <HomePage /> },
+      {
+        index: true,
+        handle: { title: 'Evidence-based skill verification' },
+        element: <HomePage />,
+      },
 
       // Signed-out only
       {
         element: <GuestOnly />,
         children: [
-          { path: 'login', element: <LoginPage /> },
-          { path: 'register', element: <RegisterPage /> },
+          { path: 'login', handle: { title: 'Sign In' }, element: <LoginPage /> },
+          { path: 'register', handle: { title: 'Create Account' }, element: <RegisterPage /> },
         ],
       },
 
       // Anyone (these work signed in or out)
-      { path: 'check-email', element: <CheckEmailPage /> },
-      { path: 'verify-email', element: <VerifyEmailPage /> },
-      { path: 'forgot-password', element: <ForgotPasswordPage /> },
-      { path: 'reset-password', element: <ResetPasswordPage /> },
+      { path: 'check-email', handle: { title: 'Check Your Email' }, element: <CheckEmailPage /> },
+      { path: 'verify-email', handle: { title: 'Verify Email' }, element: <VerifyEmailPage /> },
+      {
+        path: 'forgot-password',
+        handle: { title: 'Forgot Password' },
+        element: <ForgotPasswordPage />,
+      },
+      {
+        path: 'reset-password',
+        handle: { title: 'Reset Password' },
+        element: <ResetPasswordPage />,
+      },
       // Public profile: the secret is in the URL fragment (/p#<token>).
-      { path: 'p', element: <PublicProfilePage /> },
+      { path: 'p', handle: { title: 'Public Profile' }, element: <PublicProfilePage /> },
       // Invitation: the secret is in the URL fragment (/invite#token=…).
-      { path: 'invite', element: <InvitePage /> },
+      { path: 'invite', handle: { title: 'Invitation' }, element: <InvitePage /> },
 
       // Signed-in only
       {
         element: <RequireAuth />,
         children: [
-          { path: 'settings/security', element: <SecuritySettingsPage /> },
+          {
+            path: 'settings/security',
+            handle: { title: 'Account Security' },
+            element: <SecuritySettingsPage />,
+          },
           // Published challenges: any signed-in account.
-          { path: 'challenges', element: <ChallengeListPage /> },
-          { path: 'challenges/:slug', element: <ChallengePage /> },
+          {
+            path: 'challenges',
+            handle: { title: 'Browse Challenges' },
+            element: <ChallengeListPage />,
+          },
+          { path: 'challenges/:slug', handle: { title: 'Challenge' }, element: <ChallengePage /> },
           {
             element: <RequireRole roles={['STUDENT']} />,
             children: [
-              { path: 'student', element: <StudentHomePage /> },
-              { path: 'student/profile', element: <StudentProfilePage /> },
-              { path: 'student/skills/:slug', element: <SkillEvidencePage /> },
-              { path: 'submissions', element: <SubmissionListPage /> },
-              { path: 'submissions/:id', element: <SubmissionDetailPage /> },
-              { path: 'submissions/:id/challenge', element: <PinnedChallengePage /> },
+              {
+                path: 'student',
+                handle: { title: 'Student Dashboard' },
+                element: <StudentHomePage />,
+              },
+              {
+                path: 'student/profile',
+                handle: { title: 'My Profile' },
+                element: <StudentProfilePage />,
+              },
+              {
+                path: 'student/skills/:slug',
+                handle: { title: 'Skill Evidence' },
+                element: <SkillEvidencePage />,
+              },
+              {
+                path: 'student/insights',
+                handle: { title: 'Skill Guidance' },
+                element: <InsightsPage />,
+              },
+              {
+                path: 'submissions',
+                handle: { title: 'My Submissions' },
+                element: <SubmissionListPage />,
+              },
+              {
+                path: 'submissions/:id',
+                handle: { title: 'Submission' },
+                element: <SubmissionDetailPage />,
+              },
+              {
+                path: 'submissions/:id/challenge',
+                handle: { title: 'Submitted Challenge Version' },
+                element: <PinnedChallengePage />,
+              },
             ],
           },
           {
@@ -110,13 +167,37 @@ export const routes = [
                 path: 'employer',
                 element: <OrganizationLayout />,
                 children: [
-                  { index: true, element: <OrganizationOverviewPage /> },
-                  { path: 'organization', element: <OrganizationDetailsPage /> },
-                  { path: 'organization/members', element: <MembersPage /> },
-                  { path: 'candidates', element: <CandidateSearchPage /> },
-                  { path: 'candidates/:studentId', element: <CandidatePage /> },
-                  { path: 'shortlist', element: <ShortlistPage /> },
-                  { path: 'shortlist/compare', element: <ComparePage /> },
+                  {
+                    index: true,
+                    handle: { title: 'Organization Overview' },
+                    element: <OrganizationOverviewPage />,
+                  },
+                  {
+                    path: 'organization',
+                    handle: { title: 'Organization Settings' },
+                    element: <OrganizationDetailsPage />,
+                  },
+                  {
+                    path: 'organization/members',
+                    handle: { title: 'Organization Members' },
+                    element: <MembersPage />,
+                  },
+                  {
+                    path: 'candidates',
+                    handle: { title: 'Candidate Discovery' },
+                    element: <CandidateSearchPage />,
+                  },
+                  {
+                    path: 'candidates/:studentId',
+                    handle: { title: 'Candidate' },
+                    element: <CandidatePage />,
+                  },
+                  { path: 'shortlist', handle: { title: 'Shortlist' }, element: <ShortlistPage /> },
+                  {
+                    path: 'shortlist/compare',
+                    handle: { title: 'Compare Candidates' },
+                    element: <ComparePage />,
+                  },
                 ],
               },
             ],
@@ -127,22 +208,74 @@ export const routes = [
               {
                 element: <AdminLayout />,
                 children: [
-                  { path: 'admin', element: <AdminHomePage /> },
-                  { path: 'admin/evidence', element: <EvidenceAdminPage /> },
-                  { path: 'admin/organizations', element: <ReviewListPage /> },
-                  { path: 'admin/organizations/:id', element: <ReviewDetailPage /> },
-                  { path: 'admin/challenges', element: <ChallengesPage /> },
-                  { path: 'admin/challenges/new', element: <NewChallengePage /> },
-                  { path: 'admin/challenges/:id', element: <ChallengeOverviewPage /> },
-                  { path: 'admin/challenges/:id/edit', element: <EditDraftPage /> },
-                  { path: 'admin/challenges/:id/tests/new', element: <TestCasePage /> },
-                  { path: 'admin/challenges/:id/tests/:testId', element: <TestCasePage /> },
-                  { path: 'admin/challenges/:id/versions/:number', element: <VersionPage /> },
-                  { path: 'admin/users', element: <UsersPage /> },
-                  { path: 'admin/users/:id', element: <UserPage /> },
-                  { path: 'admin/skills', element: <SkillsPage /> },
-                  { path: 'admin/operations', element: <OperationsPage /> },
-                  { path: 'admin/audit', element: <AuditPage /> },
+                  {
+                    path: 'admin',
+                    handle: { title: 'Admin Dashboard' },
+                    element: <AdminHomePage />,
+                  },
+                  {
+                    path: 'admin/evidence',
+                    handle: { title: 'Skill Evidence Administration' },
+                    element: <EvidenceAdminPage />,
+                  },
+                  {
+                    path: 'admin/organizations',
+                    handle: { title: 'Organization Review' },
+                    element: <ReviewListPage />,
+                  },
+                  {
+                    path: 'admin/organizations/:id',
+                    handle: { title: 'Review Organization' },
+                    element: <ReviewDetailPage />,
+                  },
+                  {
+                    path: 'admin/challenges',
+                    handle: { title: 'Manage Challenges' },
+                    element: <ChallengesPage />,
+                  },
+                  {
+                    path: 'admin/challenges/new',
+                    handle: { title: 'New Challenge' },
+                    element: <NewChallengePage />,
+                  },
+                  {
+                    path: 'admin/challenges/:id',
+                    handle: { title: 'Challenge Overview' },
+                    element: <ChallengeOverviewPage />,
+                  },
+                  {
+                    path: 'admin/challenges/:id/edit',
+                    handle: { title: 'Edit Draft' },
+                    element: <EditDraftPage />,
+                  },
+                  {
+                    path: 'admin/challenges/:id/tests/new',
+                    handle: { title: 'Add Test Case' },
+                    element: <TestCasePage />,
+                  },
+                  {
+                    path: 'admin/challenges/:id/tests/:testId',
+                    handle: { title: 'Edit Test Case' },
+                    element: <TestCasePage />,
+                  },
+                  {
+                    path: 'admin/challenges/:id/versions/:number',
+                    handle: { title: 'Challenge Version' },
+                    element: <VersionPage />,
+                  },
+                  { path: 'admin/users', handle: { title: 'Users' }, element: <UsersPage /> },
+                  {
+                    path: 'admin/users/:id',
+                    handle: { title: 'User Account' },
+                    element: <UserPage />,
+                  },
+                  { path: 'admin/skills', handle: { title: 'Skills' }, element: <SkillsPage /> },
+                  {
+                    path: 'admin/operations',
+                    handle: { title: 'Operations' },
+                    element: <OperationsPage />,
+                  },
+                  { path: 'admin/audit', handle: { title: 'Audit Log' }, element: <AuditPage /> },
                 ],
               },
             ],
@@ -150,7 +283,7 @@ export const routes = [
         ],
       },
 
-      { path: '*', element: <NotFoundPage /> },
+      { path: '*', handle: { title: 'Page Not Found' }, element: <NotFoundPage /> },
     ],
   },
 ];

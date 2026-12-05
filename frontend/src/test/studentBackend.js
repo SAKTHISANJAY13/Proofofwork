@@ -127,6 +127,13 @@ export function installStudentBackend({
         return noContent();
       },
       'GET /students/me/skills': () => ok(state.claims),
+      'GET /insights/me': () =>
+        ok({
+          calculation: NOT_PENDING,
+          skills: [],
+          recommendations: [],
+          ai: { state: 'UNAVAILABLE', consented: false },
+        }),
       'GET /evidence/me': () =>
         ok({
           rulesVersion: 'v1',

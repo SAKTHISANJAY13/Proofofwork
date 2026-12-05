@@ -8,6 +8,7 @@ import { errorMessage } from '../../../services/errors.js';
 import { authApi } from '../api.js';
 import AuthCard from '../AuthCard.jsx';
 import { validateEmail } from '../validation.js';
+import Form from '../../../components/Form.jsx';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -32,7 +33,7 @@ export default function ForgotPasswordPage() {
 
   if (sentTo) {
     return (
-      <AuthCard title="Check your email" footer={back}>
+      <AuthCard title="Check your email" footer={back} focusTitle>
         <p className="text-sm text-muted">
           If an account exists for <strong className="text-fg">{sentTo}</strong>, we've sent a link
           to reset the password. It expires in 30 minutes.
@@ -47,7 +48,7 @@ export default function ForgotPasswordPage() {
       description="We'll email you a link to choose a new password."
       footer={back}
     >
-      <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <Form onSubmit={onSubmit} className="space-y-4">
         {error && <Alert tone="error">{errorMessage(error)}</Alert>}
         <TextField
           id="email"
@@ -61,7 +62,7 @@ export default function ForgotPasswordPage() {
         <Button type="submit" loading={submitting} className="w-full">
           Send reset link
         </Button>
-      </form>
+      </Form>
     </AuthCard>
   );
 }

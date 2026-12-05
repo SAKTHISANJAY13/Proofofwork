@@ -5,6 +5,7 @@ import { errorMessage, fieldErrors } from '../services/errors.js';
 import Alert from './Alert.jsx';
 import Button from './Button.jsx';
 import Section from './Section.jsx';
+import Form from './Form.jsx';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -117,7 +118,7 @@ export default function EditableSection({
               type="button"
               onClick={open}
               aria-label={`Edit ${title.toLowerCase()}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm text-fg hover:bg-elevated"
+              className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm whitespace-nowrap text-fg hover:bg-elevated pointer-coarse:min-h-11"
             >
               <Pencil className="size-3.5" aria-hidden="true" />
               Edit
@@ -127,12 +128,7 @@ export default function EditableSection({
       }
     >
       {editing ? (
-        <form
-          ref={formRef}
-          onSubmit={onSubmit}
-          noValidate
-          aria-label={`Edit ${title.toLowerCase()}`}
-        >
+        <Form ref={formRef} onSubmit={onSubmit} aria-label={`Edit ${title.toLowerCase()}`}>
           {unplaced && (
             <Alert tone="error" title="Couldn't save" className="mb-4">
               {errorMessage(error)}
@@ -149,7 +145,7 @@ export default function EditableSection({
               </Button>
             </div>
           </fieldset>
-        </form>
+        </Form>
       ) : (
         children
       )}

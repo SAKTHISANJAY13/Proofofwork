@@ -57,7 +57,7 @@ describe('real BullMQ email queue (I-01, API half)', () => {
     expect(job.data.template).toBe('VERIFY_EMAIL');
     expect(job.data.sealedToken).toBeTruthy();
     expect(JSON.stringify(job.data)).not.toContain('queue@example.com');
-    expect(job.opts).toMatchObject({ attempts: 3, removeOnComplete: true, removeOnFail: true });
+    expect(job.opts).toMatchObject({ attempts: 5, removeOnComplete: true, removeOnFail: true });
     await inspect.close();
     await emailQueue.close();
   });

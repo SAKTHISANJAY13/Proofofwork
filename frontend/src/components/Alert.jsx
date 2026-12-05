@@ -36,7 +36,7 @@ export default function Alert({ tone = 'info', title, children, onDismiss, class
         <button
           type="button"
           onClick={onDismiss}
-          className="self-start rounded p-0.5 text-muted hover:text-fg"
+          className="self-start rounded p-1 text-muted hover:text-fg pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label="Dismiss"
         >
           <X className="size-4" aria-hidden="true" />
