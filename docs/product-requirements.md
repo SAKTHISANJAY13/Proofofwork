@@ -50,6 +50,7 @@ Students solve practical coding challenges. Every evaluated submission becomes *
 | Discovery | Server-side filtered and paginated candidate search; available only to members of `ACTIVE` organizations with verified email |
 | Candidate view | Profile, education, claimed skills, evidence summary per skill, best result per challenge; no source code, no email |
 | Compare | Up to 4 candidates side by side (D3) |
+| Skill guidance (Phase 14) | For students only: what their results show, challenges suggested by fixed rules, and an optional, opt-in AI explanation. Advisory: it changes no status or result, scores and ranks nothing, and is not a chatbot |
 | Shortlist | Save/unsave per organization; private notes per organization |
 | Admin | Admin accounts created by command-line script only (S7); approve, reject, suspend and reactivate organizations; suspend and reactivate users; view skills; challenge authoring with public and hidden test cases, versions, publish and archive; operations snapshot; audit log; basic counts. Later: skill editing, retroactive re-tag, regrade, requeue |
 | Content | 20 original C++ challenges (see the coverage matrix in [evidence-rules.md](evidence-rules.md#9-mvp-skill-taxonomy-and-challenge-coverage)) |

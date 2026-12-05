@@ -21,8 +21,10 @@ flowchart TD
   P11 --> P12[12 Compare, shortlist, notes]
   P6 --> P13[13 Admin UI]
   P8 --> P13
-  P12 --> P14[14 Quality & deployment]
-  P13 --> P14
+  P9 --> P14[14 AI skill guidance ✅]
+  P12 --> P15[15 Quality & deployment]
+  P13 --> P15
+  P14 --> P15
 ```
 
 Phases 8 and 9 can be done in either order: Phase 9 can be built and tested on stored evaluations, which tests can create. Phase 5 can run alongside Phases 4 and 6.
@@ -140,7 +142,14 @@ The documents in `docs/`. **Exit:** you approve these documents, including the r
 - **Deferred:** skill editing; retroactive re-tag, regrade, requeue and an audited source-code view; never-verified account cleanup; failed-email history; bulk actions; admin role management; charts and alerting.
 - **Exit:** admin authorization tests (`authzMatrix.test.js`); audit entries for every new action; `e2e/tests/admin.spec.js`.
 
-### Phase 14 — Quality & deployment
+### Phase 14 — AI-powered skill intelligence ✅
+- **Delivered:** a skill gap view and rule-based challenge suggestions that work without AI, plus an optional AI explanation (opt-in, off unless configured).
+- **Decisions:** A1 to A10 (open-decisions.md). New dependency: `@anthropic-ai/sdk` (backend).
+- **Not done:** no real provider call has been made, so answer quality and token use are unmeasured.
+- **Deferred:** chat, AI grading or challenge generation, employer-facing AI, ranking, prerequisite relationships between skills.
+- **Exit:** `modules/insights/*.test.js`; `e2e/tests/insights.spec.js`.
+
+### Phase 15 — Quality & deployment
 - Security review (`/security-review`), dependency audit, performance pass (10k seeded candidates), accessibility pass.
 - Production config; deploy frontend + API + jobs worker. Decide whether submissions are accepted before execution is public.
 - A production execution host only when budget allows and the execution-security §8 checklist passes.

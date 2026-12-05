@@ -185,7 +185,26 @@ Journey 3 (search → candidate evidence → save → note → compare) is cover
 
 Not covered end to end: a heartbeat reporting `ready` or `unavailable` from the real sandbox.
 
+### Phase 14 guarantees
+
+The AI provider is always faked (`test/aiProvider.js`, or a stubbed `fetch` for the adapter). No test calls a real one, and the end-to-end API runs with AI off.
+
+| Guarantee | Tests |
+|---|---|
+| Only open, unpassed challenges are suggested; no results is shown as unknown | `modules/insights/insights.test.js` |
+| Nothing is sent without consent; identity, profile, code and ids are never sent; logs hold no text | `modules/insights/generation.test.js` |
+| Bad answers store nothing; limits, daily cap, one call at a time, withdrawal, suspension or deletion mid-call; staleness | `modules/insights/generation.test.js` |
+| Fixed address and key, bounded retries and time, refusals rejected | `modules/insights/provider/anthropic.test.js` |
+| Access and deletion | `authzMatrix.test.js`, `accountDeletion.test.js`, `hiddenData.leak.test.js` (GET only) |
+| Page states, and AI text rendered as text | `features/insights/insights.test.jsx`, `e2e/tests/insights.spec.js` |
+
+Not covered: a real model's answers, their quality or real token use.
+
 ## 5. Running tests
+
+`npm run ci` runs what CI runs (`scripts/ci.mjs`): lint, format, unit, integration (needs redis-test), frontend build and `npm audit` (needs the npm registry). `npm run ci -- e2e` adds the end-to-end journeys, and `npm run ci -- all` runs both sets. Each check ends listed as PASS, FAIL or NOT RUN; one that was selected and can't run is a failure.
+
+`.github/workflows/ci.yml` calls the same script on pushes to `main` and on pull requests, on `ubuntu-22.04`, with no secrets and no deployment. It does **not** run `sandbox:verify`, `test:exec` or `test:e2e:exec`: they need the gVisor VM and stay a local step. Keep a laptop awake during a run (`caffeinate -i npm run ci -- all` on macOS), or tests time out.
 
 ```text
 npm test                    # unit tests, all workspaces. No Docker needed (in-memory MongoDB 7.0.48, fakes)
@@ -203,6 +222,8 @@ npm run test:e2e:exec       # grading journeys in the browser; needs the sandbox
 Integration test files run one at a time, because they share one Redis and clear it. The E2E frontend can run while your own dev server is up.
 
 The tests in `test:exec` and `test:e2e:exec` **fail** without the sandbox; they are never skipped, and they aren't part of `npm test`.
+
+`npm run test:scripts` tests the backup tool (`scripts/backup/`) with stand-in database tools; the rehearsal against a real MongoDB is manual (backup-recovery.md §3).
 
 ## 6. Coverage targets
 

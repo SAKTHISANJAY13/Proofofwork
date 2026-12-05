@@ -151,6 +151,8 @@ The frontend sends the header automatically. When it gets `CSRF_INVALID`, it fet
 
 Everything comes from environment variables, so buying a domain needs no code changes.
 
+**Known problem with the production column (Phase 15; not tried on a host).** The page reads the CSRF token from `document.cookie`, and `pw_csrf` is host-only on the API's host, so a page on `app.<domain>` couldn't read it. Serve the app and `/api` on one origin (deployment §4), or decide on a change before using two subdomains.
+
 ## 5. Request authentication
 
 The `authenticate` middleware, on every protected request:
@@ -225,7 +227,9 @@ An administrator suspends a **student or employer** with a reason, in one transa
 1. Validates the payload.
 2. Finds the recipient: the user by `userId`, or the address on the invitation. A deleted account, or an invitation that is no longer pending and unexpired, drops the job.
 3. For organization emails, drops the job unless the organization still has the status the email describes (`ACTIVE` for approval and invitations, `REJECTED` for rejection).
-4. Enforces at most **5 emails per address per hour** across all templates. The Redis counter key is an HMAC of the address.
+4. Enforces at most **5 emails per address per hour** across all templates. The Redis counter key is an HMAC of the address. A failed attempt doesn't count.
+
+Before sending a verification or reset link it also checks that the stored token is unused and unexpired; retries and delivery are in deployment §5a.
 5. Decrypts the token. Decryption fails loudly if the payload was tampered with.
 6. Sends the email.
 
@@ -237,7 +241,7 @@ An administrator suspends a **student or employer** with a reason, in one transa
 | An invitation is revoked, replaced or accepted, or its organization is suspended or deleted | The email is still sent. Accepting its link fails with `TOKEN_INVALID` |
 | An approved organization is suspended, or a rejected one is resubmitted | The now out-of-date notice is still sent |
 
-This is accepted: no email grants access by itself, because every link is checked again when it is used. The window is stated by tests in `worker/src/processors/email.test.js`. A slow mail transport (Phase 14) does not widen it, since the checks run immediately before the send.
+This is accepted: no email grants access by itself, because every link is checked again when it is used. The window is stated by tests in `worker/src/processors/email.test.js`. A slow mail transport (Phase 15) does not widen it, since the checks run immediately before the send.
 
 **Links put the token in the URL fragment,** for example `APP_BASE_URL/verify-email#token=…`.
 - Browsers never send the fragment to a server, so tokens can't appear in access logs or `Referer` headers.
@@ -246,7 +250,7 @@ This is accepted: no email grants access by itself, because every link is checke
 
 **Transports** (`EMAIL_TRANSPORT`):
 - `console` (development only; startup is refused in production): prints the email straight to stdout, not through the logger.
-- `resend`: production, added in Phase 14.
+- `resend`: production, added in Phase 15.
 
 ### 6.3 Invitation tokens
 
@@ -413,9 +417,14 @@ Members of other organizations get `404`; students and admins `403`. Admins revi
 | `POST /invites/preview` | 30 / 15 min | IP | reject (503) | implemented |
 | `POST /invites/accept` | 10 / 15 min | user | reject (503) | implemented |
 | Admin: suspend, reactivate, recalculate | 30 / min | user | reject (503) | implemented |
+| `GET /insights/me` | 120 / min | user | allow | implemented |
+| `POST /insights/me/analysis` | 3 / hour **and** 6 / 24 h, refused and unchanged requests included | user | reject (503) | implemented |
+| AI provider calls | 100 / UTC day (`AI_DAILY_CALL_LIMIT`), counted in MongoDB | whole platform | — | implemented |
 | Everything else | 300 / min | user or IP | allow | not yet built |
 
 Other admin routes, including challenge management and every admin read, have no limit of their own: they are reachable only by administrators (P6-14).
+
+**Routes with no limit today** also include `GET /auth/csrf`, `GET /auth/me`, `verify-email`, `refresh`, `logout`, `reset-password`, student profile, claim and public-link changes, organization, member and invitation management (except creating an invitation), skill search and `DELETE /insights/me/analysis`. See open-decisions RL1–RL4.
 
 **Why limits reject requests when Redis is down.** The library passes store errors to `next(err)` instead of throwing. The wrapper turns those into `503`, so taking Redis down can't switch brute-force protection off. A limit that's exceeded answers `429 RATE_LIMITED` with `Retry-After`.
 
@@ -454,7 +463,7 @@ No API path creates admins.
 | `MONGODB_URI` | API, jobs worker | |
 | `MONGODB_URI_EXECUTION` (scoped user) | execution worker | Phase 8 |
 | `REDIS_URL` | API, both worker roles | |
-| `RESEND_API_KEY` | jobs worker only | Phase 14 |
+| `RESEND_API_KEY` | jobs worker only | Phase 15 |
 
 Pagination cursors are signed with `TOKEN_HMAC_SECRET` under a per-list label, so they need no secret of their own (built in Phase 5).
 

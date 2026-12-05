@@ -16,7 +16,8 @@ Read [docs/README.md](docs/README.md) first. The docs are the approved source of
 | 11 Employer discovery                                                          | ✅ done                          |
 | 12 Shortlist, notes and comparison                                             | ✅ done                          |
 | 13 Admin management and operations                                             | ✅ done                          |
-| 14                                                                             | not started (docs/roadmap.md)    |
+| 14 AI-powered skill guidance                                                   | ✅ done                          |
+| 15                                                                             | not started (docs/roadmap.md)    |
 
 ## How we work
 
@@ -44,9 +45,10 @@ A **modular monolith** API (`backend/`) plus a separate **worker** (`worker/`), 
 | `evidence`      | skillEvidence, evidenceStates (with `shared/evidence`)  | serves `/api/evidence`, `/api/admin/evidence`                                                                                        |
 | `candidates`    | savedCandidates, candidateNotes                         | serves `/api/candidates` and the shortlist under `/api/organizations/:orgId`; reads through evidence and students exports            |
 | `admin`         | — (read views; accounts change only through `auth`)     | serves `/api/admin/{stats,users,skills,audit-logs,operations}`                                                                       |
+| `insights`      | skillInsights, aiUsage                                  | serves `/api/insights`; reads evidence, claims, open challenges                                                                      |
 | `health`        | —                                                       |                                                                                                                                      |
 
-A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/evidence`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations` and `challengeValidations`.
+A module changes only its own collections. Shared schemas, enums, queue contracts, crypto and text helpers live in `@proofwork/shared` (`/models`, `/constants`, `/queues`, `/submissions`, `/evidence`, `/validation`, `/crypto`, `/text`). The worker adds `evaluations`, `challengeValidations` and `emailStats` (counts only: never put a recipient, user or token in it).
 
 ## Hard rules (from the spec and docs)
 
@@ -77,6 +79,8 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - A `:orgId` is never trusted: `requireOrgMember` answers 404 to non-members, and services re-check inside the transaction (`lib/policies.js`). Admins review organizations but never manage members.
 - Every new route goes into the authorization matrix (`backend/src/test/authzMatrix.test.js`); organization routes also into `organizationMatrix.test.js`.
 - Invitation tokens travel only in request bodies; the frontend keeps them in memory only (`features/invites/`).
+
+- Email goes through the transport contract in `worker/src/email/transport.js`. No fallback transport; production refuses the console. A link is sent only while its token works. Errors that reach BullMQ carry fixed text and codes, never a provider's message.
 
 ## Public profile security (docs/api-contracts.md §5)
 
@@ -143,6 +147,13 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 - Operations: an unreadable part is `null`, never zero; no host, credential or environment values. The heartbeat schema (`heartbeatSchema`) is strict.
 - A full rebuild only marks students (`@proofwork/shared/evidence`); it never calculates or sets a status.
 
+## AI skill guidance (docs/api-contracts.md §14)
+
+- Advisory only. AI output never writes to evidence, submissions or evaluations, and never decides a status, score or ranking.
+- Only `insights/modelInput.js` builds what is sent (an allow-list): no name, email, profile text, ids, statements, code or notes. Sending anything new needs approval and a new `INSIGHT_LIMITS.CONSENT_VERSION`.
+- Model output is untrusted: `modelOutput.js` accepts it whole or not at all; render it as plain text. Change `PROMPT_VERSION` with the prompt or schema.
+- Only `insights/provider/` calls a provider. Never log prompts, answers or provider error messages. No real calls in tests.
+
 ## Transaction and data invariants
 
 - Multi-document writes use `withTransaction()` (`backend/src/lib/transaction.js`); the callback must be safe to run twice.
@@ -165,7 +176,19 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 
 ## UI design system
 
-- Tailwind v4 tokens in `src/styles/index.css`: `canvas` #171E26, `surface` #202A35, `elevated` #293642, `line` #3A4753, `fg` #E8EDF0, `muted` #A7B3BC, `accent` #4F9D91, `accent-2` #D6A45D, `success`, `warning`, `danger`. Use the names, never hex values. Font: Inter. Icons: Lucide.
+- **Light theme only.** Tailwind v4 tokens in `src/styles/index.css`: `canvas` #F6F7F9, `surface` #FFFFFF, `elevated` #EEF0F4, `line` #E1E4EA, `control` #858D9C (input and switch borders), `fg` #1A1F2B, `muted` #525B6B, `on-accent` #FFFFFF, `accent` #4338CA, `accent-2` #6D28D9, `success` #166534, `warning` #8A4B06, `danger` #B42318. Use the names, never hex values; a changed colour must pass `styles/tokens.test.js` (contrast). Font: Inter. Icons: Lucide.
+- Buttons, fields and panels get their classes from `components/styles.js` (`buttonClass`, `fieldClass`, `CARD`); a link that looks like a button uses `buttonClass`.
+- Shell: `layouts/AppLayout.jsx`, a sidebar from `lg` and a menu button below it, with one copy of the links. Each role's links are in `layouts/navigation.js` (convenience only, never authorization). Page content is `max-w-4xl` unless it needs the width (dashboard, candidate pages, comparison, profile). A page doesn't repeat the sidebar's links. Where a list would be and there is nothing to list, use `EMPTY` from `components/styles.js`.
+- Confirmations use `window.confirm`. Typed text that can no longer be saved stays on screen, read only, until discarded; it is never sent or stored (`NotesPanel`).
+- A note panel drops saved notes as soon as the server answers 401, 403 or 404 (401 and 403 clear every open panel of that organization), ignores answers to older requests, and shows notes again only when the server sends them. A network or server error clears nothing. A session that really ends redirects to sign-in, which discards typed note text; that is a decided privacy rule, so add no draft storage.
+- When an action removes or disables the focused control, say where focus goes (`NotesPanel`, `LifecyclePanel`, `SubmitPanel`, `AuthCard focusTitle`); after navigation `AppLayout` moves lost focus to the content.
+- A form that validates uses `components/Form.jsx`, which moves focus to the first invalid field (or back to the pressed control for an alert); an action outside a form uses `useErrorFocus`. Give every field its error through the shared field components, and add no second live region for it.
+- Every route has a `handle.title` of fixed text (`app/router.jsx`): no names or content.
+- Content that arrives after a page is drawn keeps its place (dashboard header line, admin counts), and an unknown number is never zero.
+- Touch targets are at least 44 px on coarse pointers (`pointer-coarse:min-h-11` in `components/styles.js`, the `pointer: coarse` rules and `data-touch` in `styles/index.css`); links inside a sentence are the exception.
+- Challenge Markdown is plain CommonMark: tables are not supported and show as text. Adding them needs a new dependency, so approval.
+- The public landing page states only what is built, and shows no service health.
+- A production build logs only an error's name (`app/errorLogging.js`).
 - Reuse `components/`: VerdictBadge (the only place a verdict gets a label and colour), Button, TextField, PasswordField, TextArea, Select, Switch, Section, EditableSection, Detail, ExternalLink, Alert, Spinner, ErrorState, Avatar, EvidenceStatusBadge (the only place an evidence status gets a label and colour), OrgStatusBadge (the same for organization status), ChallengeStatusBadge, DifficultyBadge, Markdown, CodeBlock.
 - Professional and calm: no gradients, neon, glassmorphism, decorative charts, empty cards or pill clutter. Every screen has loading, empty and error states, works at 390 px, and is keyboard-usable with accessible names.
 
@@ -183,7 +206,10 @@ A module changes only its own collections. Shared schemas, enums, queue contract
 ```bash
 npm run setup:env                              # create .env files with generated secrets (never overwrites)
 npm run infra:up | infra:down | infra:status   # local MongoDB + Redis (Colima must be running)
-npm run db:indexes                             # sync indexes (required in production; development also adds missing ones)
+npm run db:indexes                             # create indexes (required in production); -- --check reports, -- --drop-stale also drops
+npm run backup -- create | check | verify | restore   # encrypted MongoDB backups; env only, never .env (backup-recovery.md)
+npm run db:quarantine-restore -- --confirm <db>       # on a RESTORED database only: withdraws sessions, tokens, links
+npm run test:scripts                           # tests of the backup tool
 npm run seed:skills                            # load/update the skill taxonomy
 npm run seed:challenges -- --dir <folder>      # load challenge files; real content is in git-ignored content/
 npm run db:reconcile-claims                    # repair claim counters (API stopped)

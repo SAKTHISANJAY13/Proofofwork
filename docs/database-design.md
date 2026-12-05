@@ -509,6 +509,16 @@ Audit entries have no expiry.
 
 **Phase 9 additions:** `skills` has `retiredAt` and `availabilityAtRetirement` (set by seeding); the audit action `EVIDENCE_RECALCULATION_REQUESTED` with target type `STUDENT`. Account deletion hard-deletes `skillEvidence` and `evidenceStates` and removes the student from audit targets.
 
+### 2.20 `skillInsights` and `aiUsage` (owner: insights) — Phase 14
+
+`skillInsights`, one per student (unique `studentId`): `consentVersion`, `consentedAt`, `analysis` (`summary`, `skillNotes[{slug, note}]`, `recommendations[{challengeId, versionNumber, reason}]`), `fingerprint`, `provider`, `model`, `promptVersion`, `generatedAt`, `leaseToken`, `leaseUntil`, `expiresAt` (TTL index, 90 days after the last generation attempt or result). The prompt and what was sent are not stored. Nothing reads this collection to decide a status, result or ranking. Account deletion removes it.
+
+`aiUsage`, one per UTC day (`_id` = `YYYY-MM-DD`): `calls`, `inputTokens`, `outputTokens`. No personal data. `calls` is raised before each provider call and is the platform's spending cap.
+
+### 2.21 `emailStats` (owner: the jobs worker) — Phase 15
+
+One per UTC day and email template (unique): `day`, `template` (only the known template names, checked by the recorder and the model), `accepted`, `retried`, `failed`, `dropped`. **No recipient, user, token or message**, so account deletion has nothing to remove. It is in MongoDB so that failures stay visible after jobs are removed or Redis is lost. Per-email state is not stored: waiting, processing and retrying are the queue's job counts. `accepted` means the transport took the message, not that it arrived. Read only by the admin operations page. No expiry.
+
 ## 3. Query patterns → index map
 
 | Query | Collection | Index used |
@@ -552,7 +562,7 @@ Audit entries have no expiry.
 
 | Entity | Behavior |
 |---|---|
-| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `evidenceRebuildCursor` (Phase 13) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `candidateShortlisting` (shortlist entries and notes about the person; Phase 12) → `shortlistReferences` (`savedBy`, `authorId`) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their own steps.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
+| User delete (P5, R5) | **Hard delete; nothing is merely marked as deleted.** Pseudonymized records count as personal data, not anonymous data.<br/>1. Re-authenticate with the password; admins can't delete through the API.<br/>2. Revoke every session and **commit** that first, only if the password is still the verified one (R7).<br/>3. In **one transaction**, run `ACCOUNT_DELETION_STEPS` (`backend/src/modules/users/accountDeletion.service.js`). Implemented order: `refreshTokens` → `sessions` → `authTokens` → `skillEvidence` → `evidenceStates` (Phase 9) → `skillInsights` (Phase 14) → `evidenceRebuildCursor` (Phase 13) → `evaluations` (Phase 8) → `submissions` (source code included; Phase 7) → `studentSkills` → `studentProfiles` (including the public-link hash) → `candidateShortlisting` (shortlist entries and notes about the person; Phase 12) → `shortlistReferences` (`savedBy`, `authorId`) → `organizationMembership` → `organizationReferences` → `auditReferences` → `users`. Write an audit entry with no identity. The `users` step deletes only if the account is still there with the verified password (R7, P5-17), so only one of several overlapping deletions succeeds and is audited. Any failure rolls back every step. A step may first **check** that deletion is allowed (before step 2).<br/>4. Later phases add their own steps.<br/>5. Kept: **aggregate counters only**, such as `challenges.stats.*` and platform totals. They hold no identifiers, so they can't be linked back to anyone.<br/>Each new step must extend the "no leftovers" tests (`accountDeletion.test.js`, `organizationDeletion.test.js`), which search every collection for the user's id, email, session ids, token hashes, profile id and text, public-link hash, claim ids and organization references. Skills are platform data and stay. |
 | User (employer) delete (P5-7) | The only owner of an organization with other members gets `409 LAST_OWNER` and nothing changes (they can promote someone, or remove the others, which works in every status). Otherwise: membership removed and their pending invitations revoked; if they were the only member, the organization is deleted (below). Invitations to their address are deleted; `invitedBy`, `acceptedBy`, `createdBy` and audit `actorId` / `subjectId` are cleared. Shortlist entries and notes they made stay with the organization with **`savedBy` and `authorId` cleared** (shown as "Former member") |
 | User suspend | `status=SUSPENDED`; sessions revoked; unused password-reset tokens deleted; hidden from discovery and the public link. No data is removed (auth-design §5.1) |
 | Organization suspend | Members lose discovery and shortlist access immediately; data is kept |
@@ -570,4 +580,36 @@ Audit entries have no expiry.
 3. **Unique indexes:** real constraints, not checks in application code (claims, one organization per employer, one pending invitation per address, challenge address, version number, one draft per challenge, submission request id, one retry per submission, one evaluation per claim; later: saved candidates).
 4. **Service invariants:** the 30-claim limit (transactional counter, §2.6a), at least one owner per organization (organization guard, §2.9a), the publish checklist and frozen published versions (§2.10a). A reference solution must pass in the sandbox before a version counts as validated, and only validated versions are graded.
 
-**Run `npm run db:indexes` in production after any model change.** It also drops indexes the models no longer declare. Outside production the API creates missing indexes after connecting (P7-13): it only adds, and reports an index that exists differently instead of replacing it. In production it only reports missing indexes. Tests build indexes explicitly. Several guarantees above depend on the unique indexes.
+**Run `npm run db:indexes` in production on every deploy** (deployment §2a). It creates what is missing and drops nothing; `-- --drop-stale` deliberately removes or replaces what the models no longer declare. Outside production the API creates missing indexes after connecting (P7-13): it only adds, and reports an index that exists differently instead of replacing it. In production it only reports missing indexes. Tests build indexes explicitly. Several guarantees above depend on the unique indexes.
+
+## 6. Index inventory
+
+69 indexes besides `_id`, as the models declare them (2026-12-05). `↓` is descending. The unique ones are constraints the application relies on; the TTL ones delete expired documents.
+
+| Collection | Indexes besides `_id` |
+|---|---|
+| aiusages | none |
+| auditlogs | `action, at ↓`; `targetType, targetId, at ↓`; `actorId, at ↓`; `at ↓, _id ↓`; `subjectId, at ↓` |
+| authtokens | `tokenHash` (unique); `userId, purpose`; `expiresAt` (TTL 0 s) |
+| candidatenotes | `orgId, studentId, createdAt ↓`; `studentId` |
+| challenges | `slug` (unique); `status, publishedAt ↓, _id ↓`; `status, listing.difficulty, publishedAt ↓, _id ↓`; `status, listing.skillIds, publishedAt ↓, _id ↓`; `createdAt ↓, _id ↓` |
+| challengetestcases | `challengeId` |
+| challengevalidations | `challengeVersionId, finishedAt ↓` |
+| challengeversions | `challengeId, number` (unique); `challengeId` (unique, partial) |
+| emailstats | `day, template` (unique) |
+| evaluations | `submissionId, claim` (unique); `studentId, challengeId` |
+| evidencerebuilds | `open` (unique, partial); `requestedAt ↓` |
+| evidencestates | `studentId` (unique); `dueAt` (partial) |
+| organizationinvites | `tokenHash` (unique); `orgId, email` (unique, partial); `orgId, status, createdAt ↓`; `email`; `expiresAt` (TTL 2592000 s) |
+| organizationmembers | `userId` (unique); `orgId, userId` (unique); `orgId, role` |
+| organizations | `slug` (unique); `status, submittedAt, _id` |
+| refreshtokens | `tokenHash` (unique); `sessionId`; `expiresAt` (TTL 0 s) |
+| savedcandidates | `orgId, studentId` (unique); `orgId, createdAt ↓, _id ↓`; `studentId` |
+| sessions | `userId, revokedAt`; `absoluteExpiresAt` (TTL 0 s) |
+| skillevidences | `studentId, skillId` (unique); `skillId, uniquePassed ↓, studentId, level` |
+| skillinsights | `studentId` (unique); `expiresAt` (TTL 0 s) |
+| skills | `slug` (unique); `nameKey` (unique); `status, category, nameKey`; `aliasKeys`; `languageKey` (unique, partial) |
+| studentprofiles | `userId` (unique); `publicLink.tokenHash` (unique, partial) |
+| studentskills | `studentId, skillId` (unique); `studentId, createdAt ↓`; `skillId` |
+| submissions | `studentId, createdAt ↓, _id ↓`; `studentId, challengeSlug, createdAt ↓, _id ↓`; `studentId, requestId` (unique); `retryOf` (unique, partial); `state, dispatch.nextAttemptAt`; `state, lease.expiresAt`; `state, studentId`; `state, createdAt` |
+| users | `email` (unique); `createdAt ↓, _id ↓`; `role, status, createdAt ↓` |

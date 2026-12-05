@@ -27,7 +27,7 @@ Budget: **₹0 initially (S4).** Local development is the first target. No paid 
 
 **First admin:** `npm run admin:create -- --email you@example.com` (password prompted, hidden).
 
-**Indexes:** run `npm run db:indexes` at first setup and after every model change, in every environment. Outside production the API also creates missing indexes when it connects (it never drops or replaces one); in production it only reports them. Uniqueness guarantees depend on them (database-design §5).
+**Indexes:** run `npm run db:indexes` at first setup and after every model change, in every environment (§2a). Outside production the API also creates missing indexes when it connects (it never drops or replaces one); in production it only reports them.
 
 **Skills:** `npm run seed:skills` loads the taxonomy from `backend/src/scripts/seed/skills.data.js`. Safe to repeat; never deletes.
 
@@ -67,6 +67,20 @@ The worker runs as a host process. It talks only to the sandbox VM's Docker, thr
 
 Each app validates its own env with zod at startup. Key variables:
 
+`NODE_ENV` has no default in the API or the worker: set it to `development`, `test` or `production`, or the process refuses to start.
+
+With `NODE_ENV=production` (Phase 15, stage 1) startup is also refused unless:
+
+| Setting | Must |
+|---|---|
+| `FRONTEND_URL` (API), `APP_BASE_URL` (worker) | be an `https` origin, not this machine, with no path or trailing slash |
+| `MONGODB_URI` | carry a user and password, not turn off certificate checks, and use TLS unless MongoDB is on this machine |
+| `REDIS_URL` | carry a password other than the development one, and use `rediss://` unless Redis is on this machine |
+| `NODE_TLS_REJECT_UNAUTHORIZED` | not be `0` |
+| `COOKIE_SECURE`, `TRUST_PROXY` (API) | be `true` and at least `1` |
+
+"On this machine" means `localhost`, `127.x` or `::1`. A database in a neighbouring container counts as remote, so it needs TLS. The jobs worker still can't start in production: the only email transport is `console`, which is refused.
+
 ```text
 # implemented (Phases 2–8)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
@@ -79,10 +93,44 @@ worker:   NODE_ENV, LOG_LEVEL, WORKER_ROLES, REDIS_URL, MONGODB_URI,
           refused when NODE_ENV=production)
 frontend: VITE_API_BASE_URL (public!), API_PROXY_TARGET (dev server only)
 
+# Phase 14, backend only, optional (off by default; calls cost money)
+          AI_INSIGHTS_ENABLED=false, ANTHROPIC_API_KEY (required if enabled),
+          AI_MODEL=claude-haiku-5-5 (must accept structured output and effort),
+          AI_TIMEOUT_MS=30000, AI_DAILY_CALL_LIMIT=100
+          ANTHROPIC_CUSTOM_HEADERS must not be set while AI_INSIGHTS_ENABLED is
+          true: the API refuses to start
+          Production needs `npm run db:indexes` for the two new collections.
+
 # later phases
 MONGODB_URI_EXECUTION, RESEND_API_KEY (EMAIL_TRANSPORT=resend),
 ACTIVE_RULES_VERSION=v1
 ```
+
+## 2a. Databases: production settings, indexes and changes
+
+**MongoDB.** A replica set (transactions need one). A password for every user, TLS, certificate checks on, network access limited to the application hosts. The API and jobs worker use a user with `readWrite` on the application database only; the future execution worker gets a narrower role. Keep the default `w: majority` with journaling: production startup refuses `w=0`, `w=1` and `journal=false`. Backups: [backup-recovery.md](backup-recovery.md).
+
+**Redis.** Version 7 or newer (the email cap uses `PEXPIRE … NX`). A password and `rediss://`. `maxmemory-policy noeviction`: anything else can silently drop queued jobs. Append-only persistence (`appendonly yes`, `appendfsync everysec`). Not reachable from the internet, and not shared with another application. The application does not check the policy or persistence itself (BullMQ only prints a warning about eviction), so check them when provisioning: `CONFIG GET maxmemory-policy appendonly appendfsync`, or the provider's console.
+
+**Index procedure** (`npm run db:indexes` is the authoritative operation):
+
+1. `npm run db:indexes -- --check` reports missing and undeclared indexes and writes nothing. It exits 1 if any is missing.
+2. `npm run db:indexes` creates the missing ones and drops nothing. Repeating it is harmless. It exits 1 if any collection failed, naming the error but no data, and still handles the others.
+3. `npm run db:indexes -- --check` again, and deploy only if it passes. In production the API and the jobs worker refuse to run while an index is missing, or can't be read (F12). If MongoDB was unreachable at start, the check happens on the first connection, and requests arriving in that moment are not held back.
+4. Only to replace an index whose options changed, or remove an obsolete one: read the check output, take a backup, then `npm run db:indexes -- --drop-stale`. It drops before it builds, so a unique index that then fails to build is **missing** until fixed: do it with the application stopped.
+
+A new unique index fails if the data already holds duplicates. Find and resolve them first; nothing does it automatically.
+
+Maintenance scripts don't index automatically. Each first creates only the unique indexes it relies on (adding, never dropping) and does nothing else if that fails: `seed:skills` (skills), `seed:challenges` (the three challenge collections), `admin:create` (users), `db:reconcile-claims` (student profiles), `evidence:rebuild` (the two evidence collections).
+
+**Data changes and rollback.** There is no migration framework and no stored schema version. Every change so far has been additive, plus the one-off commands in this file. Before a release that changes stored data:
+
+- Back up first and know how to restore (backup-recovery.md). There is no automatic rollback.
+- Add before removing: a release must read data written by the one before it, and the one before it should survive what the new one writes, or rolling back is not possible. Remove old fields a release later.
+- Watch for what older code rejects: a new enum value (it fails when that document is saved), and a new queue job shape (payload schemas are strict, so deploy the worker before the API; roll back in the reverse order).
+- A data change is its own script: safe to repeat, tried on a restored copy, and approved before it runs.
+- Rolling code back needs no index change. Don't run `--drop-stale` from an older release.
+- Released evidence rules are never edited; going back is a new version and an audited recalculation.
 
 ## 3. Production architecture (target, not yet deployed)
 
@@ -107,11 +155,11 @@ Browser ──────────────► api.<domain>  (API contain
 | Execution worker | **None** (submissions stay queued) | Dedicated Linux host with gVisor, after the checklist in execution-security §8 |
 | Domain | none needed for a demo on platform subdomains\* | Purchased domain, `app.` + `api.` subdomains |
 
-\*Without a shared parent domain, the frontend and API sit on different sites. `SameSite=Lax` cookies would then not be sent. A demo without a domain therefore has to serve the API **through the frontend host** (a rewrite or proxy of `/api/*` on the static host), which keeps it same-origin. This is decided at Phase 14 (see open-decisions D-later-1).
+\*Without a shared parent domain, the frontend and API sit on different sites. `SameSite=Lax` cookies would then not be sent. A demo without a domain therefore has to serve the API **through the frontend host** (a rewrite or proxy of `/api/*` on the static host), which keeps it same-origin. This is decided at Phase 15 (see open-decisions D-later-1).
 
 **Not acceptable for code execution:** free-tier VMs whose terms or isolation aren't suited to running arbitrary code, serverless platforms (no Docker daemon, no gVisor), or running the sandbox on the API host.
 
-## 4. Production deployment steps (Phase 14 outline)
+## 4. Production deployment steps (Phase 15 outline)
 
 1. Buy a domain. Set up DNS for `app.` and `api.`; HTTPS via the platform or Let's Encrypt.
 2. Create the Atlas project and cluster. Create database users: `api` (readWrite) and `execution` (custom role). Set up an IP access list.
@@ -124,15 +172,40 @@ Browser ──────────────► api.<domain>  (API contain
    - Load challenge content with the loader from the private content folder (§7); never ship it in an image or repository.
 5. Deploy the jobs worker (`WORKER_ROLES=jobs`). On an upgrade, deploy it **before** the API, so it understands every job the API can queue.
 6. Deploy the frontend with `VITE_API_BASE_URL`. The static host must serve `index.html` for every app path (including `/p` and `/invite`), should send `Referrer-Policy: no-referrer`, and must not add third-party scripts: those two pages hold a secret in memory. Nothing in front of the API may record request bodies (they carry passwords and invitation tokens). If the API is on another origin, `FRONTEND_URL` must match it for the browser to send `X-Profile-Token`.
+   - **Security headers (recommended, not tested on any host).** The API sets its own; the static host must set the frontend's. Checked locally only (stage 5): the production build, served enforcing the policy below (with `nosniff` and `no-referrer`) in front of a local API, raised no violation on 8 signed-out routes, 9 student, 7 employer and 12 administrator pages, including lazy-loaded chunks, the forgot-password form, a code submission, adding and deleting a note with its dialog, mocked AI guidance and sign-out. An injected inline script was blocked and reported, so the check can fail. Not tested: report-only mode, HSTS, HTTPS, any hosting provider, real AI output, and every other route and interaction (invitation acceptance, account deletion, challenge authoring writes among them). The build has no inline script or style tags and serves its fonts itself, so start from: `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Strict-Transport-Security` once HTTPS is permanent. Try the policy as `Content-Security-Policy-Report-Only` first and watch the console on every page (a library that probes for `eval` would report there). Serve `index.html` with `Cache-Control: no-cache`; hashed files under `/assets/` can be cached for long.
+   - **Serve the app and `/api` on one origin.** The CSRF cookie is host-only, so the `app.` / `api.` layout in §3 does not work as the code stands: the page can't read the cookie. Changing that needs a decision.
 7. Smoke test without an execution worker: a submission is stored and stays queued.
 8. **Only after the execution checklist passes** (execution-security §8): provision the host, install Docker and gVisor, build and pin the image, start the execution worker. Removing the evaluator's refusal of `NODE_ENV=production` is part of that approval.
 
 ## 5. Logging and monitoring
 
+- A logged error is its name, code, status and call sites. Its message is dropped, because messages quote data (a duplicate key names the stored value). Only a message built from fixed text with `loggableError` is kept.
 - `pino` JSON logs with `requestId`/`jobId`. Passwords, tokens (including the `x-profile-token` header), cookies, source code and test data are never logged (redaction paths are configured).
 - Health endpoints for liveness and readiness.
 - Admin evaluation monitor (queue depth, failure rate).
 - Production: the platform's log drain + uptime checks. Alerts on INTERNAL_ERROR rate > 5 % per 15 min and on queue wait > 2 min.
+
+## 5a. Worker roles, health and email (Phase 15, stage 3)
+
+| Role | Does | Needs |
+|---|---|---|
+| `jobs` | email, submission recovery, evidence updates | MongoDB, Redis, a usable email transport |
+| `execution` | evaluation and challenge checks | MongoDB, Redis, the sandbox (local only) |
+
+**Health.** Each process writes a heartbeat to its own Redis key (a random id) every 15 s, expiring after 45 s by Redis's clock. A clean stop removes it; a crash lets it expire. A stopped worker and one never started look the same: absent.
+
+| State | Meaning |
+|---|---|
+| `starting` | a loop that hasn't finished its first turn yet |
+| `ok` | a loop finished a turn within 5 minutes (or 3 intervals); a consumer is running, unpaused and connected (for email, its last attempt also worked) |
+| `failing` | a loop has not finished in that time (hung or erroring), or the last email attempt failed |
+| `stopped` | the consumer is not taking jobs. Evaluation is `stopped` without a usable sandbox |
+
+The admin operations page names a capability no worker is managing, and says when no worker has the `jobs` role. This is not monitoring: nothing alerts, and `ok` does not prove that every job succeeds. A very long evidence turn would show `failing` while still working. Before real users, an external check that alerts is needed. Upgrading: an API from before this change ignores the new heartbeats, so its operations page shows no worker until it is upgraded.
+
+**Email transport.** `EMAIL_TRANSPORT` selects it; the contract is in `worker/src/email/transport.js`. Only `console` exists, and production refuses it with no fallback, **so the jobs worker can't start in production**, and with it neither recovery nor evidence updates. Adding a provider needs your approval of the provider and its cost; then one transport file, its settings and their startup validation, a verified sending domain (SPF, DKIM, DMARC), bounce and complaint handling, and a test against the provider's sandbox.
+
+**Email behaviour.** Up to 5 attempts, after 30 s, 1, 2 and 4 minutes. Every attempt rechecks the recipient, organization, invitation and token; a link that was used, replaced or has expired is not sent. A transport has 10 s to answer. Delivery is **at least once**: a worker that dies, or times out, after the provider accepted a message may send it again (the same link, and the same `idempotencyKey` for a provider that supports one). After the last attempt the job is removed; the failure is counted and logged without the address. The person asks for a new link, or the owner invites again.
 
 ## 6. Data retention and deletion
 
@@ -141,18 +214,18 @@ These follow R5: delete for real, and treat pseudonymized data as personal data.
 | Data | Retention | On account deletion |
 |---|---|---|
 | Application records (MongoDB), including profile, claims and the public-link hash | While the account exists | Hard-deleted in one transaction (database-design §4). The public link stops working at once. Only identifier-free aggregate counters remain |
-| Email jobs (Redis) | Until processed (`removeOnComplete` / `removeOnFail`) | Jobs for a deleted user are dropped when they run. Payloads never hold an address or plaintext token |
+| Email jobs (Redis) | Until processed or given up (`removeOnComplete` / `removeOnFail`); retries span about 8 minutes of waits | Jobs for a deleted user are dropped when they run. Payloads never hold an address or plaintext token |
 | Organizations, memberships | While they exist | Membership removed; the organization is deleted with its only member (database-design §4) |
 | Invitations (hold the invited address) | Removed by the database 30 days after they expire | Invitations to the deleted address are deleted; the person's id is cleared from others |
 | Rate-limit and email-cap counters (Redis) | Their window: at most 24 hours (invitations per organization), otherwise ≤ 1 hour | Keys hold an IP address, a keyed hash of an email, or a user or organization id, never a raw email; they expire on their own |
-| Application logs | **30 days** in production; local logs are the developer's | May contain a user id (never emails, passwords or tokens: redaction tests G-01). They expire with the retention period |
-| Backups (production, Phase 14) | **≤ 30 days** | A **deletion ledger** of HMAC-hashed user ids is kept for the same 30 days. After any restore, the ledger's deletions are re-applied before the restored database serves traffic. The ledger is then purged |
+| Application logs | **30 days** in production; local logs are the developer's | May contain a user id, and each request line holds the client's IP address and request headers such as the user agent (cookies, CSRF and public-profile tokens redacted; never emails, passwords or tokens: redaction tests G-01). They expire with the retention period |
+| Backups (production, Phase 15) | **≤ 30 days** | A **deletion ledger** of HMAC-hashed user ids is kept for the same 30 days. After any restore, the ledger's deletions are re-applied before the restored database serves traffic. The ledger is then purged |
 | Audit log | Indefinite | `ACCOUNT_DELETED` entries hold no user id or email. Organization entries lose the person's id, and their free-text review reasons when the organization is deleted (database-design §2.19). Reasons of organizations that still exist are kept |
 | Skill evidence and its state | While the account exists; recalculable from submissions | Hard-deleted |
 
 The jobs worker must run for evidence to update (`EVIDENCE_INTERVAL_MS`, default 2000 ms). After deploying Phase 9, run `npm run db:indexes`, then `npm run evidence:rebuild` once for results stored earlier.
 
-Atlas M0 (the free tier) has no backups, so the ledger is only needed once a paid tier with backups is used.
+Atlas M0 (the free tier) has no backups, so the ledger is only needed once a paid tier with backups is used. **The ledger and the backups are not implemented** (backup-recovery.md).
 
 ## 7. Challenge content
 
@@ -192,6 +265,8 @@ Only a never-published challenge can be deleted and only a draft discarded, so n
 Never edit what was sent in a submission, never reset `claims` or `faults`, and never write a verdict by hand. Logs identify submissions by id only.
 
 **Back up MongoDB, not Redis.** Redis can be rebuilt; MongoDB can't.
+
+**A full evidence rebuild with no jobs worker (F11).** It stays unfinished, new requests answer `409` and the button stays disabled. There is no cancel: start a worker with the `jobs` role and it completes.
 
 ## 9. Code execution: setup and operation (Phase 8, local only)
 
