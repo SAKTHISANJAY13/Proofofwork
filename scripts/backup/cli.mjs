@@ -30,6 +30,7 @@ import {
 } from './lib.mjs';
 import { assertEmptyServer } from './target.mjs';
 
+/* eslint-disable no-console */
 const { env } = process;
 const [command, file] = process.argv.slice(2);
 

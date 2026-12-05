@@ -14,7 +14,8 @@ const systemClock = Object.freeze({ now: () => new Date() });
 
 /**
  * Queue consumers, by role (docs/architecture.md §6):
- *   jobs      → 'email' (Phase 3); 'evidence' comes later
+ *   jobs      → 'email', unless EMAIL_TRANSPORT is 'none': then nothing consumes it
+ *               and its jobs wait untouched, with no attempt used
  *   execution → 'evaluation' and 'validation', only when given handlers, which exist
  *               only when a sandbox is configured. Without them nothing is consumed
  *               and submissions stay queued.
@@ -29,6 +30,8 @@ const systemClock = Object.freeze({ now: () => new Date() });
  * @param {Function | null} [deps.evaluate] see processors/evaluation.js. The caller
  *   must have connected to MongoDB if it passes one
  * @param {object} [deps.evaluation] further options for that processor
+ * @param {{ send: Function } | null} [deps.transport] for tests; otherwise the
+ *   configured one
  * @param {{ process: Function, stop: () => void } | null} [deps.validation] checks
  *   published challenge versions (validation/processor.js)
  * @param {{ start: (onChange: (usable: boolean) => void) => void,
@@ -43,6 +46,7 @@ export function createQueueConsumers({
   evaluation = {},
   validation = null,
   gate = null,
+  transport = null,
 }) {
   const workers = [];
   const connections = [];
@@ -97,7 +101,9 @@ export function createQueueConsumers({
     /** For the heartbeat: only what this process's roles do. */
     capabilities() {
       const state = {};
-      if (roles.includes('jobs')) {
+      if (roles.includes('jobs') && env.EMAIL_TRANSPORT === 'none') {
+        state.email = CAPABILITY_STATE.DISABLED;
+      } else if (roles.includes('jobs')) {
         const email = consuming(emailWorker);
         state.email =
           email === CAPABILITY_STATE.OK && emailFailing ? CAPABILITY_STATE.FAILING : email;
@@ -107,7 +113,11 @@ export function createQueueConsumers({
     },
 
     async start() {
-      if (roles.includes('jobs')) {
+      if (roles.includes('jobs') && env.EMAIL_TRANSPORT === 'none') {
+        logger.warn(
+          'Email delivery is disabled: nothing is sent, and email jobs wait in the queue',
+        );
+      } else if (roles.includes('jobs')) {
         const count = createEmailRecorder({ logger });
         const processor = createEmailProcessor({
           env,
@@ -115,7 +125,7 @@ export function createQueueConsumers({
           // A second connection serves the processor's own commands.
           redis: connect('worker-email-cmd'),
           jobKey: decodeKey32(env.JOB_PAYLOAD_KEY),
-          transport: createTransport(env),
+          transport: transport ?? createTransport(env),
           record: (template, outcome) => {
             if (outcome !== 'dropped') emailFailing = outcome !== 'accepted';
             return count(template, outcome);

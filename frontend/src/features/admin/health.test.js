@@ -24,6 +24,16 @@ describe('what the operations page calls out', () => {
     ).toEqual(['Not working: email delivery.', 'Not working: evidence updates.']);
   });
 
+  it('says email is turned off, apart from what is broken', () => {
+    expect(notes([sandbox, jobs({ ...fine, email: 'disabled' })])).toEqual([
+      'Turned off: email delivery. Nothing is sent, and email jobs wait.',
+    ]);
+    expect(notes([sandbox, jobs(fine), jobs({ email: 'disabled' })])).toEqual([]);
+    expect(notes([sandbox, jobs({ email: 'failing' }), jobs({ email: 'disabled' })])).toEqual([
+      'Not working: email delivery.',
+    ]);
+  });
+
   it('reports emails given up, and tolerates workers that report no capabilities', () => {
     const emailDelivery = { days: 7, failed: 2 };
     expect(notes([sandbox, jobs(undefined)], { emailDelivery })).toEqual([

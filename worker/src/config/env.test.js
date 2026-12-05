@@ -64,6 +64,24 @@ describe('worker parseEnv', () => {
     expect(() => parseEnv({ ...jobsEnv, NODE_ENV: 'production' })).toThrow(/EMAIL_TRANSPORT/);
   });
 
+  const production = {
+    ...jobsEnv,
+    NODE_ENV: 'production',
+    MONGODB_URI: 'mongodb+srv://worker:pw@cluster.example.test/proofwork',
+    REDIS_URL: 'rediss://:pw@redis.example.test',
+    APP_BASE_URL: 'https://app.example.test',
+  };
+
+  it('starts the jobs role in production with email turned off, without email settings', () => {
+    const { JOB_PAYLOAD_KEY: _key, APP_BASE_URL: _url, ...rest } = production;
+    expect(parseEnv({ ...rest, EMAIL_TRANSPORT: 'none' }).EMAIL_TRANSPORT).toBe('none');
+  });
+
+  it('starts an execution-only worker in production whatever the email setting', () => {
+    const env = { NODE_ENV: 'production', WORKER_ROLES: 'execution' };
+    expect(parseEnv(env).WORKER_ROLES).toEqual(['execution']);
+  });
+
   it('has no default NODE_ENV: it must be said', () => {
     expect(() => parseEnv({ ...jobsEnv, NODE_ENV: undefined })).toThrow(/NODE_ENV/);
   });

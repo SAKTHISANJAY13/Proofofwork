@@ -6,12 +6,22 @@ import Section from '../../../components/Section.jsx';
 import Spinner from '../../../components/Spinner.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { useUnsavedChanges } from '../../../hooks/useUnsavedChanges.js';
+import { isEmailUnavailable } from '../../../services/emailDelivery.js';
 import { errorMessage } from '../../../services/errors.js';
 import { formatDate } from '../../../utils/formatDate.js';
 import { organizationsApi } from '../api.js';
 import { inviteErrorMessage } from '../errors.js';
 import { ROLE_LABELS } from '../roles.js';
 import InviteForm from './InviteForm.jsx';
+
+/** What to say once the server has stored an invitation. */
+const sentNotice = (email, text) =>
+  isEmailUnavailable()
+    ? {
+        tone: 'warning',
+        text: `The invitation to ${email} was saved, but email delivery is unavailable, so nothing has been sent.`,
+      }
+    : { tone: 'success', text };
 
 /**
  * Owners only: send, resend and cancel invitations. `refreshKey` changes when members
@@ -83,7 +93,7 @@ export default function InvitationsSection({ orgId, can, suspended, refreshKey, 
       await organizationsApi.revokeInvite(orgId, invite.id);
       cancelled = true;
       await organizationsApi.createInvite(orgId, { email: invite.email, role: invite.role });
-      setNotice({ tone: 'success', text: `A new invitation was sent to ${invite.email}.` });
+      setNotice(sentNotice(invite.email, `A new invitation was sent to ${invite.email}.`));
       reload();
     } catch (failure) {
       if (cancelled) {
@@ -117,10 +127,12 @@ export default function InvitationsSection({ orgId, can, suspended, refreshKey, 
             draft={draft}
             onDraftChange={setDraft}
             onSent={(invite) => {
-              setNotice({
-                tone: 'success',
-                text: `Invitation sent to ${invite.email}. The link works for 7 days.`,
-              });
+              setNotice(
+                sentNotice(
+                  invite.email,
+                  `Invitation sent to ${invite.email}. The link works for 7 days.`,
+                ),
+              );
               reload();
             }}
             onFailed={(failure) => {

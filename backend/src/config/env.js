@@ -38,6 +38,11 @@ const envSchema = z
     // Number of reverse proxies in front of the API (0 locally). Controls req.ip.
     TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
 
+    // Whether email can be delivered, so the app can say when it can't. It must agree
+    // with the worker's EMAIL_TRANSPORT. Unset in production means disabled: no
+    // production transport exists.
+    EMAIL_DELIVERY: z.enum(['enabled', 'disabled']).optional(),
+
     // AI skill guidance (Phase 14). Off by default: nothing needs a paid account.
     AI_INSIGHTS_ENABLED: z.stringbool().default(false),
     ANTHROPIC_API_KEY: z.preprocess((v) => v || undefined, z.string().min(20).optional()),
@@ -103,7 +108,9 @@ export function parseEnv(source) {
     // prettifyError lists each failing variable by name; it never prints the values.
     throw new Error(`Invalid API environment configuration:\n${z.prettifyError(result.error)}`);
   }
-  return Object.freeze(result.data);
+  const { data } = result;
+  data.EMAIL_DELIVERY ??= data.NODE_ENV === 'production' ? 'disabled' : 'enabled';
+  return Object.freeze(data);
 }
 
 /** Load backend/.env (if present) into process.env, then validate. */

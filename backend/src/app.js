@@ -153,12 +153,21 @@ export function createApp({
   app.use(helmet({ referrerPolicy: { policy: 'no-referrer' } }));
 
   // Exactly one allowed browser origin, with credentials (cookies).
-  app.use(cors({ origin: env.FRONTEND_URL, credentials: true }));
+  app.use(
+    cors({
+      origin: env.FRONTEND_URL,
+      credentials: true,
+      exposedHeaders: ['X-Email-Delivery'],
+    }),
+  );
 
   // Nothing this API answers may be kept by a browser or proxy: it is personal, or
   // tied to a session. Set first, so errors and unknown routes carry it too.
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
+    // On every answer alike, so it says nothing about any account. Statuses and
+    // bodies are unchanged (api-contracts §1).
+    if (env.EMAIL_DELIVERY === 'disabled') res.set('X-Email-Delivery', 'unavailable');
     next();
   });
 

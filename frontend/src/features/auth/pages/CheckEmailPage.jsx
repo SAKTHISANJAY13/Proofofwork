@@ -1,5 +1,7 @@
 import { Link, useLocation } from 'react-router';
 import { MailCheck } from 'lucide-react';
+import Alert from '../../../components/Alert.jsx';
+import { isEmailUnavailable } from '../../../services/emailDelivery.js';
 import { pendingInvite } from '../../invites/pendingInvite.js';
 import AuthCard from '../AuthCard.jsx';
 
@@ -9,6 +11,25 @@ import AuthCard from '../AuthCard.jsx';
  */
 export default function CheckEmailPage() {
   const email = useLocation().state?.email;
+  if (isEmailUnavailable()) {
+    // As generic as the page below: it must not say whether an account existed (Q1).
+    return (
+      <AuthCard
+        title="Email can't be sent right now"
+        footer={
+          <Link to="/login" className="text-accent hover:underline">
+            Go to sign in
+          </Link>
+        }
+      >
+        <Alert tone="warning">
+          Your request was received, but email delivery is unavailable, so no verification email has
+          been sent. Your address can't be verified until it is.
+        </Alert>
+      </AuthCard>
+    );
+  }
+
   return (
     <AuthCard
       title="Check your email"

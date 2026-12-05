@@ -41,7 +41,7 @@ export function installFakeBackend(routes = {}) {
       data: out.data ?? '',
       status: out.status,
       statusText: '',
-      headers: {},
+      headers: out.headers ?? {},
       config,
       request: {},
     };

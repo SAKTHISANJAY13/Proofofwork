@@ -46,7 +46,9 @@ const envSchema = z
       })
       .optional(),
     APP_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
-    EMAIL_TRANSPORT: z.enum(['console']).default('console'),
+    // 'none': no email is sent and email jobs wait; everything else runs. Never chosen
+    // by itself: an unset value means 'console', which production refuses.
+    EMAIL_TRANSPORT: z.enum(['console', 'none']).default('console'),
     EMAIL_FROM: z.string().min(3).default('ProofWork <no-reply@proofwork.local>'),
 
     // jobs role: how often to recover submissions (expired leases, undelivered jobs)
@@ -80,7 +82,8 @@ const envSchema = z
       }
     }
     if (env.WORKER_ROLES.includes('jobs')) {
-      for (const key of ['REDIS_URL', 'MONGODB_URI', 'JOB_PAYLOAD_KEY', 'APP_BASE_URL']) {
+      const email = env.EMAIL_TRANSPORT === 'none' ? [] : ['JOB_PAYLOAD_KEY', 'APP_BASE_URL'];
+      for (const key of ['REDIS_URL', 'MONGODB_URI', ...email]) {
         if (!env[key])
           ctx.addIssue({ code: 'custom', path: [key], message: 'required for the jobs role' });
       }
@@ -100,8 +103,13 @@ const envSchema = z
         });
       }
     }
-    // The console transport prints emails (including links) to the terminal.
-    if (env.NODE_ENV === 'production' && env.EMAIL_TRANSPORT === 'console') {
+    // The console transport prints emails (including links) to the terminal. A worker
+    // without the jobs role handles no email, so the setting doesn't concern it.
+    if (
+      env.NODE_ENV === 'production' &&
+      env.WORKER_ROLES.includes('jobs') &&
+      env.EMAIL_TRANSPORT === 'console'
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['EMAIL_TRANSPORT'],

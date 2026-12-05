@@ -22,6 +22,10 @@ export function healthNotes({ api, workers, submissions, evidence, emailDelivery
     }
     for (const [name, label] of Object.entries(CAPABILITIES)) {
       const reported = workers.map((w) => w.capabilities?.[name]).filter(Boolean);
+      if (reported.length && reported.every((s) => s === 'disabled')) {
+        notes.push(`Turned off: ${label}. Nothing is sent, and email jobs wait.`);
+        continue;
+      }
       // Worth a note only if no worker is managing it.
       if (reported.length && !reported.some((s) => s === 'ok' || s === 'starting')) {
         notes.push(`Not working: ${label}.`);

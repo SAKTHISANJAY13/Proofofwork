@@ -84,6 +84,12 @@ describe('parseEnv', () => {
     REDIS_URL: 'rediss://:RedisS3cret@redis.example.test:6380',
   };
 
+  it('takes email as undeliverable in production unless told otherwise', () => {
+    expect(parseEnv(production).EMAIL_DELIVERY).toBe('disabled');
+    expect(parseEnv(valid).EMAIL_DELIVERY).toBe('enabled');
+    expect(parseEnv({ ...production, EMAIL_DELIVERY: 'enabled' }).EMAIL_DELIVERY).toBe('enabled');
+  });
+
   it('accepts a complete production configuration', () => {
     expect(parseEnv(production)).toMatchObject({ NODE_ENV: 'production', COOKIE_SECURE: true });
   });

@@ -393,6 +393,8 @@ export const CAPABILITY_STATE = Object.freeze({
   OK: 'ok',
   FAILING: 'failing',
   STOPPED: 'stopped',
+  /** Turned off by configuration (email without a provider): not a fault. */
+  DISABLED: 'disabled',
 });
 /** Days of email delivery counts the operations page adds up. */
 export const EMAIL_STATS_DAYS = 7;
