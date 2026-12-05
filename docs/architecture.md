@@ -249,6 +249,7 @@ requestId → pino-http → helmet → cors (allow-list) → json(limit 100kb)¹
 worker/src/index.js
   reads WORKER_ROLES ("execution", "jobs", or both)
   jobs      → Worker('email', emailProcessor, {concurrency: 2})                 ✅
+              (not started with EMAIL_TRANSPORT=none: its jobs wait)
               recovery sweep on a timer (SWEEP_INTERVAL_MS)                     ✅
               evidence loop (a timer over MongoDB; no queue), rebuild batches    ✅
   any       → heartbeat in Redis every 15 s, expiring after 45 s                ✅
@@ -256,6 +257,8 @@ worker/src/index.js
               Worker('evaluation') and Worker('validation'), paused while the sandbox
               can't be used; validation sweep and container cleanup on timers      ✅
 ```
+
+Email availability doesn't decide whether the worker runs: submission recovery and evidence updates need MongoDB and Redis only (recovery both, evidence MongoDB).
 
 | Queue | Job | Producer | Payload | Job ID (deduplication) |
 |---|---|---|---|---|

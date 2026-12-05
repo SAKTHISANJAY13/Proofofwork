@@ -1,10 +1,10 @@
 # ProofWork release readiness (Stage 6, 2026-12-05)
 
-**Verdict: not deployable for real users.** It works locally and its tests pass locally. Production can't send email (so the jobs worker can't start), has no operational backups, no deletion ledger, no monitoring and no hosting, and none of the current code is committed or has run in CI. Public code execution is **not** safe or approved.
+**Verdict: not deployable for real users.** It works locally and its tests pass locally. Production can't send email, has no operational backups, no deletion ledger, no monitoring and no hosting, and none of the current code is committed or has run in CI. Public code execution is **not** safe or approved.
 
 ## 1. Repository state
 
-`main` at `8939ebe`, level with `origin/main`. Everything since that commit (Phase 14 and all later stages, including `.github/` and `scripts/ci.mjs`) is **uncommitted**, on one machine. Nothing was committed, pushed, reset or stashed in this stage.
+`main` is at `8939ebe`. Everything since (Phase 14 and later, CI included) was uncommitted when this audit was made. It is now on the branch `feature/stage-6-release-readiness`, not merged. Finding C1 below describes the state at audit time.
 
 ## 2. Audit findings
 
@@ -15,7 +15,7 @@
 | # | Finding | Evidence | Impact | Recommendation | Decision | Paid |
 |---|---|---|---|---|---|---|
 | C1 | All recent work is uncommitted | `git status` | One disk failure loses it; CI can't run | Review, commit on a branch, push, open a PR | Yes (your instruction) | No |
-| C2 | No production email transport | `worker/src/config/env.js`: only `console`, refused in production | The jobs worker can't start: no verification or reset, no recovery, no evidence | §6 | Yes: provider | Free tier possible |
+| C2 | No production email transport | Only `console` exists, refused in production | Nobody can verify an address, reset a password or accept an invitation. (The jobs worker now runs without it: deployment §5a) | §6 | Yes: provider | Free tier possible |
 | C3 | No operational backups | backup-recovery.md | Data loss is permanent | Schedule the tool of §5, copy off site, alert | Yes: where | Yes |
 | C4 | No deletion ledger | backup-recovery.md §5 | A restore brings deleted people's data back | Approve the design, then build | Yes | Small |
 | C5 | Execution sandbox not assessed | execution-security §8, every box open | Escape or abuse risk with strangers' code | Launch **without** execution | Yes | Yes |
@@ -242,7 +242,20 @@ Proposed release flow: pull request (both jobs required) → merge to `main` (sa
 
 ## 15. Tests executed in this stage
 
-TESTS_PENDING
+Run on one Mac on 2026-12-05, before the worker-independence change. The pull request describes the later run. This section was left unfilled in the first version of this report by mistake.
+
+| Check | Result |
+|---|---|
+| Lint, format, frontend build, `git diff --check` | Passed |
+| Unit: shared / frontend / backend / worker | 130 / 610 / 2061 / 364 |
+| Backup tool | 5 |
+| Integration: backend / worker | 25 / 41 |
+| End-to-end / with the real sandbox | 51 / 16 |
+| `sandbox:verify` / `test:exec` | 96 / 96 |
+| `npm audit` | 0 vulnerabilities |
+| Backup, restore, quarantine on disposable servers | By hand, passed |
+
+**Not run:** any hosted environment, HTTPS, real email, a real AI call, load tests, penetration test.
 
 ## 16. Files changed in this stage
 
@@ -293,13 +306,13 @@ No dependency added.
 
 ## 19–21. Answers
 
-- **Deployable?** No. C2 alone stops the jobs worker; C3, C4 and H3 follow.
+- **Deployable?** No. Without C2 new people can't verify an address; C3, C4 and H3 follow.
 - **Can real users safely use it?** No.
 - **Is public code execution safe?** No. It is refused in production and must stay so.
 
 ## 22. Release sequence
 
-1. Commit, push, get CI green.
+1. Review the pull request; get CI green.
 2. Decide scope, hosting, domain, email.
 3. Build the outbox and transport, deployment files, proxy headers; approved rate limits and privacy changes.
 4. Build the deletion ledger; set up backups and alerts.

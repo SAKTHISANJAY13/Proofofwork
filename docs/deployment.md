@@ -79,15 +79,15 @@ With `NODE_ENV=production` (Phase 15, stage 1) startup is also refused unless:
 | `NODE_TLS_REJECT_UNAUTHORIZED` | not be `0` |
 | `COOKIE_SECURE`, `TRUST_PROXY` (API) | be `true` and at least `1` |
 
-"On this machine" means `localhost`, `127.x` or `::1`. A database in a neighbouring container counts as remote, so it needs TLS. The jobs worker still can't start in production: the only email transport is `console`, which is refused.
+"On this machine" means `localhost`, `127.x` or `::1`. A database in a neighbouring container counts as remote, so it needs TLS. The only email transport is `console`, which production refuses for the `jobs` role; use `EMAIL_TRANSPORT=none` until a provider exists (§5a).
 
 ```text
 # implemented (Phases 2–8)
 backend:  NODE_ENV, LOG_LEVEL, API_PORT, FRONTEND_URL, MONGODB_URI, REDIS_URL,
           JWT_ACCESS_SECRET, CSRF_SECRET, TOKEN_HMAC_SECRET, JOB_PAYLOAD_KEY,
-          COOKIE_SECURE, TRUST_PROXY
+          COOKIE_SECURE, TRUST_PROXY, EMAIL_DELIVERY (enabled|disabled)
 worker:   NODE_ENV, LOG_LEVEL, WORKER_ROLES, REDIS_URL, MONGODB_URI,
-          JOB_PAYLOAD_KEY, APP_BASE_URL, EMAIL_TRANSPORT=console, EMAIL_FROM,
+          JOB_PAYLOAD_KEY, APP_BASE_URL, EMAIL_TRANSPORT=console|none, EMAIL_FROM,
           SWEEP_INTERVAL_MS (jobs role; default 15000),
           SANDBOX_DOCKER_SOCKET, SANDBOX_IMAGE (execution role; both or neither;
           refused when NODE_ENV=production)
@@ -189,7 +189,7 @@ Browser ──────────────► api.<domain>  (API contain
 
 | Role | Does | Needs |
 |---|---|---|
-| `jobs` | email, submission recovery, evidence updates | MongoDB, Redis, a usable email transport |
+| `jobs` | email, submission recovery, evidence updates | MongoDB, Redis; for email also a usable transport, `JOB_PAYLOAD_KEY` and `APP_BASE_URL` |
 | `execution` | evaluation and challenge checks | MongoDB, Redis, the sandbox (local only) |
 
 **Health.** Each process writes a heartbeat to its own Redis key (a random id) every 15 s, expiring after 45 s by Redis's clock. A clean stop removes it; a crash lets it expire. A stopped worker and one never started look the same: absent.
@@ -200,10 +200,19 @@ Browser ──────────────► api.<domain>  (API contain
 | `ok` | a loop finished a turn within 5 minutes (or 3 intervals); a consumer is running, unpaused and connected (for email, its last attempt also worked) |
 | `failing` | a loop has not finished in that time (hung or erroring), or the last email attempt failed |
 | `stopped` | the consumer is not taking jobs. Evaluation is `stopped` without a usable sandbox |
+| `disabled` | email only: turned off by `EMAIL_TRANSPORT=none`. Not a fault |
 
 The admin operations page names a capability no worker is managing, and says when no worker has the `jobs` role. This is not monitoring: nothing alerts, and `ok` does not prove that every job succeeds. A very long evidence turn would show `failing` while still working. Before real users, an external check that alerts is needed. Upgrading: an API from before this change ignores the new heartbeats, so its operations page shows no worker until it is upgraded.
 
-**Email transport.** `EMAIL_TRANSPORT` selects it; the contract is in `worker/src/email/transport.js`. Only `console` exists, and production refuses it with no fallback, **so the jobs worker can't start in production**, and with it neither recovery nor evidence updates. Adding a provider needs your approval of the provider and its cost; then one transport file, its settings and their startup validation, a verified sending domain (SPF, DKIM, DMARC), bounce and complaint handling, and a test against the provider's sandbox.
+**Email transport.** `EMAIL_TRANSPORT` selects it; the contract is in `worker/src/email/transport.js`. Only `console` exists, and production refuses it with no fallback. Adding a provider needs your approval of the provider and its cost; then one transport file, its settings and their startup validation, a verified sending domain (SPF, DKIM, DMARC), bounce and complaint handling, and a test against the provider's sandbox.
+
+**Running without email** (the only way to run the jobs role in production today). Set `EMAIL_TRANSPORT=none` on the worker and `EMAIL_DELIVERY=disabled` on the API. Both must agree: nothing checks it. `EMAIL_DELIVERY` is `disabled` by default in production.
+
+- Recovery, evidence and rebuilds run as usual. The worker logs one warning, reports email as `disabled`, and takes no email job: no attempt is used, nothing is counted as sent, dropped or failed.
+- The app says that nothing was sent on registration, password reset, resending verification and invitations. **New people can't verify their address, reset a password or accept an invitation**, so launching like this is only useful for a closed trial.
+- **The waiting jobs are not durable.** They exist only in Redis (no outbox): losing Redis loses them. They accumulate without limit; with `noeviction` a full Redis refuses writes, so watch the waiting count on the operations page.
+- **When a provider is configured later**, the backlog is processed. Expired or replaced links and finished invitations are dropped, and the cap of 5 emails an hour per address drops the excess; both are counted as dropped. Notices without a link (password changed, account exists, organization approved or rejected) are sent late. Decide before enabling whether to remove old ones first.
+- **Upgrade order for this change:** the API before the worker. An older API doesn't know the `disabled` state and would ignore that worker's heartbeat.
 
 **Email behaviour.** Up to 5 attempts, after 30 s, 1, 2 and 4 minutes. Every attempt rechecks the recipient, organization, invitation and token; a link that was used, replaced or has expired is not sent. A transport has 10 s to answer. Delivery is **at least once**: a worker that dies, or times out, after the provider accepted a message may send it again (the same link, and the same `idempotencyKey` for a provider that supports one). After the last attempt the job is removed; the failure is counted and logged without the address. The person asks for a new link, or the owner invites again.
 

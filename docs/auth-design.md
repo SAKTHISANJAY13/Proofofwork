@@ -250,7 +250,8 @@ This is accepted: no email grants access by itself, because every link is checke
 
 **Transports** (`EMAIL_TRANSPORT`):
 - `console` (development only; startup is refused in production): prints the email straight to stdout, not through the logger.
-- `resend`: production, added in Phase 15.
+- `none`: sends nothing. Email jobs wait in the queue and the rest of the jobs role runs. It must be chosen; it is never a fallback.
+- `resend`: production, planned; not built.
 
 ### 6.3 Invitation tokens
 

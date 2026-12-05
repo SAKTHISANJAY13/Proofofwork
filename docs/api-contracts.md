@@ -8,6 +8,8 @@ Base path: `/api`. All bodies are JSON. Request bodies, path parameters and quer
 
 Every response under `/api`, errors included, sends `Cache-Control: no-store`.
 
+While the API is configured with `EMAIL_DELIVERY=disabled`, every response under `/api` also sends `X-Email-Delivery: unavailable` (exposed to the browser by CORS). Statuses and bodies don't change, and the header is the same whatever the request, so it reveals nothing about an account. A client must then not claim that an email was sent. Email jobs are still queued, and wait.
+
 ### Success
 ```json
 { "data": { ... }, "meta": { "nextCursor": "eyJ...", "limit": 20 } }
