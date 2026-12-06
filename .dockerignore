@@ -1,0 +1,28 @@
+# Keep secrets, local state and real challenge content out of the image build context.
+.git
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/dist
+coverage
+.vite
+logs
+tmp
+content
+e2e
+docs
+frontend/*
+!frontend/package.json
+.claude
+.DS_Store
+*.log
+
+# The sandbox image's own build files (C runner, Dockerfile, VM definition) and all test
+# code: the hosted container runs no student code and needs none of it.
+worker/sandbox
+worker/test
+**/test
+**/*.test.js
+**/*.test.mjs
+**/vitest.config.js

@@ -3,13 +3,16 @@ import { defineConfig } from 'vitest/config';
 import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { assertHostedBuildDisablesExecution } from './src/config/hostedBuildGuard.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // Third argument '' loads ALL variables from frontend/.env for use in this config file
   // (which runs in Node). Only VITE_-prefixed ones are ever exposed to browser code.
   const env = loadEnv(mode, root, '');
+  // A hosted build without the execution flag must fail, not ship a form (hostedBuildGuard.js).
+  if (command === 'build') assertHostedBuildDisablesExecution({ ...process.env, ...env });
   const apiTarget = env.API_PROXY_TARGET || 'http://localhost:4000';
 
   return {

@@ -7,6 +7,7 @@ import Select from '../../../components/Select.jsx';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage, fieldErrors } from '../../../services/errors.js';
 import ResendVerificationButton from '../../auth/ResendVerificationButton.jsx';
+import { isCodeExecutionDisabled } from '../../../config/hosting.js';
 import { useAuth } from '../../auth/useAuth.js';
 import { LANGUAGE_LABELS } from '../../challenges/constants.js';
 import { PER_DAY, PER_MINUTE, SOURCE_MESSAGES, sourceProblem } from '../constants.js';
@@ -147,13 +148,23 @@ function SubmitForm({ userId, challenge, onReload }) {
 export default function SubmitPanel({ challenge, onReload }) {
   const { user } = useAuth();
   if (user.role !== 'STUDENT') return null;
+  const disabled = isCodeExecutionDisabled();
   return (
     <Section
       title="Your solution"
-      description="Your submission is saved and queued, then compiled with GNU g++ (C++17) and run against the tests."
+      description={
+        disabled
+          ? undefined
+          : 'Your submission is saved and queued, then compiled with GNU g++ (C++17) and run against the tests.'
+      }
     >
       <div className="space-y-4">
-        {user.emailVerified ? (
+        {disabled ? (
+          <Alert tone="info" title="Code execution is turned off in this hosted demo">
+            Running student code needs an isolated sandbox that this demo site doesn’t have, so
+            solutions can’t be submitted here. Grading runs only in the local development setup.
+          </Alert>
+        ) : user.emailVerified ? (
           // A new version starts the form afresh; the code is kept.
           <SubmitForm
             key={challenge.version}

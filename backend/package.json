@@ -18,6 +18,7 @@
     "seed:skills": "node src/scripts/seedSkills.js",
     "seed:challenges": "node src/scripts/seedChallenges.js",
     "db:reconcile-claims": "node src/scripts/reconcileClaimCounts.js",
+    "seed:demo-accounts": "node src/scripts/seedDemoAccounts.js",
     "evidence:rebuild": "node src/scripts/rebuildEvidence.js"
   },
   "dependencies": {

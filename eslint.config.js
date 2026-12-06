@@ -27,6 +27,7 @@ export default [
       'packages/**/*.js',
       'e2e/**/*.js',
       'scripts/**/*.mjs',
+      'deploy/**/*.mjs',
       '*.js',
       'frontend/vite.config.js',
     ],

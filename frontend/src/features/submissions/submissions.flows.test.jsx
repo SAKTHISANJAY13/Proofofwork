@@ -34,6 +34,35 @@ const warnsOnClose = () => {
   return event.defaultPrevented;
 };
 
+describe('on a hosted build with code execution turned off', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('explains it and offers no way to submit, but keeps the history link', async () => {
+    vi.stubEnv('VITE_CODE_EXECUTION', 'disabled');
+    const fake = installStudentSubmissions();
+    renderApp('/challenges/sum-two');
+    const section = await screen.findByRole('region', { name: 'Your solution' });
+    expect(within(section).getByRole('status')).toHaveTextContent(
+      'Code execution is turned off in this hosted demo',
+    );
+    expect(section).not.toHaveTextContent('compiled with GNU g++');
+    expect(screen.queryByRole('textbox', { name: 'Source code' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Submit version/ })).toBeNull();
+    expect(
+      within(section).getByRole('link', { name: 'Your submissions for this challenge' }),
+    ).toBeTruthy();
+    expect(sent(fake)).toHaveLength(0);
+  });
+
+  it('is off unless the build says so', async () => {
+    vi.stubEnv('VITE_CODE_EXECUTION', 'enabled');
+    installStudentSubmissions();
+    renderApp('/challenges/sum-two');
+    expect(await editor()).toBeInTheDocument();
+    expect(screen.queryByText(/hosted demo/)).toBeNull();
+  });
+});
+
 describe('submitting from the challenge page', () => {
   it('sends the code for the version shown and confirms it was saved, not graded', async () => {
     const fake = installStudentSubmissions({

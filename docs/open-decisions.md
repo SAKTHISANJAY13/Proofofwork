@@ -373,7 +373,17 @@ Each decision below blocks only its own change. None blocks local development; D
 
 **Release.** Email provider and sending domain; hosting and budget; backup targets and the deletion ledger (backup-recovery §7); whether code execution and AI guidance are in the first release; monitoring and alerting.
 
+## Hosted demo (decided in Phase D)
+
+A free-tier portfolio demo, not a release: [release-readiness.md](release-readiness.md) is unchanged. Prepared, not deployed; see [hosted-demo.md](hosted-demo.md).
+
+| ID | Decision | Note |
+|---|---|---|
+| H1 | Architecture "Plan 1": Vercel (frontend, rewriting `/api` so the app stays one origin) + Render free web service (API and jobs worker in one container) + MongoDB Atlas free + Upstash Redis free | Chosen over the other options researched in Phase C. Settles D-later-1 and D-later-2. Provider behaviour is not yet verified: the go/no-go checks in hosted-demo.md §7 are open |
+| H2 | Code execution is **off** on the hosted application. Real execution is demonstrated locally (Lima + gVisor) | P8-1 and execution-security.md are unchanged. The hosted worker runs only the `jobs` role; the launcher refuses the `execution` role and every `SANDBOX_*` setting |
+| H3 | Recruiter demo accounts exist, but their credentials are never in the public repository and are shared separately | Created with `npm run seed:demo-accounts` from JSON on stdin. Only STUDENT and EMPLOYER; existing accounts are never changed |
+
 ## Deferred (decided at Phase 15, no action now)
-- D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first.
-- D-later-2: Choice of free hosting platforms for frontend/API/Redis, depending on the free tiers available then.
+- D-later-1: For a no-domain demo, proxy `/api` through the static frontend host vs. buying a domain first. **Decided in Phase D: H1.**
+- D-later-2: Choice of free hosting platforms for frontend/API/Redis, depending on the free tiers available then. **Decided in Phase D: H1.**
 - D-later-3: Execution VM provider and size, when budget exists.
