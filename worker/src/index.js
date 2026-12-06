@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { modelsMissingIndexes } from '@proofwork/shared/indexes';
 import * as models from '@proofwork/shared/models';
 import { loadEnv } from './config/env.js';
+import { maybeRunHostedDnsDiagnostics } from './dnsDiagnostics.js';
 import { createLogger } from './config/logger.js';
 import { createGrading } from './evaluation/runtime.js';
 import { createEvidenceUpdates } from './evidence/index.js';
@@ -81,6 +82,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 logger.info({ env: env.NODE_ENV }, 'Worker starting');
+// TEMPORARY (HOSTED_DNS_DIAGNOSTICS=true): look up the hosts before connecting. Remove with dnsDiagnostics.js.
+await maybeRunHostedDnsDiagnostics({ env, logger });
 if (usesDb) {
   mongoose.set('bufferCommands', false);
   await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 10_000, autoIndex: false });
