@@ -1,7 +1,14 @@
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router';
 import Spinner from '../../components/Spinner.jsx';
+import { isCodeExecutionDisabled } from '../../config/hosting.js';
 import { useAuth } from './useAuth.js';
 import { homePathFor, safeNextPath } from './routing.js';
+
+/** On the hosted demo the check can wait for a sleeping server; say so. */
+const SESSION_CHECK_LABEL = () =>
+  isCodeExecutionDisabled()
+    ? 'Checking your session… (the free demo server may be waking up)'
+    : 'Checking your session…';
 
 /**
  * Route guards decide what to SHOW. They are not security: every protected API
@@ -16,7 +23,7 @@ import { homePathFor, safeNextPath } from './routing.js';
 export function RequireAuth() {
   const { status, notice } = useAuth();
   const location = useLocation();
-  if (status === 'loading') return <Spinner label="Checking your session…" />;
+  if (status === 'loading') return <Spinner label={SESSION_CHECK_LABEL()} />;
   if (status !== 'authenticated') {
     if (notice === 'deleted') return <Navigate to="/" replace />;
     if (notice === 'signed-out') return <Navigate to="/login" replace />;
@@ -41,7 +48,7 @@ export function RequireRole({ roles }) {
 export function GuestOnly() {
   const { status, user } = useAuth();
   const [params] = useSearchParams();
-  if (status === 'loading') return <Spinner label="Checking your session…" />;
+  if (status === 'loading') return <Spinner label={SESSION_CHECK_LABEL()} />;
   if (status === 'authenticated') {
     return <Navigate to={safeNextPath(params.get('next')) ?? homePathFor(user)} replace />;
   }

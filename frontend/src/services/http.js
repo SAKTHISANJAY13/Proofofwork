@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { requestTimeoutMs } from '../config/hosting.js';
 import { noteEmailDelivery } from './emailDelivery.js';
 import { refreshSession } from './sessionRefresh.js';
 
@@ -11,7 +12,7 @@ export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
   // Send cookies with every request (auth uses HTTP-only cookies).
   withCredentials: true,
-  timeout: 15_000,
+  timeout: requestTimeoutMs(),
   headers: { Accept: 'application/json' },
 });
 

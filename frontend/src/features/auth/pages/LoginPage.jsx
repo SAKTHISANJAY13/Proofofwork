@@ -4,6 +4,7 @@ import Alert from '../../../components/Alert.jsx';
 import Button from '../../../components/Button.jsx';
 import PasswordField from '../../../components/PasswordField.jsx';
 import TextField from '../../../components/TextField.jsx';
+import { isCodeExecutionDisabled, WAKE_NOTE } from '../../../config/hosting.js';
 import { useSubmit } from '../../../hooks/useSubmit.js';
 import { errorMessage } from '../../../services/errors.js';
 import AuthCard from '../AuthCard.jsx';
@@ -74,6 +75,7 @@ export default function LoginPage() {
         <Button type="submit" loading={submitting} className="w-full">
           Sign in
         </Button>
+        {isCodeExecutionDisabled() && <p className="text-sm text-muted">{WAKE_NOTE}</p>}
       </Form>
     </AuthCard>
   );
