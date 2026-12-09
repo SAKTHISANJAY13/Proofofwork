@@ -169,7 +169,8 @@ describe('frontend/vercel.json', () => {
     for (const key of keys) assert.doesNotMatch(key, /^access-control-|^set-cookie$/);
   });
 
-  it('has a placeholder, not a real address, until the Render service exists', () => {
-    assert.match(api.destination, /REPLACE-WITH-RENDER-SERVICE/);
+  it('points at the real Render API, and no placeholder remains', () => {
+    assert.equal(api.destination, 'https://proofwork-api.onrender.com/api/:path*');
+    assert.doesNotMatch(JSON.stringify(config), /REPLACE-WITH/);
   });
 });
